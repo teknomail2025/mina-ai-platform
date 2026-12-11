@@ -4,17 +4,17 @@ A local browser-automation prototype for continuing a manually opened Mina AI Ch
 
 ## Install
 
-1. Install **Python 3.12 (64-bit)** and Google Chrome (stable). Python 3.15 is not supported by this prototype's current dependency stack; the Windows launcher explicitly creates its virtual environment with Python 3.12.
+1. Install **Python 3.12 (64-bit)** and Microsoft Edge. Python 3.15 is not supported by this prototype's current dependency stack; the Windows launcher explicitly creates its virtual environment with Python 3.12.
 2. Open PowerShell in this directory.
 3. Run:
 
    py -3.12 -m venv .venv
    .\.venv\Scripts\Activate.ps1
    pip install -r requirements.txt
-   (Chrome stable must already be installed; Playwright controls it through its Chrome channel.)
+   (Microsoft Edge is controlled through its installed executable.)
    python mina_continuity.py
 
-The app opens a dedicated Google Chrome profile in your user directory. Sign in manually, open the Mina AI conversation, then press İzlemeyi başlat in the app. Use Tarayıcıyı aç first to launch the dedicated Chrome browser.
+The app launches Microsoft Edge using the existing Windows Default profile at `%LOCALAPPDATA%\\Microsoft\\Edge\\User Data`. This is intended to preserve the user's existing Edge sign-in. Before starting the app, close all Edge windows so the profile is not locked. Start the app; Edge reopens with that profile. Open the Mina AI conversation, then press İzlemeyi başlat.
 
 ## Behavior
 
