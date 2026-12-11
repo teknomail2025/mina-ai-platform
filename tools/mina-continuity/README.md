@@ -4,15 +4,15 @@ A local browser-automation prototype for continuing a manually opened Mina AI Ch
 
 ## Install
 
-1. Install Python 3.11+ and Microsoft Edge.
+1. Install **Python 3.12 (64-bit)** and Microsoft Edge. Python 3.15 is not supported by this prototype's current dependency stack; the Windows launcher explicitly creates its virtual environment with Python 3.12.
 2. Open PowerShell in this directory.
 3. Run:
 
-   py -m venv .venv
+   py -3.12 -m venv .venv
    .\.venv\Scripts\Activate.ps1
    pip install -r requirements.txt
    playwright install chromium
-   py mina_continuity.py
+   python mina_continuity.py
 
 The app opens a dedicated Edge profile in your user directory. Sign in manually, open the Mina AI conversation, then press İzlemeyi başlat in the app. Use Tarayıcıyı aç first to launch the dedicated browser.
 
