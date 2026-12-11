@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, parsePatchOutput, createRunnerApprovalSignature } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, parsePatchOutput, createRunnerApprovalSignature, isSandboxRunnerConfigured } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -184,3 +184,12 @@ test("runner approval signature binds proposal, source, exact patch and expires 
   await assert.rejects(createRunnerApprovalSignature({ ...input, secret: "short" }));
 });
 
+
+
+test("self-healing runner is hard-bound to the dedicated sandbox repository", () => {
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_REPOSITORY: "attacker/other" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "false", SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox" }), true);
+});
