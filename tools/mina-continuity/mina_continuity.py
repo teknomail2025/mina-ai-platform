@@ -6,7 +6,7 @@ from tkinter import ttk
 from playwright.sync_api import sync_playwright
 
 ROOT = Path.home() / "MinaContinuity"
-PROFILE = ROOT / "edge-profile"
+PROFILE = ROOT / "chrome-profile"
 HANDOFF = ROOT / "SESSION_HANDOFF.md"
 ASSISTANT = '[data-message-author-role="assistant"]'
 USER = '[data-message-author-role="user"]'
@@ -71,13 +71,13 @@ class Runner:
     def run(self):
         try:
             ROOT.mkdir(parents=True, exist_ok=True)
-            self.status("Edge açılıyor")
+            self.status("Google Chrome açılıyor")
             with sync_playwright() as p:
-                ctx = p.chromium.launch_persistent_context(str(PROFILE), channel="msedge", headless=False, args=["--start-maximized"])
+                ctx = p.chromium.launch_persistent_context(str(PROFILE), channel="chrome", headless=False, args=["--start-maximized"])
                 self.page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 if "chatgpt.com" not in self.page.url:
                     self.page.goto("https://chatgpt.com/", wait_until="domcontentloaded")
-                self.log("Edge açıldı. Giriş yap ve yalnızca Mina AI sohbetini aç.")
+                self.log("Google Chrome açıldı. Giriş yap ve yalnızca Mina AI sohbetini aç.")
                 self.status("Mina sohbetini aç; sonra İzlemeyi başlat")
                 while not self.stop_event.is_set() and not self.armed_event.is_set():
                     self.wait(1)
