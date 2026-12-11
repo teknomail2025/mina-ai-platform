@@ -73,7 +73,7 @@ class Runner:
             ROOT.mkdir(parents=True, exist_ok=True)
             self.status("Google Chrome açılıyor")
             with sync_playwright() as p:
-                ctx = p.chromium.launch_persistent_context(str(PROFILE), channel="chrome", headless=False, args=["--start-maximized"])
+                ctx = p.chromium.launch_persistent_context(str(PROFILE), executable_path=r"C:\Program Files\Google\Chrome\Application\chrome.exe", headless=False, args=["--start-maximized"])
                 self.page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 if "chatgpt.com" not in self.page.url:
                     self.page.goto("https://chatgpt.com/", wait_until="domcontentloaded")
@@ -157,7 +157,7 @@ class UI:
         ttk.Button(row, text="İzlemeyi başlat", command=self.runner.arm).pack(side="left", padx=8)
         ttk.Button(row, text="Durdur", command=self.runner.stop).pack(side="left")
         self.logbox = tk.Text(f, height=15, state="disabled", wrap="word"); self.logbox.pack(fill="both", expand=True)
-        ttk.Label(f, text="Kota aşılmaz. Kota dolarsa beklenir. İlk kullanımda Edge profilinde giriş yapmalısın.", wraplength=600).pack(anchor="w", pady=8)
+        ttk.Label(f, text="Kota aşılmaz. Kota dolarsa beklenir. İlk kullanımda Google Chrome profilinde giriş yapmalısın.", wraplength=600).pack(anchor="w", pady=8)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def log(self, s):
