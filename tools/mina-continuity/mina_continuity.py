@@ -31,6 +31,7 @@ class Runner:
     def __init__(self, log, status):
         self.log, self.status = log, status
         self.stop_event = threading.Event()
+        self.armed_event = threading.Event()
         self.thread = None
         self.page = None
         self.last_prompted_assistant = None
@@ -41,8 +42,13 @@ class Runner:
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
 
+    def arm(self):
+        self.armed_event.set()
+        self.log("İzleme etkinleştirildi.")
+
     def stop(self):
         self.stop_event.set()
+        self.armed_event.set()
         self.status("Durduruluyor")
 
     def wait(self, n): return self.stop_event.wait(n)
@@ -71,8 +77,10 @@ class Runner:
                 self.page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 if "chatgpt.com" not in self.page.url:
                     self.page.goto("https://chatgpt.com/", wait_until="domcontentloaded")
-                self.log("Edge açıldı. Giriş yap ve Mina sohbetini aç; sonra Başlat'a bas.")
-                self.status("Mina sohbeti bekleniyor")
+                self.log("Edge açıldı. Giriş yap ve yalnızca Mina AI sohbetini aç.")
+                self.status("Mina sohbetini aç; sonra İzlemeyi başlat")
+                while not self.stop_event.is_set() and not self.armed_event.is_set():
+                    self.wait(1)
                 while not self.stop_event.is_set():
                     if "chatgpt.com" not in self.page.url or self.generating():
                         self.wait(2); continue
@@ -144,8 +152,9 @@ class UI:
         ttk.Label(f, text="Yalnızca Mina AI sohbet devamlılığı").pack(anchor="w", pady=(0, 12))
         ttk.Label(f, textvariable=self.state).pack(anchor="w", pady=6)
         row = ttk.Frame(f); row.pack(anchor="w", pady=8)
-        ttk.Button(row, text="Başlat", command=self.runner.start).pack(side="left")
-        ttk.Button(row, text="Durdur", command=self.runner.stop).pack(side="left", padx=8)
+        ttk.Button(row, text="Tarayıcıyı aç", command=self.runner.start).pack(side="left")
+        ttk.Button(row, text="İzlemeyi başlat", command=self.runner.arm).pack(side="left", padx=8)
+        ttk.Button(row, text="Durdur", command=self.runner.stop).pack(side="left")
         self.logbox = tk.Text(f, height=15, state="disabled", wrap="word"); self.logbox.pack(fill="both", expand=True)
         ttk.Label(f, text="Kota aşılmaz. Kota dolarsa beklenir. İlk kullanımda Edge profilinde giriş yapmalısın.", wraplength=600).pack(anchor="w", pady=8)
         root.protocol("WM_DELETE_WINDOW", self.close)
