@@ -1,3 +1,10 @@
+const SANDBOX_RUNNER_REPOSITORY = "teknomail2025/mina-ai-platform-sandbox";
+
+export function isSandboxRunnerConfigured(env) {
+  return env?.SELF_HEALING_SANDBOX_REPOSITORY === SANDBOX_RUNNER_REPOSITORY
+    && env?.SELF_HEALING_RUNNER_ENABLED === "true";
+}
+
 const ALLOWED_SOURCE_PATHS = Object.freeze([
   "worker/src/index.js",
   "app.js",
@@ -153,9 +160,9 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         enabled: true,
         incidentCapture: true,
         aiDiagnosis: !!env.GEMINI_API_KEY,
-        patchGeneration: !!(env.GEMINI_API_KEY && env.GITHUB_ACTIONS_TOKEN && typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32 && env.SELF_HEALING_RUNNER_ENABLED === "true"),
-        isolatedTestRunner: !!(env.GITHUB_ACTIONS_TOKEN && typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32 && env.SELF_HEALING_RUNNER_ENABLED === "true"),
-        runnerWorkflowEnabled: env.SELF_HEALING_RUNNER_ENABLED === "true",
+        patchGeneration: !!(env.GEMINI_API_KEY && env.GITHUB_ACTIONS_TOKEN && typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32 && isSandboxRunnerConfigured(env)),
+        isolatedTestRunner: !!(env.GITHUB_ACTIONS_TOKEN && typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32 && isSandboxRunnerConfigured(env)),
+        runnerWorkflowEnabled: isSandboxRunnerConfigured(env),
         patchExecution: false,
         automaticCodeChanges: false,
         approvalRequired: true,
@@ -237,7 +244,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
     if (patchMatch && request.method === "POST") {
       if (!env.GEMINI_API_KEY) return json({ error: "Düzeltme üretimi için GEMINI_API_KEY gerekli." }, 503, cors);
       if (!env.GITHUB_ACTIONS_TOKEN) return json({ error: "İzole test başlatmak için Cloudflare Worker Secret olarak GITHUB_ACTIONS_TOKEN eklenmeli." }, 503, cors);
-      if (env.SELF_HEALING_RUNNER_ENABLED !== "true") return json({ error: "GitHub Actions onarım iş akışı varsayılan dala alınıp SELF_HEALING_RUNNER_ENABLED=true ayarlanana kadar düzeltme üretimi kapalı." }, 503, cors);
+      if (!isSandboxRunnerConfigured(env)) return json({ error: "GitHub Actions onarım iş akışı varsayılan dala alınıp SELF_HEALING_RUNNER_ENABLED=true ayarlanana kadar düzeltme üretimi kapalı." }, 503, cors);
       if (typeof env.SELF_HEALING_APPROVAL_SECRET !== "string" || env.SELF_HEALING_APPROVAL_SECRET.length < 32) return json({ error: "İmzalı onay doğrulaması için SELF_HEALING_APPROVAL_SECRET yapılandırılmalı." }, 503, cors);
       const proposalId = patchMatch[1];
       const proposal = await env.MINA_DB.prepare("SELECT id, incident_id, summary, root_cause, risk_level, files_json, test_plan, status FROM mina_self_healing_proposals WHERE id = ?").bind(proposalId).first();
@@ -253,7 +260,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (!incident) return json({ error: "İlgili hata kaydı bulunamadı." }, 404, cors);
       let baseShaResponse;
       try {
-        baseShaResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/commits/main", {
+        baseShaResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/commits/main", {
           headers: { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
           signal: AbortSignal.timeout(10000)
         });
@@ -265,7 +272,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const sourceFiles = [];
       let sourceSize = 0;
       for (const filePath of suggestedFiles) {
-        const sourceUrl = "https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/" + baseSha + "/" + filePath.split("/").map(encodeURIComponent).join("/");
+        const sourceUrl = "https://raw.githubusercontent.com/" + SANDBOX_RUNNER_REPOSITORY + "/" + baseSha + "/" + filePath.split("/").map(encodeURIComponent).join("/");
         let sourceResponse;
         try { sourceResponse = await fetch(sourceUrl, { signal: AbortSignal.timeout(15000) }); }
         catch { return json({ error: "Kaynak dosyalar GitHub üzerinden alınamadı." }, 502, cors); }
@@ -316,7 +323,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (generatedPatch.meta?.changes !== 1) return json({ error: "Onarım isteğinin tekil kilidi değişti; hiçbir onarım başlatılmadı." }, 409, cors);
       let dispatchResponse;
       try {
-        dispatchResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/dispatches", {
+        dispatchResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml/dispatches", {
         method: "POST",
         headers: { "Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
         body: JSON.stringify({ ref: "main", inputs: { proposal_id: proposalId, base_sha: baseSha, patch: generated.patch, approval_issued_at: approvalIssuedAt, approval_signature: approvalSignature } }),
