@@ -33,6 +33,7 @@ class Runner:
         self.stop_event = threading.Event()
         self.thread = None
         self.page = None
+        self.last_prompted_assistant = None
 
     def start(self):
         if not self.thread or not self.thread.is_alive():
@@ -86,14 +87,14 @@ class Runner:
                         self.status("Kullanıcı girdisi gerekebilir")
                         self.log("Onay/bilgi gerektiren ifade algılandı; otomatik devam durdu.")
                         self.wait(10); continue
-                    last_user = txt(users.last) if users.count() else ""
-                    if last_user.casefold() == "devam et":
+                    if last == self.last_prompted_assistant:
                         self.status("Yanıt bekleniyor")
                         self.wait(3); continue
                     self.wait(4)
                     if self.stop_event.is_set() or self.generating() or txt(self.page.locator(ASSISTANT).last) != last:
                         continue
                     self.send("devam et")
+                    self.last_prompted_assistant = last
                     self.log("Otomatik 'devam et' gönderildi.")
                     self.status("Devam ediyor")
                     self.wait(3)
