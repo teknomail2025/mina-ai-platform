@@ -101,13 +101,14 @@ class Runner:
                     self.wait(4)
                     if self.stop_event.is_set() or self.generating() or txt(self.page.locator(ASSISTANT).last) != last:
                         continue
+                    if assistants.count() >= 24:
+                        self.rotate()
+                        continue
                     self.send("devam et")
                     self.last_prompted_assistant = last
                     self.log("Otomatik 'devam et' gönderildi.")
                     self.status("Devam ediyor")
                     self.wait(3)
-                    if self.page.locator(ASSISTANT).count() >= 24:
-                        self.rotate()
                 ctx.close()
         except Exception as e:
             self.log("Hata: " + str(e))
