@@ -1610,7 +1610,8 @@ test("every self-healing route requires a valid administrator session", async ()
     GEMINI_API_KEY: "fake-gemini-key",
     GITHUB_ACTIONS_TOKEN: "fake-runner-token",
     SELF_HEALING_APPROVAL_SECRET: "test-self-healing-approval-secret-at-least-32-chars",
-    SELF_HEALING_RUNNER_ENABLED: "true"
+    SELF_HEALING_RUNNER_ENABLED: "true",
+    SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox"
   };
   const proposalId = "223e4567-e89b-42d3-a456-426614174000";
   const protectedRoutes = [
