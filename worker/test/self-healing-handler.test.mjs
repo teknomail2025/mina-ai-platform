@@ -152,6 +152,7 @@ test("status endpoint reports configured capabilities without exposing secrets",
       GEMINI_API_KEY: "fake-gemini-key",
       GITHUB_ACTIONS_TOKEN: "fake-runner-token",
       SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
+      SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
       SELF_HEALING_RUNNER_ENABLED: "true"
     }
   });
@@ -314,6 +315,7 @@ test("manual approval gates patch generation; signed patch is dispatched for iso
       GEMINI_MODEL: "test-model",
       GITHUB_ACTIONS_TOKEN: "fake-runner-token",
       SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
+      SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
       SELF_HEALING_RUNNER_ENABLED: "true"
     }
   });
@@ -406,7 +408,8 @@ test("concurrent patch requests claim one runner dispatch before spending a seco
     GEMINI_API_KEY: "fake-gemini-key",
     GITHUB_ACTIONS_TOKEN: "fake-runner-token",
     SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
-    SELF_HEALING_RUNNER_ENABLED: "true"
+    SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
+      SELF_HEALING_RUNNER_ENABLED: "true"
   };
   const responses = await Promise.all([1, 2].map(() => callHandler({
     db,
@@ -461,7 +464,8 @@ test("GitHub 5xx dispatch results stay locked because the runner may have accept
     GEMINI_API_KEY: "fake-gemini-key",
     GITHUB_ACTIONS_TOKEN: "fake-runner-token",
     SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
-    SELF_HEALING_RUNNER_ENABLED: "true"
+    SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
+      SELF_HEALING_RUNNER_ENABLED: "true"
   };
   const first = await callHandler({
     db,
@@ -505,6 +509,7 @@ test("critical-risk proposals are blocked before any patch or runner request", a
       GEMINI_API_KEY: "fake-gemini-key",
       GITHUB_ACTIONS_TOKEN: "fake-runner-token",
       SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
+      SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
       SELF_HEALING_RUNNER_ENABLED: "true"
     }
   });
