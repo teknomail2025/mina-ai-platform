@@ -29,8 +29,6 @@ python -m pip install --upgrade pip
 if errorlevel 1 goto failed
 python -m pip install -r requirements.txt
 if errorlevel 1 goto failed
-python -m playwright install chromium
-if errorlevel 1 goto failed
 python mina_continuity.py
 if errorlevel 1 goto failed
 exit /b 0
