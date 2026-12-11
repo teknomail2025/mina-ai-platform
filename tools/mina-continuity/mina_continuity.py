@@ -1,12 +1,13 @@
 from __future__ import annotations
-import re, threading, time
+import os, re, threading, time
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 from playwright.sync_api import sync_playwright
 
 ROOT = Path.home() / "MinaContinuity"
-PROFILE = ROOT / "chrome-profile"
+EDGE_PROFILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "Microsoft" / "Edge" / "User Data"
+EDGE_EXES = [Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe", Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Microsoft/Edge/Application/msedge.exe"]
 HANDOFF = ROOT / "SESSION_HANDOFF.md"
 ASSISTANT = '[data-message-author-role="assistant"]'
 USER = '[data-message-author-role="user"]'
@@ -71,13 +72,19 @@ class Runner:
     def run(self):
         try:
             ROOT.mkdir(parents=True, exist_ok=True)
-            self.status("Google Chrome açılıyor")
+            self.status("Microsoft Edge profili hazırlanıyor")
+            edge_exe = next((x for x in EDGE_EXES if x.is_file()), None)
+            if edge_exe is None:
+                raise RuntimeError("Microsoft Edge msedge.exe bulunamadı")
+            if not EDGE_PROFILE.is_dir():
+                raise RuntimeError("Varsayılan Edge profili bulunamadı: " + str(EDGE_PROFILE))
+            self.log("Mevcut Edge profili kullanılacak. Edge pencereleri kapalı olmalı; oturum bilgileri profilinde korunur.")
             with sync_playwright() as p:
-                ctx = p.chromium.launch_persistent_context(str(PROFILE), executable_path=r"C:\Program Files\Google\Chrome\Application\chrome.exe", headless=False, args=["--start-maximized"])
+                ctx = p.chromium.launch_persistent_context(str(EDGE_PROFILE), executable_path=str(edge_exe), headless=False, args=["--profile-directory=Default", "--start-maximized"])
                 self.page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 if "chatgpt.com" not in self.page.url:
                     self.page.goto("https://chatgpt.com/", wait_until="domcontentloaded")
-                self.log("Google Chrome açıldı. Giriş yap ve yalnızca Mina AI sohbetini aç.")
+                self.log("Microsoft Edge açıldı. Mevcut profil oturumu kullanılmalı; Mina AI sohbetini aç.")
                 self.status("Mina sohbetini aç; sonra İzlemeyi başlat")
                 while not self.stop_event.is_set() and not self.armed_event.is_set():
                     self.wait(1)
@@ -112,7 +119,7 @@ class Runner:
                 ctx.close()
         except Exception as e:
             self.log("Hata: " + str(e))
-            self.status("Hata")
+            self.status("Hata - ayrıntı için kayıtları kontrol et")
         finally:
             self.status("Durduruldu")
 
@@ -157,7 +164,7 @@ class UI:
         ttk.Button(row, text="İzlemeyi başlat", command=self.runner.arm).pack(side="left", padx=8)
         ttk.Button(row, text="Durdur", command=self.runner.stop).pack(side="left")
         self.logbox = tk.Text(f, height=15, state="disabled", wrap="word"); self.logbox.pack(fill="both", expand=True)
-        ttk.Label(f, text="Kota aşılmaz. Kota dolarsa beklenir. İlk kullanımda Google Chrome profilinde giriş yapmalısın.", wraplength=600).pack(anchor="w", pady=8)
+        ttk.Label(f, text="Mevcut Microsoft Edge profili kullanılır. Başlatmadan önce tüm Edge pencerelerini kapat. Oturum profilinde korunur; kota aşılmaz.", wraplength=600).pack(anchor="w", pady=8)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def log(self, s):
