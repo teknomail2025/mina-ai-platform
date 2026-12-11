@@ -14,7 +14,7 @@ A local browser-automation prototype for continuing a manually opened Mina AI Ch
    playwright install chromium
    py mina_continuity.py
 
-The app opens a dedicated Edge profile in your user directory. Sign in manually, open the Mina AI conversation, then press Start.
+The app opens a dedicated Edge profile in your user directory. Sign in manually, open the Mina AI conversation, then press İzlemeyi başlat in the app. Use Tarayıcıyı aç first to launch the dedicated browser.
 
 ## Behavior
 
