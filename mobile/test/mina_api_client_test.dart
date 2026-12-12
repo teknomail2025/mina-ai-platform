@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -174,6 +175,207 @@ void main() {
       );
       expect(tokenStore.token, isNull);
       expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
+    test('sends image bytes directly to Turkish chat without storing them as a file', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/chat');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['language'], 'tr');
+        expect(body['image']['mimeType'], 'image/png');
+        expect(body['image']['data'], 'iVBORw0KGgo=');
+        return http.Response(
+          jsonEncode({'choices': [{'message': {'content': 'Resmi inceledim.'}}]}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      final result = await client.sendChat(
+        messages: [{'role': 'user', 'content': 'Bu resme bak.'}],
+        attachment: MinaChatAttachment(
+          name: 'foto.png',
+          mimeType: 'image/png',
+          bytes: Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+        ),
+      );
+      expect(result['choices'][0]['message']['content'], 'Resmi inceledim.');
+      expect(httpClient.requests, hasLength(1));
+      client.close();
+    });
+
+    test('uploads PDF to secure storage before sending its stored file ID to chat', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final httpClient = _FakeHttpClient((request) {
+        if (request.url.path == '/api/files') {
+          expect(request.method, 'POST');
+          final body = jsonDecode((request as http.Request).body) as Map;
+          expect(body['name'], 'rapor.pdf');
+          expect(body['data'], 'JVBERi0x');
+          return http.Response(
+            jsonEncode({'saved': true, 'id': 'stored-file-123'}),
+            201,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        expect(request.url.path, '/api/chat');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['storedFileId'], 'stored-file-123');
+        expect(body['document']['mimeType'], 'application/pdf');
+        expect(body.containsKey('fileAttachment'), isFalse);
+        return http.Response(
+          jsonEncode({'choices': [{'message': {'content': 'PDF incelendi.'}}]}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      final result = await client.sendChat(
+        messages: [{'role': 'user', 'content': 'Bu PDF dosyasını incele.'}],
+        attachment: MinaChatAttachment(
+          name: 'rapor.pdf',
+          mimeType: 'application/pdf',
+          bytes: Uint8List.fromList([37, 80, 68, 70, 45, 49]),
+        ),
+      );
+      expect(result['choices'][0]['message']['content'], 'PDF incelendi.');
+      expect(httpClient.requests.map((request) => request.url.path), ['/api/files', '/api/chat']);
+      client.close();
+    });
+
+    test('uploads text and video attachments to R2 and sends only safe file references', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      var uploadCount = 0;
+      final httpClient = _FakeHttpClient((request) {
+        if (request.url.path == '/api/files') {
+          uploadCount++;
+          return http.Response(
+            jsonEncode({'saved': true, 'id': 'stored-$uploadCount'}),
+            201,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['storedFileId'], 'stored-$uploadCount');
+        if (uploadCount == 1) {
+          expect(body['fileAttachment']['name'], 'notlar.txt');
+          expect(body['fileAttachment'].containsKey('content'), isFalse);
+        } else {
+          expect(body['video']['name'], 'sunum.mp4');
+          expect(body['video']['mimeType'], 'video/mp4');
+        }
+        return http.Response(
+          jsonEncode({'choices': [{'message': {'content': 'Ek analiz edildi.'}}]}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      await client.sendChat(
+        messages: [{'role': 'user', 'content': 'Metin dosyasını oku.'}],
+        attachment: MinaChatAttachment(
+          name: 'notlar.txt',
+          mimeType: 'text/plain',
+          bytes: Uint8List.fromList([65, 66]),
+        ),
+      );
+      await client.sendChat(
+        messages: [{'role': 'user', 'content': 'Videoyu özetle.'}],
+        attachment: MinaChatAttachment(
+          name: 'sunum.mp4',
+          mimeType: 'video/mp4',
+          bytes: Uint8List.fromList([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]),
+        ),
+      );
+      expect(uploadCount, 2);
+      client.close();
+    });
+
+    test('deletes a temporary upload if the subsequent chat request fails', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final httpClient = _FakeHttpClient((request) {
+        if (request.url.path == '/api/files' && request.method == 'POST') {
+          return http.Response(
+            jsonEncode({'saved': true, 'id': 'stored-failed-file'}),
+            201,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/api/chat') {
+          return http.Response(
+            jsonEncode({'error': 'Chat unavailable.'}),
+            503,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        expect(request.url.path, '/api/files/stored-failed-file');
+        expect(request.method, 'DELETE');
+        return http.Response(
+          jsonEncode({'deleted': true}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      await expectLater(
+        client.sendChat(
+          messages: [{'role': 'user', 'content': 'Dosyayı incele.'}],
+          attachment: MinaChatAttachment(
+            name: 'notlar.txt',
+            mimeType: 'text/plain',
+            bytes: Uint8List.fromList([65]),
+          ),
+        ),
+        throwsA(isA<MinaApiException>()),
+      );
+      expect(httpClient.requests.map((request) => request.method), ['POST', 'POST', 'DELETE']);
+      client.close();
+    });
+
+    test('rejects unsupported or oversized attachments before network access', () async {
+      final httpClient = _FakeHttpClient(
+        (_) => throw StateError('No request should be sent.'),
+      );
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(
+        client.sendChat(
+          messages: [{'role': 'user', 'content': 'Dosyayı incele.'}],
+          attachment: MinaChatAttachment(
+            name: 'buyuk.txt',
+            mimeType: 'text/plain',
+            bytes: Uint8List(10 * 1024 * 1024 + 1),
+          ),
+        ),
+        throwsArgumentError,
+      );
+      await expectLater(
+        client.sendChat(
+          messages: [{'role': 'user', 'content': 'Resmi incele.'}],
+          attachment: MinaChatAttachment(
+            name: 'resim.gif',
+            mimeType: 'image/gif',
+            bytes: Uint8List.fromList([1]),
+          ),
+        ),
+        throwsArgumentError,
+      );
+      await expectLater(
+        client.sendChat(
+          messages: [{'role': 'user', 'content': 'Resmi incele.'}],
+          attachment: MinaChatAttachment(
+            name: 'bozuk.png',
+            mimeType: 'image/png',
+            bytes: Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]),
+          ),
+        ),
+        throwsArgumentError,
+      );
+      expect(httpClient.requests, isEmpty);
       client.close();
     });
 

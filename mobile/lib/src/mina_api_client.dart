@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:http/http.dart' as http;
@@ -101,39 +102,139 @@ class MinaApiClient {
 
   Future<Map<String, dynamic>> sendChat({
     required List<Map<String, String>> messages,
+    MinaChatAttachment? attachment,
   }) async {
     if (messages.isEmpty || messages.length > 20) {
       throw ArgumentError.value(messages.length, 'messages', 'Between 1 and 20 messages are required.');
     }
+    String? storedFileId;
+    final payload = <String, dynamic>{
+      'mode': 'auto',
+      'provider': 'gemini',
+      'model': 'auto',
+      'language': 'tr',
+      'capabilities': {'chat': true},
+      'messages': messages,
+    };
+    if (attachment != null) {
+      if (attachment.bytes.isEmpty || attachment.bytes.length > 10 * 1024 * 1024) {
+        throw ArgumentError.value(attachment.bytes.length, 'attachment', 'Attachments must be between 1 byte and 10 MB.');
+      }
+      if (attachment.isImage) {
+        if (!_isValidImageAttachment(attachment) ||
+            attachment.bytes.length > 8 * 1024 * 1024) {
+          throw ArgumentError.value(attachment.mimeType, 'attachment', 'Images must be JPG, PNG or WEBP and no larger than 8 MB.');
+        }
+        payload['image'] = {
+          'mimeType': attachment.mimeType,
+          'data': base64Encode(attachment.bytes),
+        };
+      } else {
+        final upload = await _uploadFile(attachment);
+        storedFileId = upload['id'] as String;
+        final storedName = upload['name'] is String ? upload['name'] as String : attachment.name;
+        payload['storedFileId'] = storedFileId;
+        if (attachment.mimeType == 'application/pdf') {
+          payload['document'] = {'mimeType': 'application/pdf'};
+        } else if (attachment.mimeType == 'video/mp4' ||
+            attachment.mimeType == 'video/webm') {
+          payload['video'] = {
+            'name': storedName,
+            'mimeType': attachment.mimeType,
+          };
+        } else {
+          payload['fileAttachment'] = {'name': storedName};
+        }
+      }
+    }
+    try {
+      final headers = await _headersWithToken();
+      headers['Content-Type'] = 'application/json';
+      final response = await _http.post(
+        endpoint('/api/chat'),
+        headers: headers,
+        body: jsonEncode(payload),
+      );
+      final data = _decode(response);
+      final choices = data['choices'];
+      final content = choices is List && choices.isNotEmpty && choices.first is Map
+          ? (choices.first as Map)['message'] is Map
+              ? ((choices.first as Map)['message'] as Map)['content']
+              : null
+          : null;
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300 ||
+          content is! String ||
+          content.isEmpty) {
+        if (response.statusCode == 401) await _tokenStore.clear();
+        throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+      }
+      return data;
+    } catch (_) {
+      if (storedFileId != null) {
+        try {
+          await _deleteStoredFile(storedFileId);
+        } catch (_) {
+          // The Worker expires temporary uploads automatically after 24 hours.
+        }
+      }
+      rethrow;
+    }
+  }
+
+  bool _isValidImageAttachment(MinaChatAttachment attachment) {
+    final bytes = attachment.bytes;
+    if (attachment.mimeType == 'image/png') {
+      const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+      if (bytes.length < signature.length) return false;
+      for (var index = 0; index < signature.length; index++) {
+        if (bytes[index] != signature[index]) return false;
+      }
+      return true;
+    }
+    if (attachment.mimeType == 'image/jpeg') {
+      return bytes.length >= 3 && bytes[0] == 0xff &&
+          bytes[1] == 0xd8 && bytes[2] == 0xff;
+    }
+    if (attachment.mimeType == 'image/webp') {
+      return bytes.length >= 12 &&
+          String.fromCharCodes(bytes.sublist(0, 4)) == 'RIFF' &&
+          String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP';
+    }
+    return false;
+  }
+
+  Future<Map<String, dynamic>> _uploadFile(MinaChatAttachment attachment) async {
     final headers = await _headersWithToken();
     headers['Content-Type'] = 'application/json';
     final response = await _http.post(
-      endpoint('/api/chat'),
+      endpoint('/api/files'),
       headers: headers,
       body: jsonEncode({
-        'mode': 'auto',
-        'provider': 'gemini',
-        'model': 'auto',
-        'language': 'tr',
-        'capabilities': {'chat': true},
-        'messages': messages,
+        'name': attachment.name,
+        'data': base64Encode(attachment.bytes),
       }),
     );
     final data = _decode(response);
-    final choices = data['choices'];
-    final content = choices is List && choices.isNotEmpty && choices.first is Map
-        ? (choices.first as Map)['message'] is Map
-            ? ((choices.first as Map)['message'] as Map)['content']
-            : null
-        : null;
     if (response.statusCode < 200 ||
         response.statusCode >= 300 ||
-        content is! String ||
-        content.isEmpty) {
+        data['saved'] != true ||
+        data['id'] is! String) {
       if (response.statusCode == 401) await _tokenStore.clear();
       throw MinaApiException(response.statusCode, _safeMessage(data['error']));
     }
     return data;
+  }
+
+  Future<void> _deleteStoredFile(String id) async {
+    final response = await _http.delete(
+      endpoint('/api/files/$id'),
+      headers: await _headersWithToken(),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final data = _decode(response);
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
   }
 
   Future<Map<String, dynamic>> currentUser() async {
@@ -196,6 +297,20 @@ class MinaApiClient {
   }
 
   void close() => _http.close();
+}
+
+class MinaChatAttachment {
+  const MinaChatAttachment({
+    required this.name,
+    required this.mimeType,
+    required this.bytes,
+  });
+
+  final String name;
+  final String mimeType;
+  final Uint8List bytes;
+
+  bool get isImage => mimeType.startsWith('image/');
 }
 
 class MinaApiException implements Exception {

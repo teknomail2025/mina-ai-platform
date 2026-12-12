@@ -2,9 +2,12 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'src/mina_api_client.dart';
 import 'src/secure_token_store.dart';
@@ -106,8 +109,8 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
     });
   }
 
-  Future<String> _sendChat(List<Map<String, String>> messages) async {
-    final result = await _api.sendChat(messages: messages);
+  Future<String> _sendChat(List<Map<String, String>> messages, MinaChatAttachment? attachment) async {
+    final result = await _api.sendChat(messages: messages, attachment: attachment);
     final choices = result['choices'];
     if (choices is List && choices.isNotEmpty && choices.first is Map) {
       final message = (choices.first as Map)['message'];
@@ -375,7 +378,7 @@ class MinaChatScreen extends StatefulWidget {
 
   final String username;
   final Future<void> Function() onLogout;
-  final Future<String> Function(List<Map<String, String>> messages) onSend;
+  final Future<String> Function(List<Map<String, String>> messages, MinaChatAttachment? attachment) onSend;
 
   @override
   State<MinaChatScreen> createState() => _MinaChatScreenState();
@@ -391,6 +394,14 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
     ),
   ];
   bool _sending = false;
+  bool _pickingAttachment = false;
+  MinaChatAttachment? _attachment;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isAndroid) unawaited(_recoverLostImage());
+  }
 
   @override
   void dispose() {
@@ -411,11 +422,19 @@ unawaited(_scrollController.animateTo(
   }
 
   Future<void> _send() async {
-    final text = _controller.text.trim();
-    if (text.isEmpty || _sending) return;
+    final typedText = _controller.text.trim();
+    final attachment = _attachment;
+    if ((typedText.isEmpty && attachment == null) || _sending) return;
+    final text = typedText.isNotEmpty
+        ? typedText
+        : attachment!.isImage
+            ? 'Eklediğim resmi incele.'
+            : 'Eklediğim dosyayı incele.';
+    final displayText = attachment == null ? text : '$text\n[Ek: ${attachment.name}]';
     setState(() {
-      _messages.add(_ChatMessage(role: 'user', content: text));
+      _messages.add(_ChatMessage(role: 'user', content: displayText));
       _sending = true;
+      _attachment = null;
       _controller.clear();
     });
     _scrollToBottom();
@@ -429,7 +448,7 @@ unawaited(_scrollController.animateTo(
           .reversed
           .map((message) => {'role': message.role, 'content': message.content})
           .toList();
-      final reply = await widget.onSend(history);
+      final reply = await widget.onSend(history, attachment);
       if (!mounted) return;
       setState(() => _messages.add(
             _ChatMessage(role: 'assistant', content: reply),
@@ -441,6 +460,9 @@ unawaited(_scrollController.animateTo(
         await widget.onLogout();
         return;
       }
+      if (attachment != null && _attachment == null) {
+        setState(() => _attachment = attachment);
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(error is MinaApiException
             ? error.message
@@ -448,6 +470,155 @@ unawaited(_scrollController.animateTo(
       );
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _showAttachmentOptions() async {
+    if (_sending || _pickingAttachment) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (Platform.isAndroid)
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined),
+                title: const Text('Kamerayla fotoğraf çek'),
+                onTap: () => Navigator.pop(context, 'camera'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Fotoğraf seç'),
+              onTap: () => Navigator.pop(context, 'image'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.attach_file),
+              title: const Text('Belge veya dosya seç'),
+              onTap: () => Navigator.pop(context, 'file'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == 'camera') {
+      await _pickImage(ImageSource.camera);
+    } else if (choice == 'image') {
+      await _pickImage(ImageSource.gallery);
+    } else if (choice == 'file') {
+      await _pickDocument();
+    }
+  }
+
+  Future<void> _recoverLostImage() async {
+    try {
+      final lost = await ImagePicker().retrieveLostData();
+      if (lost.isEmpty || lost.files == null || lost.files!.isEmpty) return;
+      await _acceptImage(lost.files!.first);
+    } catch (_) {
+      // A picker recovery failure must not block the chat screen.
+    }
+  }
+
+  Future<void> _acceptImage(XFile file) async {
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
+      throw Exception('Resim boş veya 8 MB sınırını aşıyor.');
+    }
+    final extension = file.name.split('.').last.toLowerCase();
+    final mimeType = switch (extension) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      _ => '',
+    };
+    if (mimeType.isEmpty) {
+      throw Exception('Yalnızca JPG, PNG veya WEBP resimleri destekleniyor.');
+    }
+    if (!mounted) return;
+    setState(() => _attachment = MinaChatAttachment(
+          name: file.name,
+          mimeType: mimeType,
+          bytes: bytes,
+        ));
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    setState(() => _pickingAttachment = true);
+    try {
+      final file = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1920,
+        imageQuality: 85,
+      );
+      if (file == null) return;
+      await _acceptImage(file);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pickingAttachment = false);
+    }
+  }
+
+  Future<void> _pickDocument() async {
+    setState(() => _pickingAttachment = true);
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: [
+          'pdf', 'txt', 'rpy', 'md', 'csv', 'json', 'html', 'css', 'js',
+          'py', 'log', 'ts', 'tsx', 'jsx', 'java', 'cs', 'cpp', 'h', 'xml',
+          'yaml', 'yml', 'toml', 'ini', 'sql', 'mp4', 'webm'
+        ],
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final file = result.files.single;
+      if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+        throw Exception('Dosya 1 bayt ile 10 MB arasında olmalı.');
+      }
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception('Seçilen dosyanın içeriği okunamadı.');
+      }
+      final extension = file.extension?.toLowerCase() ?? file.name.split('.').last.toLowerCase();
+      final mimeType = switch (extension) {
+        'pdf' => 'application/pdf',
+        'mp4' => 'video/mp4',
+        'webm' => 'video/webm',
+        'txt' || 'rpy' || 'log' => 'text/plain',
+        'md' => 'text/markdown',
+        'csv' => 'text/csv',
+        'json' => 'application/json',
+        'html' => 'text/html',
+        'css' => 'text/css',
+        'js' => 'text/javascript',
+        'py' => 'text/x-python',
+        'xml' => 'application/xml',
+        'ts' || 'tsx' || 'jsx' || 'java' || 'cs' || 'cpp' || 'h' ||
+        'yaml' || 'yml' || 'toml' || 'ini' || 'sql' => 'text/plain',
+        _ => '',
+      };
+      if (mimeType.isEmpty) throw Exception('Bu dosya türü desteklenmiyor.');
+      if (!mounted) return;
+      setState(() => _attachment = MinaChatAttachment(
+            name: file.name,
+            mimeType: mimeType,
+            bytes: bytes,
+          ));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pickingAttachment = false);
     }
   }
 
@@ -513,9 +684,43 @@ unawaited(_scrollController.animateTo(
                       top: BorderSide(color: Color(0xFFE8E4EF)),
                     ),
                   ),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_attachment != null)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(_attachment!.isImage ? Icons.image_outlined : Icons.insert_drive_file_outlined, size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text(_attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                              IconButton(
+                                key: const Key('chat.attachment.remove'),
+                                tooltip: 'Eki kaldır',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _sending ? null : () => setState(() => _attachment = null),
+                                icon: const Icon(Icons.close, size: 18),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
+                      IconButton(
+                        key: const Key('chat.attach'),
+                        tooltip: 'Fotoğraf veya dosya ekle',
+                        onPressed: _sending || _pickingAttachment ? null : _showAttachmentOptions,
+                        icon: _pickingAttachment
+                            ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.add_circle_outline),
+                      ),
                       Expanded(
                         child: TextField(
                           key: const Key('chat.composer'),
@@ -557,6 +762,8 @@ unawaited(_scrollController.animateTo(
                                 )
                               : const Icon(Icons.send_rounded),
                         ),
+                      ),
+                    ],
                       ),
                     ],
                   ),

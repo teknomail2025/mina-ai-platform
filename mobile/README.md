@@ -1,22 +1,26 @@
 # Mina companion app
 
-This Flutter app provides the first usable mobile/desktop client for Mina AI: Turkish-first sign-in, secure session restoration, text chat, and logout. It uses the same Mina Worker API as the web client.
+This Flutter app provides a Turkish-first Mina AI client for Android, Windows, and macOS: secure sign-in, text chat, photo capture/selection, document upload, and logout. It uses the same Mina Worker API as the web client.
 
 ## Included in this phase
 - Turkish-first Material 3 login and chat screens.
 - Android, Windows, and macOS share one Flutter/Dart UI and API client.
 - Session tokens are stored only through the platform secure-storage plugin.
 - Text chat uses the authenticated `/api/chat` route with `language: "tr"`.
+- Android supports camera capture; Android, Windows, and macOS support photo selection through the platform picker.
+- PDF, text, code, CSV, JSON, and MP4/WEBM attachments are uploaded to the authenticated 24-hour R2 file store before analysis.
+- Images are sent directly to the authenticated chat endpoint (JPG/PNG/WEBP, maximum 8 MB); stored files are limited to 10 MB.
+- Failed chat requests attempt to delete their temporary upload; the server also expires stored files automatically.
 - Provider credentials remain on the server; no Gemini or other provider key is shipped in the app.
 - Session restore, failed login, logout, and chat request flows have widget/unit coverage.
 
 ## Still to implement
-Camera capture, microphone/live voice, push notifications, file picking/attachments, offline chat history, store signing, and production app publishing are not included yet. Device permissions will be requested only when their corresponding features are implemented and used.
+Microphone/live voice, push notifications, offline chat history, store signing, and production app publishing remain. Camera capture is currently Android-only; Windows and macOS can select existing images. DOCX extraction is not enabled in the mobile client.
 
 ## Architecture
 - One Flutter codebase for Android, Windows, and macOS.
 - Mina API base URL can be supplied with `--dart-define=MINA_API_BASE=...`; the default points to the existing Mina Worker.
-- The API client uses `/api/auth/login`, `/api/auth/me`, `/api/auth/logout`, and `/api/chat`.
+- The API client uses `/api/auth/login`, `/api/auth/me`, `/api/auth/logout`, `/api/chat`, and the temporary `/api/files` upload/delete endpoints.
 - The mobile client sends Turkish as the default language and uses the configured server-side Gemini provider.
 - The server remains the authority for authorization, discipline, quotas, provider routing, and user data.
 
@@ -51,5 +55,5 @@ Windows builds require Windows + Visual Studio C++ desktop workload; macOS build
 - Keep all real provider credentials in server-side secret storage.
 - Use HTTPS for non-local API endpoints.
 - The app never stores session tokens in plain preferences or Dart source.
-- Camera, microphone, notification, and file permissions are not requested by this text-chat release.
+- Native file access is limited to user-selected files. The bootstrap helper adds macOS read-only file-selection entitlements; Android uses the system picker and camera intent. No microphone or notification permission is requested.
 - Native builds are CI validation only; no app-store release or production deployment is performed.
