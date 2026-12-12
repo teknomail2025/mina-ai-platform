@@ -501,12 +501,14 @@ unawaited(_scrollController.animateTo(
       }
     } on MinaApiException catch (error) {
       if (mounted) {
+        setState(() => _notificationEnabled = service.isEnabled);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(error.message)),
         );
       }
     } catch (_) {
       if (mounted) {
+        setState(() => _notificationEnabled = service.isEnabled);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Bildirim ayarı tamamlanamadı. Daha sonra tekrar dene.')),
         );
