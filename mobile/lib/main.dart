@@ -6,7 +6,7 @@ import 'src/secure_token_store.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(MinaCompanionApp());
+  runApp(const MinaCompanionApp());
 }
 
 class MinaCompanionApp extends StatefulWidget {
