@@ -40,7 +40,7 @@ Future<void> main() async {
   if (await gradleKts.exists()) {
     var gradle = await gradleKts.readAsString();
     final updated = gradle.replaceAll(
-      RegExp(r'minSdk\\s*=\\s*(?:flutter\\.minSdkVersion|\\d+)'),
+      RegExp(r'minSdk\s*=\s*(?:flutter\.minSdkVersion|\d+)'),
       'minSdk = 23',
     );
     if (updated != gradle) {
@@ -50,7 +50,7 @@ Future<void> main() async {
   } else if (await gradleGroovy.exists()) {
     var gradle = await gradleGroovy.readAsString();
     final updated = gradle.replaceAll(
-      RegExp(r'minSdkVersion\\s+(?:flutter\\.minSdkVersion|\\d+)'),
+      RegExp(r'minSdkVersion\s+(?:flutter\.minSdkVersion|\d+)'),
       'minSdkVersion 23',
     );
     if (updated != gradle) {
