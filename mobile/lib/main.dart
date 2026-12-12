@@ -186,6 +186,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
       title: 'Mina AI',
       debugShowCheckedModeBanner: false,
       locale: const Locale('tr', 'TR'),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('tr', 'TR'), Locale('en', 'US')],
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6750A4)),
