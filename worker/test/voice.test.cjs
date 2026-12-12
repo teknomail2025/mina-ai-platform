@@ -189,7 +189,7 @@ test("muting while microphone permission is pending disables the track when it a
   assert.equal(track.stopped, true, "closing must stop the microphone track");
 });
 
-test("voice moderation fails closed and stops the microphone when the safety endpoint is unavailable", async () => {
+test("voice moderation fails closed on an unverified HTTP 429 response", async () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "..", "voice.js"), "utf8");
   const elements = new Map();
   const element = id => {
@@ -206,7 +206,7 @@ test("voice moderation fails closed and stops the microphone when the safety end
   const fetch = async url => {
     if (String(url).endsWith("/api/live-token")) return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-live" }) };
     if (String(url).endsWith("/api/live-minute")) return { ok: true, status: 200, json: async () => ({ ok: true }) };
-    if (String(url).endsWith("/api/discipline/voice-check")) return { ok: false, status: 503, json: async () => ({ error: "Safety check unavailable" }) };
+    if (String(url).endsWith("/api/discipline/voice-check")) return { ok: false, status: 429, json: async () => ({ error: "Rate limited", restricted: false }) };
     throw new Error("Unexpected fetch: " + url);
   };
   class FakeWebSocket {
