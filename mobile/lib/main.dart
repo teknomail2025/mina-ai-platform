@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'src/mina_api_client.dart';
 import 'src/secure_token_store.dart';
@@ -24,6 +25,51 @@ class MinaFileAttachment {
   final Uint8List bytes;
   final String kind;
   final String mimeType;
+}
+
+class MinaGeneratedImage {
+  const MinaGeneratedImage({
+    required this.bytes,
+    required this.mimeType,
+    this.caption = '',
+  });
+
+  final Uint8List bytes;
+  final String mimeType;
+  final String caption;
+}
+
+Future<MinaFileAttachment?> pickMinaCameraImage() async {
+  final picker = ImagePicker();
+  if (!picker.supportsImageSource(ImageSource.camera)) {
+    throw const MinaApiException(
+      501,
+      'Bu cihazda kamera yakalama desteklenmiyor. Dosya ekle ile resim seçebilirsin.',
+    );
+  }
+  final image = await picker.pickImage(
+    source: ImageSource.camera,
+    maxWidth: 2048,
+    maxHeight: 2048,
+    imageQuality: 85,
+  );
+  if (image == null) return null;
+  final bytes = await image.readAsBytes();
+  if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
+    throw const MinaApiException(413, 'Kamera görüntüsü 8 MB sınırını aşıyor.');
+  }
+  final extension = image.name.split('.').last.toLowerCase();
+  final mimeType = extension == 'png'
+      ? 'image/png'
+      : extension == 'webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+  return MinaFileAttachment(
+    name: image.name,
+    bytes: bytes,
+    kind: 'image',
+    mimeType: mimeType,
+  );
 }
 
 Future<MinaFileAttachment?> pickMinaAttachment() async {
