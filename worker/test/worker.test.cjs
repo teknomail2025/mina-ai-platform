@@ -2280,9 +2280,7 @@ test("Mina uses Turkish as her native and default response language", () => {
   assert.match(i18nSource, /Turkish is Mina’s native language/);
   assert.match(workerSource, /!\["tr","en"\]\.includes\(preferences\.language\)/);
   assert.match(workerSource, /systemInstruction:\{parts:\[\{text:SYSTEM_PROMPT\+.*liveDurableMemory/s);
-  const voiceSource = fs.readFileSync(path.join(workerDir, "..", "voice.js"), "utf8");
-  assert.match(voiceSource, /SpeechRecognition/);
-  assert.match(voiceSource, /recognition\.lang = "tr-TR"/);
+  assert.match(appSource, /recognition\.lang = "tr-TR"/);
   const mobileSource = fs.readFileSync(path.join(workerDir, "..", "mobile", "lib", "main.dart"), "utf8");
   assert.match(mobileSource, /locale: const Locale\(\x27tr\x27, \x27TR\x27\)/);
   assert.match(appSource, /Türkçe ana dil · Diğer diller ikincil/);
