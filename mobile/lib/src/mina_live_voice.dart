@@ -30,6 +30,7 @@ abstract interface class MinaVoiceCapture {
 
 abstract interface class MinaVoiceOutput {
   Future<void> addPcm(Uint8List pcmBytes);
+  Future<void> finishTurn(Duration expectedDuration);
   Future<void> stop();
   Future<void> dispose();
 }
@@ -65,7 +66,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
   StreamSubscription<Uint8List>? _micSub;
   Timer? _setupTimer;
   Timer? _quotaTimer;
-  Timer? _playbackStatusTimer;
   int _turnAudioBytes = 0;
   final List<MinaVoiceTurn> turns = [];
 
@@ -253,7 +253,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
           }
           _turnAudioBytes += bytes.length;
           _status = 'Mina konuşuyor…';
-          _schedulePlaybackStatus(bytes.length, session);
           _notify();
           await _output.addPcm(bytes);
         } on FormatException {
@@ -287,22 +286,28 @@ class MinaLiveVoiceController extends ChangeNotifier {
         return;
       }
       if (inputText.isNotEmpty) unawaited(_moderateInput(inputText, session));
-      if (outputBytes == 0 && session == _session && _active) {
+      if (outputBytes > 0) {
+        unawaited(_finishOutputTurn(outputBytes, session));
+      } else if (session == _session && _active) {
         _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
         _notify();
       }
     }
   }
 
-  void _schedulePlaybackStatus(int chunkBytes, int session) {
-    _playbackStatusTimer?.cancel();
-    final playbackMs = (chunkBytes / 48000 * 1000).ceil() + 700;
-    _playbackStatusTimer = Timer(Duration(milliseconds: playbackMs), () {
+  Future<void> _finishOutputTurn(int outputBytes, int session) async {
+    try {
+      final expected = Duration(
+        microseconds: (outputBytes / 48000 * Duration.microsecondsPerSecond).round(),
+      );
+      await _output.finishTurn(expected);
       if (session == _session && _active) {
         _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
         _notify();
       }
-    });
+    } catch (_) {
+      await _fail('Mina ses yanıtı tamamlanamadı.', session);
+    }
   }
 
   Future<void> _activate(int session) async {
@@ -435,8 +440,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
   Future<void> _cleanupResources() async {
     _setupTimer?.cancel();
     _setupTimer = null;
-    _playbackStatusTimer?.cancel();
-    _playbackStatusTimer = null;
     _quotaTimer?.cancel();
     _quotaTimer = null;
     final microphone = _micSub;
@@ -569,10 +572,10 @@ class _SoLoudVoiceOutput implements MinaVoiceOutput {
       format: BufferType.s16le,
       bufferingType: BufferingType.released,
       bufferingTimeNeeds: 0.2,
-      maxBufferSizeDuration: const Duration(seconds: 4),
+      maxBufferSizeDuration: const Duration(seconds: 20),
     );
     _source = source;
-    _handle = _engine.play(source, looping: true);
+    _handle = _engine.play(source);
   }
 
   @override
@@ -582,6 +585,21 @@ class _SoLoudVoiceOutput implements MinaVoiceOutput {
     final source = _source;
     if (source == null) throw StateError('SoLoud PCM output is not ready.');
     _engine.addAudioDataStream(source, pcmBytes);
+  }
+
+  @override
+  Future<void> finishTurn(Duration expectedDuration) async {
+    final source = _source;
+    if (source == null) return;
+    _engine.setDataIsEnded(source);
+    final deadline = DateTime.now().add(expectedDuration + const Duration(seconds: 3));
+    while (_source == source &&
+        _engine.isInitialized &&
+        DateTime.now().isBefore(deadline)) {
+      if (_engine.getStreamTimeConsumed(source) >= expectedDuration) break;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    if (_source == source) await stop();
   }
 
   @override
