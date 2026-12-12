@@ -596,7 +596,11 @@ class _SoLoudVoiceOutput implements MinaVoiceOutput {
     while (_source == source &&
         _engine.isInitialized &&
         DateTime.now().isBefore(deadline)) {
-      if (_engine.getStreamTimeConsumed(source) >= expectedDuration) break;
+      try {
+        if (_engine.getStreamTimeConsumed(source) >= expectedDuration) break;
+      } catch (_) {
+        break;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 30));
     }
     if (_source == source) await stop();
@@ -616,9 +620,17 @@ class _SoLoudVoiceOutput implements MinaVoiceOutput {
     _handle = null;
     _starting = null;
     if (source != null) {
-      _engine.resetBufferStream(source);
-      if (handle != null) await _engine.stop(handle);
-      await _engine.disposeSource(source);
+      try {
+        _engine.resetBufferStream(source);
+      } catch (_) {}
+      if (handle != null) {
+        try {
+          await _engine.stop(handle);
+        } catch (_) {}
+      }
+      try {
+        await _engine.disposeSource(source);
+      } catch (_) {}
     }
   }
 
