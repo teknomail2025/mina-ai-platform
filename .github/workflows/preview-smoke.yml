@@ -202,6 +202,29 @@ jobs:
           test "$LIST_AFTER_STATUS" = "200" || { echo "Preview post-delete list returned HTTP $LIST_AFTER_STATUS"; printf '%s' "$LIST_AFTER_DELETE" | head -c 1000; exit 1; }
           echo "$LIST_AFTER_DELETE" | jq -e --arg id "$FILE_ID" 'all(.files[]?; .id != $id)' >/dev/null
 
+          # Verify D1-backed failed-login throttling and immediate server-side logout revocation.
+          BAD_LOGIN_BODY="$(jq -nc --arg username "$PREVIEW_ADMIN_USERNAME" '{username:$username,password:"deliberately-wrong-preview-password"}')"
+          for attempt in $(seq 1 9); do
+            BAD_LOGIN_RESPONSE="$(http_request -H 'Content-Type: application/json' -d "$BAD_LOGIN_BODY" "$PREVIEW_URL/api/auth/login")"
+            BAD_LOGIN_CODE="$(printf '%s\n' "$BAD_LOGIN_RESPONSE" | tail -n 1)"
+            test "$BAD_LOGIN_CODE" = "401" || { echo "Failed login attempt $attempt returned HTTP $BAD_LOGIN_CODE instead of 401"; exit 1; }
+          done
+          TENTH_LOGIN_RESPONSE="$(http_request -H 'Content-Type: application/json' -d "$BAD_LOGIN_BODY" "$PREVIEW_URL/api/auth/login")"
+          TENTH_LOGIN_CODE="$(printf '%s\n' "$TENTH_LOGIN_RESPONSE" | tail -n 1)"
+          TENTH_LOGIN="$(printf '%s\n' "$TENTH_LOGIN_RESPONSE" | sed '$d')"
+          test "$TENTH_LOGIN_CODE" = "429" || { echo "Tenth failed login returned HTTP $TENTH_LOGIN_CODE instead of 429"; printf '%s' "$TENTH_LOGIN" | head -c 500; exit 1; }
+          echo "$TENTH_LOGIN" | jq -e '.error | contains("15 dakika")' >/dev/null
+
+          LOGOUT_RESPONSE="$(http_request -X POST -H "Authorization: Bearer $TOKEN" "$PREVIEW_URL/api/auth/logout")"
+          LOGOUT_CODE="$(printf '%s\n' "$LOGOUT_RESPONSE" | tail -n 1)"
+          LOGOUT="$(printf '%s\n' "$LOGOUT_RESPONSE" | sed '$d')"
+          test "$LOGOUT_CODE" = "200" || { echo "Server-side logout returned HTTP $LOGOUT_CODE"; printf '%s' "$LOGOUT" | head -c 500; exit 1; }
+          echo "$LOGOUT" | jq -e '.logged_out == true' >/dev/null
+          REVOKED_RESPONSE="$(http_request -H "Authorization: Bearer $TOKEN" "$PREVIEW_URL/api/usage")"
+          REVOKED_CODE="$(printf '%s\n' "$REVOKED_RESPONSE" | tail -n 1)"
+          test "$REVOKED_CODE" = "401" || { echo "Revoked session still accessed protected API (HTTP $REVOKED_CODE)"; exit 1; }
+          echo "D1 login throttling and server-side logout revocation passed."
+
           echo "Preview health, admin authentication, D1 quota/schema, R2 upload, list, download and delete all passed."
 
       - name: Delete temporary smoke Preview
