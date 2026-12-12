@@ -939,6 +939,25 @@ test("chat sends a validated, stored PDF attachment to Gemini as application/pdf
   assert.equal(capturedPayload.contents[0].parts[1].inlineData.data,pdf);
 });
 
+test("chat rejects PDF attachments for providers that cannot process PDF payloads", async () => {
+  const { worker, providerRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const pdf = Buffer.from("%PDF-1.4\\n%%EOF").toString("base64");
+  const uploaded = await call(worker, "/api/files", { token: login.data.token, method: "POST", body: { name: "report.pdf", data: pdf } });
+  assert.equal(uploaded.status, 201);
+  for (const provider of ["openai", "anthropic"]) {
+    const result = await call(worker, "/api/chat", { token: login.data.token, body: {
+      provider,
+      messages: [{ role: "user", content: "PDF dosyasını özetle." }],
+      document: { mimeType: "application/pdf" },
+      storedFileId: uploaded.data.id
+    } });
+    assert.equal(result.status, 400, provider);
+    assert.match(result.data.error, /yalnızca Gemini sağlayıcısında destekleniyor/, provider);
+  }
+  assert.equal(providerRequests.length, 0, "unsupported PDF requests must not reach text-only providers");
+});
+
 test("image generation requires an authenticated session", async () => {
   const { worker, requestedModels } = createWorker();
   const result = await call(worker, "/api/image", { body: { prompt: "A test image" } });
