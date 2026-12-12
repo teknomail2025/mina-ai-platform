@@ -2060,6 +2060,8 @@ test("live voice token rejects oversized conversation context before contacting 
 });
 
 test("discover cards render labels as text instead of interpolating HTML", () => {
+  const repoRoot = path.resolve(__dirname, "../..");
+  const appSource = fs.readFileSync(path.join(repoRoot, "app.js"), "utf8");
   assert.match(appSource, /heading\.textContent=icon\+" "\+title/);
   assert.match(appSource, /description\.textContent=desc/);
   assert.doesNotMatch(appSource, /b\.innerHTML\s*=\s*["'`]/);
