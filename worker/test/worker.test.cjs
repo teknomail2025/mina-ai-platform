@@ -195,6 +195,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
           };
         },
         first: async () => {
+          if (sql === "SELECT 1 AS ok") return { ok: 1 };
           if (sql.startsWith("SELECT attempts, window_started_at FROM mina_admin_login_attempts")) return loginAttemptStore.get(values[0]) || null;
           if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) {
             const row = adminSessionStore.get(values[0]);
@@ -260,6 +261,8 @@ test("health endpoint is public and reports service status", async () => {
   const result = await call(worker, "/api/health");
   assert.equal(result.status, 200);
   assert.equal(result.data.ok, true);
+  assert.equal(result.data.databaseReady, true);
+  assert.equal(result.data.fileStorageConfigured, true);
   assert.equal(result.data.adminAuthConfigured, true);
 });
 
