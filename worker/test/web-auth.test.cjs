@@ -16,6 +16,18 @@ test("admin login does not opt into persistent storage by default", () => {
   assert.ok(loginHtml.includes("Oturumumu açık tut"));
 });
 
+test("static frontend applies a restrictive Content Security Policy", () => {
+  const policy = loginHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/i)?.[1];
+  assert.ok(policy, "CSP meta policy must exist in the document head");
+  assert.match(policy, /default-src 'self'/);
+  assert.match(policy, /script-src 'self' https:\/\/unpkg\.com\/mammoth@1\.9\.0\/mammoth\.browser\.min\.js/);
+  assert.match(policy, /script-src-attr 'none'/);
+  assert.match(policy, /object-src 'none'/);
+  assert.match(policy, /connect-src[^;]*https:\/\/mina-ai-api\.teknomail2025\.workers\.dev/);
+  assert.match(policy, /connect-src[^;]*wss:\/\/generativelanguage\.googleapis\.com/);
+  assert.doesNotMatch(policy, /script-src[^;]*'unsafe-(?:inline|eval)'/);
+});
+
 test("admin token uses session storage unless persistent login is explicitly selected", () => {
   assert.ok(authSource.includes("setToken(data.token,data.remembered===true)"));
   assert.ok(authSource.includes("if(rememberMe)localStorage.setItem(TOKEN_KEY,value);else sessionStorage.setItem(TOKEN_KEY,value)"));
