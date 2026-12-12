@@ -134,10 +134,18 @@ void main() {
 }
 
 class MinaCompanionApp extends StatefulWidget {
-  const MinaCompanionApp({super.key, this.apiClient, this.attachmentPicker});
+  const MinaCompanionApp({
+    super.key,
+    this.apiClient,
+    this.attachmentPicker,
+    this.cameraPicker,
+    this.cameraSupported,
+  });
 
   final MinaApiClient? apiClient;
   final Future<MinaFileAttachment?> Function()? attachmentPicker;
+  final Future<MinaFileAttachment?> Function()? cameraPicker;
+  final bool? cameraSupported;
 
   @override
   State<MinaCompanionApp> createState() => _MinaCompanionAppState();
@@ -224,6 +232,16 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
       _user = const {};
       _loginError = message;
     });
+  }
+
+  Future<MinaGeneratedImage> _generateImage(String prompt) async {
+    final result = await _api.generateImage(prompt: prompt);
+    final image = result['image'] as Map;
+    return MinaGeneratedImage(
+      bytes: base64Decode(image['data'] as String),
+      mimeType: image['mimeType'] as String,
+      caption: result['caption'] is String ? result['caption'] as String : '',
+    );
   }
 
   Future<String> _sendChat(
@@ -330,6 +348,10 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
                   onLogout: _logout,
                   onSend: _sendChat,
                   onPickAttachment: widget.attachmentPicker ?? pickMinaAttachment,
+                  onPickCamera: widget.cameraPicker ?? pickMinaCameraImage,
+                  cameraSupported: widget.cameraSupported ??
+                      ImagePicker().supportsImageSource(ImageSource.camera),
+                  onGenerateImage: _generateImage,
                 )
               : MinaLoginScreen(
                   loading: _loggingIn,
