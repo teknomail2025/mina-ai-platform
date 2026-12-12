@@ -931,11 +931,19 @@ unawaited(_scrollController.animateTo(
 }
 
 class _ChatMessage {
-  const _ChatMessage({required this.role, required this.content, this.attachmentName});
+  const _ChatMessage({
+    required this.role,
+    required this.content,
+    this.attachmentName,
+    this.imageBytes,
+    this.imageMimeType,
+  });
 
   final String role;
   final String content;
   final String? attachmentName;
+  final Uint8List? imageBytes;
+  final String? imageMimeType;
 }
 
 class _MessageBubble extends StatelessWidget {
@@ -986,6 +994,23 @@ class _MessageBubble extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
+                ),
+              if (message.imageBytes != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.memory(
+                      message.imageBytes!,
+                      width: 360,
+                      height: 320,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) => const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Text('Üretilen görsel görüntülenemedi.'),
+                      ),
+                    ),
                   ),
                 ),
               SelectableText(
