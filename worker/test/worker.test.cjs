@@ -367,6 +367,7 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
     if(target.includes("/contents/"))return new Response(JSON.stringify({name:"README.md",path:"README.md",sha:"file-sha",type:"file",content:Buffer.from("Mina test içeriği","utf8").toString("base64")}),{status:200,headers:{"Content-Type":"application/json"}});
     if(target.includes("/git/ref/heads/main"))return new Response(JSON.stringify({object:{sha:"base-commit-sha"}}),{status:200,headers:{"Content-Type":"application/json"}});
     if(target.endsWith("/git/refs"))return new Response(JSON.stringify({object:{sha:"new-branch-sha"}}),{status:201,headers:{"Content-Type":"application/json"}});
+    if(target.endsWith("/pulls"))return new Response(JSON.stringify({number:7,html_url:"https://github.com/mina-test-user/demo/pull/7",title:"Mina test PR",head:{ref:"mina/test"},base:{ref:"main"}}),{status:201,headers:{"Content-Type":"application/json"}});
     if(target.includes("/repos/mina-test-user/demo"))return new Response(JSON.stringify({default_branch:"main"}),{status:200,headers:{"Content-Type":"application/json"}});
     if(target.endsWith("/git/refs"))return new Response(JSON.stringify({object:{sha:"new-branch-sha"}}),{status:201,headers:{"Content-Type":"application/json"}});
     if(target.endsWith("/pulls"))return new Response(JSON.stringify({number:7,html_url:"https://github.com/mina-test-user/demo/pull/7",title:"Mina test PR",head:{ref:"mina/test"},base:{ref:"main"}}),{status:201,headers:{"Content-Type":"application/json"}});
