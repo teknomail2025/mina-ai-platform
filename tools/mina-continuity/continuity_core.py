@@ -1,7 +1,7 @@
 import re
 
 PAUSE_PATTERN = re.compile(
-    r"\\b(onay|izin gerekiyor|karar vermen|şifre|parola|api anahtarı|secret|ödeme|satın alma|ücretli|production.?a deploy|merge et|lütfen seç)\\b",
+    r"\b(onay|izin gerekiyor|karar vermen|şifre|parola|api anahtarı|secret|ödeme|satın alma|ücretli|production.?a deploy|merge et|lütfen seç)\b",
     re.IGNORECASE,
 )
 
