@@ -250,8 +250,8 @@ class MinaLiveVoiceController extends ChangeNotifier {
             return;
           }
           _turnAudioBytes += bytes.length;
-          _playbackStatusTimer?.cancel();
           _status = 'Mina konuşuyor…';
+          _schedulePlaybackStatus(bytes.length, session);
           _notify();
           await _output.addPcm(bytes);
         } on FormatException {
@@ -279,20 +279,22 @@ class MinaLiveVoiceController extends ChangeNotifier {
       final outputBytes = _turnAudioBytes;
       _turnAudioBytes = 0;
       if (inputText.isNotEmpty) unawaited(_moderateInput(inputText, session));
-      if (outputBytes > 0) {
-        final playbackMs = (outputBytes / 48000 * 1000).ceil() + 350;
-        _playbackStatusTimer?.cancel();
-        _playbackStatusTimer = Timer(Duration(milliseconds: playbackMs), () {
-          if (session == _session && _active) {
-            _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
-            _notify();
-          }
-        });
-      } else if (session == _session && _active) {
+      if (outputBytes == 0 && session == _session && _active) {
         _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
         _notify();
       }
     }
+  }
+
+  void _schedulePlaybackStatus(int chunkBytes, int session) {
+    _playbackStatusTimer?.cancel();
+    final playbackMs = (chunkBytes / 48000 * 1000).ceil() + 700;
+    _playbackStatusTimer = Timer(Duration(milliseconds: playbackMs), () {
+      if (session == _session && _active) {
+        _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
+        _notify();
+      }
+    });
   }
 
   Future<void> _activate(int session) async {
