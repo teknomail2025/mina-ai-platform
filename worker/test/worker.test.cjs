@@ -2059,6 +2059,12 @@ test("live voice token rejects oversized conversation context before contacting 
   assert.equal(liveTokenRequests.length, 0);
 });
 
+test("discover cards render labels as text instead of interpolating HTML", () => {
+  assert.match(appSource, /heading\.textContent=icon\+" "\+title/);
+  assert.match(appSource, /description\.textContent=desc/);
+  assert.doesNotMatch(appSource, /b\.innerHTML\s*=\s*["'`]/);
+});
+
 test("browser JavaScript entry points parse without syntax errors", () => {
   const repoRoot = path.resolve(__dirname, "../..");
   for (const file of ["auth.js", "app.js", "voice.js", "media.js", "i18n.js"]) {
