@@ -1,54 +1,640 @@
-import 'package:flutter/widgets.dart';
+// The Flutter 3.47 Material API deprecation is informational; keep the stable Material widgets until the replacement package is adopted.
+// ignore_for_file: deprecated_member_use
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'src/mina_api_client.dart';
+import 'src/secure_token_store.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MinaCompanionFoundation());
+  runApp(const MinaCompanionApp());
 }
 
-/// Deliberately minimal bootstrap shell. Product UI is out of scope for this
-/// foundation-only phase.
-class MinaCompanionFoundation extends StatelessWidget {
-  const MinaCompanionFoundation({super.key});
+class MinaCompanionApp extends StatefulWidget {
+  const MinaCompanionApp({super.key, this.apiClient});
+
+  final MinaApiClient? apiClient;
+
+  @override
+  State<MinaCompanionApp> createState() => _MinaCompanionAppState();
+}
+
+class _MinaCompanionAppState extends State<MinaCompanionApp> {
+  late final MinaApiClient _api = widget.apiClient ??
+      MinaApiClient(tokenStore: SecureTokenStore());
+
+  bool _checkingSession = true;
+  bool _authenticated = false;
+  bool _loggingIn = false;
+  String? _loginError;
+  Map<String, dynamic> _user = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_restoreSession());
+  }
+
+  Future<void> _restoreSession() async {
+    try {
+      if (await _api.hasSession()) {
+        final result = await _api.currentUser();
+        _user = _userFrom(result);
+        _authenticated = true;
+      }
+    } on MinaApiException catch (error) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        await _api.clearLocalSession();
+      } else {
+        _loginError = 'Oturum doğrulanamadı. İnternet bağlantını kontrol edip giriş yap.';
+      }
+    } catch (_) {
+      _loginError = 'Mina sunucusuna ulaşılamadı. Bağlantını kontrol edip tekrar dene.';
+    } finally {
+      if (mounted) setState(() => _checkingSession = false);
+    }
+  }
+
+  Map<String, dynamic> _userFrom(Map<String, dynamic> data) {
+    final value = data['user'];
+    return value is Map<String, dynamic> ? value : const {};
+  }
+
+  Future<void> _login(String username, String password, bool rememberMe) async {
+    setState(() {
+      _loggingIn = true;
+      _loginError = null;
+    });
+    try {
+      final result = await _api.login(
+        username: username,
+        password: password,
+        rememberMe: rememberMe,
+      );
+      _user = _userFrom(result);
+      if (_user.isEmpty) {
+        _user = _userFrom(await _api.currentUser());
+      }
+      if (mounted) setState(() => _authenticated = true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _loginError = error is MinaApiException
+            ? error.message
+            : 'Giriş yapılamadı. İnternet bağlantını kontrol et.');
+      }
+    } finally {
+      if (mounted) setState(() => _loggingIn = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    String? message;
+    try {
+      if (await _api.hasSession()) await _api.logout();
+    } catch (_) {
+      message = 'Sunucu oturumu iptal edemedi; cihazdaki oturum anahtarı yine de silindi.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _authenticated = false;
+      _user = const {};
+      _loginError = message;
+    });
+  }
+
+  Future<String> _sendChat(List<Map<String, String>> messages) async {
+    final result = await _api.sendChat(messages: messages);
+    final choices = result['choices'];
+    if (choices is List && choices.isNotEmpty && choices.first is Map) {
+      final message = (choices.first as Map)['message'];
+      if (message is Map && message['content'] is String) {
+        return message['content'] as String;
+      }
+    }
+    throw const MinaApiException(502, 'Mina yanıtı okunamadı.');
+  }
+
+  @override
+  void dispose() {
+    _api.close();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return WidgetsApp(
-      title: 'Mina',
-      color: const Color(0xFF6750A4),
+    return MaterialApp(
+      title: 'Mina AI',
+      debugShowCheckedModeBanner: false,
       locale: const Locale('tr', 'TR'),
       supportedLocales: const [Locale('tr', 'TR'), Locale('en', 'US')],
-      builder: (context, child) => const _FoundationScreen(),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF6650A4),
+          brightness: Brightness.light,
+        ),
+        scaffoldBackgroundColor: const Color(0xFFF8F7FB),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: const BorderSide(color: Color(0xFFE8E4EF)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: const BorderSide(color: Color(0xFF6650A4), width: 1.5),
+          ),
+        ),
+      ),
+      home: _checkingSession
+          ? const _LoadingScreen()
+          : _authenticated
+              ? MinaChatScreen(
+                  username: (_user['username'] ?? 'Baba').toString(),
+                  onLogout: _logout,
+                  onSend: _sendChat,
+                )
+              : MinaLoginScreen(
+                  loading: _loggingIn,
+                  error: _loginError,
+                  onLogin: _login,
+                ),
     );
   }
 }
 
-class _FoundationScreen extends StatelessWidget {
-  const _FoundationScreen();
+class _LoadingScreen extends StatelessWidget {
+  const _LoadingScreen();
 
   @override
   Widget build(BuildContext context) {
-    return const Directionality(
-      textDirection: TextDirection.ltr,
-      child: ColoredBox(
-        color: Color(0xFFF7F5FA),
+    return const Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 18),
+            Text('Mina hazırlanıyor…'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class MinaLoginScreen extends StatefulWidget {
+  const MinaLoginScreen({
+    super.key,
+    required this.loading,
+    required this.error,
+    required this.onLogin,
+  });
+
+  final bool loading;
+  final String? error;
+  final Future<void> Function(String username, String password, bool rememberMe)
+      onLogin;
+
+  @override
+  State<MinaLoginScreen> createState() => _MinaLoginScreenState();
+}
+
+class _MinaLoginScreenState extends State<MinaLoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  bool _rememberMe = true;
+  bool _hidePassword = true;
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_formKey.currentState!.validate() || widget.loading) return;
+    unawaited(widget.onLogin(_username.text, _password.text, _rememberMe));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      body: SafeArea(
         child: Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Mina platform altyapısı',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Card(
+                elevation: 1,
+                color: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(28),
                 ),
-                SizedBox(height: 8),
-                Text(
-                  'Şimdilik yalnızca platform başlangıç altyapısı. Uygulama arayüzü ve cihaz özellikleri sonraki aşamada eklenecek.',
-                  textAlign: TextAlign.center,
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        CircleAvatar(
+                          radius: 34,
+                          backgroundColor: colors.primaryContainer,
+                          child: Icon(Icons.auto_awesome,
+                              color: colors.primary, size: 34),
+                        ),
+                        const SizedBox(height: 18),
+                        Text(
+                          'Mina AI',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Merhaba Baba. Devam etmek için hesabına giriş yap.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 28),
+                        TextFormField(
+                          key: const Key('login.username'),
+                          controller: _username,
+                          enabled: !widget.loading,
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Kullanıcı adı',
+                            prefixIcon: Icon(Icons.person_outline),
+                          ),
+                          validator: (value) =>
+                              value == null || value.trim().isEmpty
+                                  ? 'Kullanıcı adını yaz.'
+                                  : null,
+                        ),
+                        const SizedBox(height: 14),
+                        TextFormField(
+                          key: const Key('login.password'),
+                          controller: _password,
+                          enabled: !widget.loading,
+                          obscureText: _hidePassword,
+                          onFieldSubmitted: (_) => _submit(),
+                          decoration: InputDecoration(
+                            labelText: 'Şifre',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              tooltip: _hidePassword ? 'Şifreyi göster' : 'Şifreyi gizle',
+                              onPressed: () => setState(
+                                  () => _hidePassword = !_hidePassword),
+                              icon: Icon(_hidePassword
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined),
+                            ),
+                          ),
+                          validator: (value) =>
+                              value == null || value.isEmpty
+                                  ? 'Şifreni yaz.'
+                                  : null,
+                        ),
+                        const SizedBox(height: 8),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _rememberMe,
+                          onChanged: widget.loading
+                              ? null
+                              : (value) => setState(
+                                  () => _rememberMe = value ?? false),
+                          title: const Text('Oturumumu açık tut'),
+                          controlAffinity: ListTileControlAffinity.leading,
+                        ),
+                        if (widget.error != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            widget.error!,
+                            key: const Key('login.error'),
+                            style: TextStyle(color: colors.error),
+                          ),
+                        ],
+                        const SizedBox(height: 18),
+                        FilledButton(
+                          key: const Key('login.submit'),
+                          onPressed: widget.loading ? null : _submit,
+                          child: widget.loading
+                              ? const SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('Giriş yap'),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          'Güvenli bağlantı · Türkçe ana dil',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class MinaChatScreen extends StatefulWidget {
+  const MinaChatScreen({
+    super.key,
+    required this.username,
+    required this.onLogout,
+    required this.onSend,
+  });
+
+  final String username;
+  final Future<void> Function() onLogout;
+  final Future<String> Function(List<Map<String, String>> messages) onSend;
+
+  @override
+  State<MinaChatScreen> createState() => _MinaChatScreenState();
+}
+
+class _MinaChatScreenState extends State<MinaChatScreen> {
+  final _controller = TextEditingController();
+  final _scrollController = ScrollController();
+  final List<_ChatMessage> _messages = [
+    const _ChatMessage(
+      role: 'assistant',
+      content: 'Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?',
+    ),
+  ];
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollController.hasClients) return;
+unawaited(_scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      ));
+    });
+  }
+
+  Future<void> _send() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty || _sending) return;
+    setState(() {
+      _messages.add(_ChatMessage(role: 'user', content: text));
+      _sending = true;
+      _controller.clear();
+    });
+    _scrollToBottom();
+    try {
+      final history = _messages
+          .where((message) => message.role == 'user' || message.role == 'assistant')
+          .toList()
+          .reversed
+          .take(20)
+          .toList()
+          .reversed
+          .map((message) => {'role': message.role, 'content': message.content})
+          .toList();
+      final reply = await widget.onSend(history);
+      if (!mounted) return;
+      setState(() => _messages.add(
+            _ChatMessage(role: 'assistant', content: reply),
+          ));
+      _scrollToBottom();
+    } catch (error) {
+      if (!mounted) return;
+      if (error is MinaApiException && error.statusCode == 401) {
+        await widget.onLogout();
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error is MinaApiException
+            ? error.message
+            : 'Mina şu anda yanıt veremiyor. Tekrar dene.')),
+      );
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 16,
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: colors.primaryContainer,
+              child: Icon(Icons.auto_awesome, color: colors.primary, size: 20),
+            ),
+            const SizedBox(width: 10),
+            const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Mina AI', style: TextStyle(fontWeight: FontWeight.w700)),
+                Text('Çevrimiçi sohbet', style: TextStyle(fontSize: 11)),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            key: const Key('chat.logout'),
+            tooltip: 'Oturumu kapat',
+            onPressed: widget.onLogout,
+            icon: const Icon(Icons.logout),
+          ),
+          const SizedBox(width: 6),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: Column(
+              children: [
+                Expanded(
+                  child: ListView.builder(
+                    key: const Key('chat.messages'),
+                    controller: _scrollController,
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
+                    itemCount: _messages.length + (_sending ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index == _messages.length) {
+                        return const _TypingIndicator();
+                      }
+                      return _MessageBubble(message: _messages[index]);
+                    },
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    border: const Border(
+                      top: BorderSide(color: Color(0xFFE8E4EF)),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const Key('chat.composer'),
+                          controller: _controller,
+                          minLines: 1,
+                          maxLines: 4,
+                          textCapitalization: TextCapitalization.sentences,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => unawaited(_send()),
+                          decoration: const InputDecoration(
+                            hintText: 'Mina’ya mesaj yaz…',
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 14,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      SizedBox(
+                        height: 52,
+                        width: 52,
+                        child: FilledButton(
+                          key: const Key('chat.send'),
+                          onPressed: _sending ? null : _send,
+                          style: FilledButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          child: _sending
+                              ? const SizedBox(
+                                  height: 19,
+                                  width: 19,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.send_rounded),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatMessage {
+  const _ChatMessage({required this.role, required this.content});
+
+  final String role;
+  final String content;
+}
+
+class _MessageBubble extends StatelessWidget {
+  const _MessageBubble({required this.message});
+
+  final _ChatMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final isUser = message.role == 'user';
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: isUser ? colors.primaryContainer : Colors.white,
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(18),
+              topRight: const Radius.circular(18),
+              bottomLeft: Radius.circular(isUser ? 18 : 5),
+              bottomRight: Radius.circular(isUser ? 5 : 18),
+            ),
+            border: Border.all(
+              color: isUser ? colors.primaryContainer : const Color(0xFFEAE7F0),
+            ),
+          ),
+          child: SelectableText(
+            message.content,
+            style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.4),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TypingIndicator extends StatelessWidget {
+  const _TypingIndicator();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: 14, left: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 16,
+              width: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 10),
+            Text('Mina yazıyor…'),
+          ],
         ),
       ),
     );

@@ -91,6 +91,109 @@ void main() {
       client.close();
     });
 
+    test('exposes whether a secure session exists and can clear it locally', () async {
+      final tokenStore = _FakeTokenStore();
+      final client = MinaApiClient(tokenStore: tokenStore);
+      expect(await client.hasSession(), isFalse);
+      await tokenStore.write('session-token');
+      expect(await client.hasSession(), isTrue);
+      await client.clearLocalSession();
+      expect(await client.hasSession(), isFalse);
+      client.close();
+    });
+
+    test('sends Turkish-first chat history with the secure session token', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/chat');
+        expect(request.method, 'POST');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['language'], 'tr');
+        expect(body['provider'], 'gemini');
+        expect(body['capabilities']['chat'], isTrue);
+        expect(body['messages'], [
+          {'role': 'user', 'content': 'Merhaba Mina'},
+        ]);
+        return http.Response(
+          jsonEncode({
+            'provider': 'Google Gemini',
+            'choices': [
+              {'message': {'role': 'assistant', 'content': 'Merhaba Baba!'}}
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: httpClient,
+        platform: 'android',
+      );
+      final result = await client.sendChat(messages: [
+        {'role': 'user', 'content': 'Merhaba Mina'},
+      ]);
+      expect(result['provider'], 'Google Gemini');
+      client.close();
+    });
+
+    test('clears an expired secure session when current-user returns 401', () async {
+      final tokenStore = _FakeTokenStore()..token = 'expired-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient(
+          (_) => http.Response(
+            jsonEncode({'error': 'Unauthorized.'}),
+            401,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      await expectLater(client.currentUser(), throwsA(isA<MinaApiException>()));
+      expect(tokenStore.token, isNull);
+      expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
+    test('clears an expired secure session when chat returns 401', () async {
+      final tokenStore = _FakeTokenStore()..token = 'expired-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient(
+          (_) => http.Response(
+            jsonEncode({'error': 'Unauthorized.'}),
+            401,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      await expectLater(
+        client.sendChat(messages: [{'role': 'user', 'content': 'Merhaba'}]),
+        throwsA(isA<MinaApiException>()),
+      );
+      expect(tokenStore.token, isNull);
+      expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
+    test('rejects empty or oversized chat history before network access', () async {
+      final httpClient = _FakeHttpClient(
+        (_) => throw StateError('No request should be sent.'),
+      );
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(client.sendChat(messages: []), throwsArgumentError);
+      await expectLater(
+        client.sendChat(messages: List.generate(21, (_) => {'role': 'user', 'content': 'x'})),
+        throwsArgumentError,
+      );
+      expect(httpClient.requests, isEmpty);
+      client.close();
+    });
+
     test('does not store a token when login is rejected', () async {
       final tokenStore = _FakeTokenStore();
       final client = MinaApiClient(
