@@ -874,7 +874,7 @@ export default {
       return json({repositories,account:connection.login},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:error.message==="GitHub App sunucu yapılandırması eksik."?error.message:"GitHub depoları alınamadı. App kurulumunu ve repo izinlerini kontrol et."},503,cors);}
   }
-  const githubRepoRoute=url.pathname.match(/^\\/api\\/github\\/repositories\\/([^/]+)\\/([^/]+)\\/(contents|branches|pulls)$/);
+  const githubRepoRoute=url.pathname.match(/^\/api\/github\/repositories\/([^/]+)\/([^/]+)\/(contents|branches|pulls)$/);
   if(githubRepoRoute){
     let owner,repoName;try{owner=decodeURIComponent(githubRepoRoute[1]);repoName=decodeURIComponent(githubRepoRoute[2]);}catch{return json({error:"Depo adı geçersiz."},400,cors);}
     if(!validGithubRepoPart(owner)||!validGithubRepoPart(repoName))return json({error:"Depo adı geçersiz."},400,cors);
