@@ -580,7 +580,7 @@ class _SoLoudVoiceOutput implements MinaVoiceOutput {
       format: BufferType.s16le,
       bufferingType: BufferingType.released,
       bufferingTimeNeeds: 0.2,
-      maxBufferSizeDuration: const Duration(seconds: 20),
+      maxBufferSizeDuration: const Duration(seconds: 180),
     );
     _source = source;
     _handle = _engine.play(source);
