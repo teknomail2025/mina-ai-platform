@@ -90,8 +90,8 @@
       return false;
     }
   }
-  let minaLanguage = "auto"; try { minaLanguage = localStorage.getItem(LANGUAGE_KEY) || "auto"; } catch {}
-  if (!["auto","tr","en"].includes(minaLanguage)) minaLanguage = "auto";
+  let minaLanguage = "tr"; try { minaLanguage = localStorage.getItem(LANGUAGE_KEY) || "tr"; } catch {}
+  if (!["tr","en"].includes(minaLanguage)) minaLanguage = "tr";
   let uiLanguage = window.MinaI18n?.language || "tr";
   let preferencesSyncReady = false;
   let preferencesSyncMessage = "Henüz eşitlenmedi.";
@@ -133,8 +133,8 @@
       if(data.initialized&&data.preferences){
         const prefs=data.preferences;
         if(["dark","light"].includes(prefs.theme))applyTheme(prefs.theme);
-        if(["auto","tr","en"].includes(prefs.language)){
-          minaLanguage=prefs.language;
+        if(["tr","en"].includes(prefs.language)||prefs.language==="auto"){
+          minaLanguage=prefs.language==="en"?"en":"tr";
           try{localStorage.setItem(LANGUAGE_KEY,minaLanguage);}catch{}
         }
         if(["tr","en"].includes(prefs.interfaceLanguage))setInterfaceLanguage(prefs.interfaceLanguage);
@@ -820,14 +820,14 @@
       <section class="settings-section" data-settings-key="mina">
         <h3>Mina</h3><p>Mina Core görevine göre sohbet, görsel, web araştırması, kod ve ses özelliklerini yönetir.</p>
         <div class="settings-info-row"><strong>Çalışma modu<small class="settings-row-caption">Mina tercihleri kendi yönetir</small></strong><span>Mina otomatik yönetim</span></div>
-        <div class="settings-info-row"><strong>Mina'nın iletişim dili<small class="settings-row-caption">Arayüz ve iletişim dili</small></strong><span>Türkçe ve İngilizce</span></div>
+        <div class="settings-info-row"><strong>Mina'nın iletişim dili<small class="settings-row-caption">Arayüz ve iletişim dili</small></strong><span>Türkçe ana dil · Diğer diller ikincil</span></div>
         <div class="settings-info-row"><strong>Karakter<small class="settings-row-caption">Mina'nın temel yaklaşımı</small></strong><span>Samimi · Zeki · Yardımsever</span></div>
       </section>
       <section class="settings-section" data-settings-key="language">
-        <h3>Dil ve iletişim</h3><p>Mina otomatik olarak Türkçe veya İngilizce konuşabilir. İstersen yanıt dilini sabitleyebilirsin. Bu tercih hesabınla eşitlenir.</p>
+        <h3>Dil ve iletişim</h3><p>Mina’nın ana dili Türkçedir. Başka bir dilde yanıt vermesini açıkça istemediğin sürece Türkçe konuşur. Bu tercih hesabınla eşitlenir.</p>
         <label class="settings-control-label" for="minaUiLanguageSelect">Arayüz dili</label><select id="minaUiLanguageSelect" class="settings-select"><option value="tr">Türkçe</option><option value="en">English</option></select><small class="settings-status">Menüler, düğmeler ve uygulama metinleri seçtiğin dile geçer.</small><label class="settings-control-label" for="minaLanguageSelect">Mina'nın yanıt dili</label>
-        <select id="minaLanguageSelect" class="settings-select"><option value="auto">Otomatik algıla (önerilen)</option><option value="tr">Türkçe</option><option value="en">English</option></select>
-        <small class="settings-status">Otomatik modda Mina, mesajının dilini algılayıp aynı dilde yanıt verir. İngilizce Ren'Py dokümantasyonu ve hata mesajlarını da anlayabilir.</small>
+        <select id="minaLanguageSelect" class="settings-select"><option value="tr">Türkçe (ana dil)</option><option value="en">English</option></select>
+        <small class="settings-status">Türkçe varsayılandır. Yalnızca açıkça başka bir dilde yanıt istediğinde Mina o dile geçer. İngilizce teknik kaynakları anlayıp Türkçe açıklayabilir.</small>
       </section>
       <section class="settings-section" data-settings-key="account">
         <h3>Hesap ve güvenlik</h3><p>Tek yönetici hesabı. Hesap oluşturma ve herkese açık kayıt kapalıdır.</p>
@@ -942,7 +942,7 @@
     });
     $("minaLanguageSelect").value=minaLanguage;
     $("minaLanguageSelect").addEventListener("change",e=>{
-      minaLanguage=["auto","tr","en"].includes(e.target.value)?e.target.value:"auto";
+      minaLanguage=["tr","en"].includes(e.target.value)?e.target.value:"tr";
       try{localStorage.setItem(LANGUAGE_KEY,minaLanguage);}catch{}
       queueCloudPreferences();
     });

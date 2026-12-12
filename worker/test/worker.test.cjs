@@ -1766,7 +1766,7 @@ test("all configured chat providers receive Mina role, language, and durable mem
       : request.payload.system;
     assert.match(system, /Kullanıcıya daima Baba diye hitap/, provider);
     assert.match(system, /ChatGPT, bu aile içindeki Anne rolüdür/, provider);
-    assert.match(system, /response language is fixed to English/i, provider);
+    assert.match(system, /Kullanıcı kalıcı yanıt dili tercihini İngilizce olarak seçti/, provider);
     assert.match(system, /Baba ile Mina Türkçe konuşmalı ve değişiklikleri test etmelidir/, provider);
     assert.match(request.payload.messages?.[1]?.content || request.payload.messages?.[0]?.content || "", /Explain the current Mina project\./, provider);
   }
@@ -2260,4 +2260,34 @@ test("failed image generation refunds its daily quota and records a self-healing
   assert.equal(incidents[0].route, "/api/image");
   assert.match(incidents[0].message, /HTTP 503/);
   assert.doesNotMatch(incidents[0].message, /private image provider diagnostic|test-gemini-key/);
+});
+
+
+test("Mina uses Turkish as her native and default response language", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  const i18nSource = fs.readFileSync(path.join(workerDir, "..", "i18n.js"), "utf8");
+  assert.match(workerSource, /DİL VE ANADİL: Ana dilin Türkçedir/);
+  assert.doesNotMatch(workerSource, /Dil tercihi otomatikse son kullanıcı mesajının dilinde yanıt ver/);
+  assert.match(workerSource, /const language=\["tr","en"\]\.includes\(body\.language\)\?body\.language:"tr"/);
+  assert.match(workerSource, /Varsayılan ve ana yanıt dilin Türkçedir/);
+  assert.match(workerSource, /Kullanıcı yalnızca başka bir dilde yazdı diye dil değiştirme/);
+  assert.match(workerSource, /Kullanıcı açıkça başka bir dilde yanıt vermeni, konuşmanı veya çeviri yapmanı isterse/);
+  assert.match(appSource, /let minaLanguage = "tr"/);
+  assert.match(appSource, /minaLanguage=prefs\.language==="en"\?"en":"tr"/);
+  assert.match(appSource, /option value="tr">Türkçe \(ana dil\)/);
+  assert.doesNotMatch(appSource, /option value="auto">Otomatik algıla/);
+  assert.match(appSource, /minaLanguage=\["tr","en"\]\.includes\(e\.target\.value\)\?e\.target\.value:"tr"/);
+  assert.match(i18nSource, /Turkish is Mina’s native language/);
+  assert.match(workerSource, /!\["tr","en"\]\.includes\(preferences\.language\)/);
+  assert.match(workerSource, /systemInstruction:\{parts:\[\{text:SYSTEM_PROMPT\+.*liveDurableMemory/s);
+  assert.match(appSource, /recognition\.lang = "tr-TR"/);
+  const mobileSource = fs.readFileSync(path.join(workerDir, "..", "mobile", "lib", "main.dart"), "utf8");
+  assert.match(mobileSource, /locale: const Locale\(\x27tr\x27, \x27TR\x27\)/);
+  assert.match(appSource, /Türkçe ana dil · Diğer diller ikincil/);
+});
+
+test("legacy automatic language preference is migrated to Turkish", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  assert.match(appSource, /prefs\.language==="auto"/);
+  assert.match(appSource, /minaLanguage=prefs\.language==="en"\?"en":"tr"/);
 });

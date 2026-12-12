@@ -15,6 +15,8 @@ class MinaCompanionFoundation extends StatelessWidget {
     return WidgetsApp(
       title: 'Mina',
       color: const Color(0xFF6750A4),
+      locale: const Locale('tr', 'TR'),
+      supportedLocales: const [Locale('tr', 'TR'), Locale('en', 'US')],
       builder: (context, child) => const _FoundationScreen(),
     );
   }
@@ -36,12 +38,12 @@ class _FoundationScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Mina platform foundation',
+                  'Mina platform altyapısı',
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
                 ),
                 SizedBox(height: 8),
                 Text(
-                  'Platform bootstrap only. The application interface and device features will be added in a later phase.',
+                  'Şimdilik yalnızca platform başlangıç altyapısı. Uygulama arayüzü ve cihaz özellikleri sonraki aşamada eklenecek.',
                   textAlign: TextAlign.center,
                 ),
               ],
