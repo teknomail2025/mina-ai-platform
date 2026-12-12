@@ -452,6 +452,9 @@ async function callGitHubApi(env,userId,path,options={}) {
 }
 function validGitHubRepoPart(value) { return typeof value==="string"&&/^[A-Za-z0-9_.-]{1,100}$/.test(value)&&value!=="."&&value!==".."; }
 function validGitHubPath(value) { return typeof value==="string"&&value.length>0&&value.length<=500&&!value.startsWith("/")&&!value.split("/").some(part=>!part||part==="."||part==="..")&&!/[\x00-\x1f\x7f]/.test(value); }
+function validMinaBranchName(value) { return typeof value==="string"&&value.length<=100&&/^mina\/[a-z0-9][a-z0-9._/-]*$/i.test(value)&&!value.includes("..")&&!value.includes("//")&&!value.endsWith("/")&&!value.endsWith("."); }
+function validGitHubBranchName(value) { return typeof value==="string"&&value.length>0&&value.length<=200&&/^[A-Za-z0-9._/-]+$/.test(value)&&!value.includes("..")&&!value.includes("//")&&!value.startsWith("/")&&!value.endsWith("/")&&!value.endsWith("."); }
+
 async function verifySession(request, env) {
   try {
     if (!env.SESSION_SECRET || !env.MINA_DB) return false;
@@ -885,6 +888,22 @@ export default {
       return json({repositories:repos.slice(0,300).map(repo=>({id:repo.id,full_name:repo.full_name,name:repo.name,owner:repo.owner?.login,private:!!repo.private,default_branch:repo.default_branch,description:repo.description||"",html_url:repo.html_url,permissions:repo.permissions||null})),count:repos.length},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"GitHub depoları alınamadı. Bağlantıyı ve uygulama izinlerini kontrol et."},error.message==="GitHub is not connected"?409:502,cors);}
   }
+  if(url.pathname==="/api/github/branch"&&request.method==="POST"){
+    const parsed=await readJsonLimited(request,8192);
+    if(parsed.tooLarge)return json({error:"Dal isteği çok büyük."},413,cors);
+    const body=parsed.value||{},owner=body.owner||"",repo=body.repo||"",branchName=body.branch||"",baseBranch=body.baseBranch||"";
+    if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validMinaBranchName(branchName)||baseBranch&&!validGitHubBranchName(baseBranch))return json({error:"Depo veya Mina çalışma dalı bilgisi geçersiz."},400,cors);
+    try{
+      const userId=String(env.ADMIN_USERNAME||"admin");
+      const repository=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo));
+      const base=baseBranch||repository.default_branch||"";
+      if(!validGitHubBranchName(base)||base===branchName)return json({error:"Başlangıç dalı geçersiz."},400,cors);
+      const baseRef=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo)+"/git/ref/heads/"+base.split("/").map(encodeURIComponent).join("/"));
+      if(!baseRef.object?.sha)return json({error:"Başlangıç dalının commit bilgisi alınamadı."},404,cors);
+      const created=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo)+"/git/refs",{method:"POST",body:{ref:"refs/heads/"+branchName,sha:baseRef.object.sha}});
+      return json({created:true,branch:branchName,base,sha:created.object?.sha||baseRef.object.sha},201,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub çalışma dalı oluşturulamadı. Depo erişimini ve Contents yazma iznini kontrol et."},502,cors);}
+  }
   if(url.pathname==="/api/github/file"&&request.method==="GET"){
     const owner=url.searchParams.get("owner")||"",repo=url.searchParams.get("repo")||"",filePath=url.searchParams.get("path")||"",ref=url.searchParams.get("ref")||"";
     if(!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||ref.length>200||/[\x00-\x1f\x7f]/.test(ref))return json({error:"Depo, dosya yolu veya dal bilgisi geçersiz."},400,cors);
@@ -904,15 +923,32 @@ export default {
     if(parsed.tooLarge)return json({error:"GitHub dosya düzenleme isteği çok büyük."},413,cors);
     const body=parsed.value||{};
     const owner=body.owner||"",repo=body.repo||"",filePath=body.path||"",content=body.content,sha=body.sha||"",message=body.message||"",fileBranch=body.branch||"";
-    if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||typeof content!=="string"||new TextEncoder().encode(content).byteLength>500000||typeof message!=="string"||!message.trim()||message.length>200||typeof sha!=="string"||sha.length>100||typeof fileBranch!=="string"||fileBranch.length>200||/[\x00-\x1f\x7f]/.test(fileBranch))return json({error:"Dosya içeriği, depo yolu veya commit bilgileri geçersiz. En fazla 500 KB metin gönderilebilir."},400,cors);
+    if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||typeof content!=="string"||new TextEncoder().encode(content).byteLength>500000||typeof message!=="string"||!message.trim()||message.length>200||typeof sha!=="string"||sha.length>100||!validMinaBranchName(fileBranch))return json({error:"Dosya içeriği, Mina çalışma dalı veya commit bilgileri geçersiz. En fazla 500 KB metin gönderilebilir."},400,cors);
     if(!sha&&!body.createNew)return json({error:"Var olan dosyayı güncellemek için GitHub dosya SHA değeri gerekli. Yeni dosya oluştururken createNew=true gönder."},409,cors);
     try{
-      const payload={message:message.trim(),content:bytesToBase64(new TextEncoder().encode(content))};
+      const userId=String(env.ADMIN_USERNAME||"admin");
+      const repository=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo));
+      if(fileBranch===repository.default_branch)return json({error:"Güvenlik için Mina varsayılan dala doğrudan commit yapamaz. Önce mina/ çalışma dalı oluştur."},403,cors);
+      const branchRef=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo)+"/git/ref/heads/"+fileBranch.split("/").map(encodeURIComponent).join("/"));
+      if(!branchRef.object?.sha)return json({error:"Mina çalışma dalı bulunamadı."},404,cors);
+      const payload={message:message.trim(),content:bytesToBase64(new TextEncoder().encode(content)),branch:fileBranch};
       if(sha)payload.sha=sha;
-      if(fileBranch)payload.branch=fileBranch;
-      const result=await callGitHubApi(env,String(env.ADMIN_USERNAME||"admin"),"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo)+"/contents/"+filePath.split("/").map(encodeURIComponent).join("/"),{method:"PUT",body:payload});
-      return json({saved:true,commit:{sha:result.commit?.sha,url:result.commit?.html_url},file:{path:result.content?.path,sha:result.content?.sha,html_url:result.content?.html_url}},200,{...cors,"Cache-Control":"no-store"});
-    }catch(error){return json({error:"GitHub dosyası kaydedilemedi. Contents yazma iznini, dalı ve dosyanın güncel SHA değerini kontrol et."},502,cors);}
+      const result=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo)+"/contents/"+filePath.split("/").map(encodeURIComponent).join("/"),{method:"PUT",body:payload});
+      return json({saved:true,branch:fileBranch,commit:{sha:result.commit?.sha,url:result.commit?.html_url},file:{path:result.content?.path,sha:result.content?.sha,html_url:result.content?.html_url}},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub dosyası kaydedilemedi. Mina çalışma dalını, Contents yazma iznini ve dosyanın güncel SHA değerini kontrol et."},502,cors);}
+  }
+  if(url.pathname==="/api/github/pull-request"&&request.method==="POST"){
+    const parsed=await readJsonLimited(request,16384);
+    if(parsed.tooLarge)return json({error:"Pull request açıklaması çok büyük."},413,cors);
+    const body=parsed.value||{},owner=body.owner||"",repo=body.repo||"",head=body.head||"",base=body.base||"",title=typeof body.title==="string"?body.title.trim():"",description=typeof body.body==="string"?body.body:"";
+    if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validMinaBranchName(head)||!validGitHubBranchName(base)||head===base||!title||title.length>120||description.length>6000)return json({error:"Pull request bilgileri geçersiz. Kaynak dal Mina çalışma dalı olmalı."},400,cors);
+    try{
+      const userId=String(env.ADMIN_USERNAME||"admin");
+      const repository=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo));
+      if(base!==repository.default_branch)return json({error:"İlk aşamada yalnızca deponun varsayılan dalına taslak PR açılabilir."},400,cors);
+      const result=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo)+"/pulls",{method:"POST",body:{title,head,base,body:description,draft:true}});
+      return json({created:true,draft:true,number:result.number,url:result.html_url,state:result.state,head,base},201,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"Taslak pull request oluşturulamadı. Pull requests yazma iznini ve dal karşılaştırmasını kontrol et."},502,cors);}
   }
   if(url.pathname==="/api/github/connection"&&request.method==="DELETE"){
     if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
