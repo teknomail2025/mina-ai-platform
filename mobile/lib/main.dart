@@ -796,6 +796,7 @@ unawaited(_scrollController.animateTo(
             : 'Mina şu anda yanıt veremiyor. Tekrar dene.')),
       );
     } finally {
+      await _workspaceSaveQueue;
       if (mounted) setState(() => _sending = false);
     }
   }
