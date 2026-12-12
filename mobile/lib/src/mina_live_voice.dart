@@ -70,6 +70,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
   Timer? _quotaTimer;
   int _turnAudioBytes = 0;
   int _outputTurnId = 0;
+  final List<Uint8List> _pendingAudioChunks = [];
   final List<MinaVoiceTurn> turns = [];
 
   int _session = 0;
@@ -105,6 +106,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
     _pendingInput = '';
     _pendingOutput = '';
     _turnAudioBytes = 0;
+    _pendingAudioChunks.clear();
     _outputTurnId++;
     _userAudioSinceTurn = false;
     _notify();
@@ -225,6 +227,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
     if (interrupted) {
       _outputTurnId++;
       _turnAudioBytes = 0;
+      _pendingAudioChunks.clear();
       _pendingOutput = '';
       await _output.stop();
       _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
@@ -258,9 +261,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
             return;
           }
           _turnAudioBytes += bytes.length;
-          _status = 'Mina konuşuyor…';
-          _notify();
-          await _output.addPcm(bytes);
+          _pendingAudioChunks.add(bytes);
         } on FormatException {
           await _fail('Mina ses verisi çözümlenemedi.', session);
           return;
@@ -276,13 +277,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
       final outputText = _pendingOutput.trim();
       _pendingInput = '';
       _pendingOutput = '';
-      if (inputText.isNotEmpty || outputText.isNotEmpty) {
-        final turn = MinaVoiceTurn(input: inputText, output: outputText);
-        turns.add(turn);
-        if (turns.length > 30) turns.removeAt(0);
-        onTurn?.call(turn);
-        _notify();
-      }
       final outputBytes = _turnAudioBytes;
       final outputTurnId = _outputTurnId;
       _turnAudioBytes = 0;
@@ -292,10 +286,47 @@ class MinaLiveVoiceController extends ChangeNotifier {
         await _fail('Konuşma metni güvenlik kontrolü için alınamadı. Sesli oturum durduruldu.', session);
         return;
       }
-      if (inputText.isNotEmpty) unawaited(_moderateInput(inputText, session));
+
+      MinaVoiceTurn? completedTurn;
+      if (inputText.isNotEmpty || outputText.isNotEmpty) {
+        completedTurn = MinaVoiceTurn(input: inputText, output: outputText);
+      }
+
+      // Do not expose or play Mina's response until the user's transcript has
+      // passed moderation. A moderation outage or restriction fails closed.
+      String? warning;
+      if (inputText.isNotEmpty) {
+        warning = await _moderateInput(inputText, session);
+      }
+      if (session != _session || !_active) return;
+
+      if (completedTurn != null) {
+        final moderatedTurn = MinaVoiceTurn(
+          input: completedTurn.input,
+          output: completedTurn.output,
+          warning: warning,
+        );
+        turns.add(moderatedTurn);
+        if (turns.length > 30) turns.removeAt(0);
+        onTurn?.call(moderatedTurn);
+        _notify();
+      }
+
       if (outputBytes > 0) {
-        unawaited(_finishOutputTurn(outputBytes, session, outputTurnId));
-      } else if (session == _session && _active) {
+        try {
+          for (final chunk in _pendingAudioChunks) {
+            if (session != _session || !_active) return;
+            await _output.addPcm(chunk);
+          }
+          await _finishOutputTurn(outputBytes, session, outputTurnId);
+        } catch (_) {
+          await _fail('Mina ses yanıtı çalınamadı.', session);
+          return;
+        } finally {
+          _pendingAudioChunks.clear();
+        }
+      } else {
+        _pendingAudioChunks.clear();
         _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
         _notify();
       }
@@ -380,10 +411,10 @@ class MinaLiveVoiceController extends ChangeNotifier {
     }
   }
 
-  Future<void> _moderateInput(String text, int session) async {
+  Future<String?> _moderateInput(String text, int session) async {
     try {
       final result = await _api.checkVoiceText(text);
-      if (session != _session) return;
+      if (session != _session) return null;
       if (result['restricted'] == true) {
         await _fail(
           result['error'] is String
@@ -391,23 +422,16 @@ class MinaLiveVoiceController extends ChangeNotifier {
               : 'Sesli iletişim güvenlik nedeniyle durduruldu.',
           session,
         );
-        return;
+        return null;
       }
       final warning = result['warning'];
-      if (warning is String && warning.isNotEmpty && turns.isNotEmpty) {
-        final last = turns.removeLast();
-        turns.add(MinaVoiceTurn(
-          input: last.input,
-          output: last.output,
-          warning: warning,
-        ));
-        _notify();
-      }
+      return warning is String && warning.isNotEmpty ? warning : null;
     } catch (_) {
       await _fail(
         'Sesli iletişim güvenlik kontrolü yapılamadı. Oturum güvenli biçimde kapatıldı.',
         session,
       );
+      return null;
     }
   }
 
@@ -474,6 +498,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
       await socket?.close();
     } catch (_) {}
     _turnAudioBytes = 0;
+    _pendingAudioChunks.clear();
     _outputTurnId++;
     _userAudioSinceTurn = false;
     _pendingInput = '';

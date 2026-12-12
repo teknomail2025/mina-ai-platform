@@ -1,6 +1,6 @@
 # Mina AI
 
-Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştiren bir yapay zekâ sohbet uygulamasıdır. Ön yüz GitHub Pages, API ise Cloudflare Worker üzerinde çalışır.
+Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştiren bir yapay zekâ sohbet uygulamasıdır. Ön yüz GitHub Pages, API ise Cloudflare Worker üzerinde çalışır. Etkin sohbet sağlayıcıları Gemini, OpenAI ve Anthropic'tir; desteklenmeyen sağlayıcılar arayüzde sunulmaz.
 
 ## Şu anda bulunan özellikler
 
@@ -45,7 +45,6 @@ Worker üzerinde aşağıdaki gizli değişkenler gerekir:
 
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
-- `HF_TOKEN` (Hugging Face sohbet yolu henüz etkin değildir)
 - `GITHUB_TOKEN` (OAuth ve depo işlemleri henüz tamamlanmamıştır)
 
 Anahtarları HTML/JS dosyalarına, GitHub deposuna veya tarayıcı localStorage alanına koymayın. Anahtarları sohbet mesajı olarak da göndermeyin.

@@ -1,7 +1,10 @@
+// ignore_for_file: deprecated_member_use
+
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show Key;
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mina_companion/main.dart';
@@ -109,6 +112,33 @@ void main() {
         .first['messages'] as List;
     expect(savedMessages.any((message) => message['content'] == 'Merhaba Mina'), isTrue);
     expect(savedMessages.any((message) => message['content'] == 'Merhaba Baba! Sana nasıl yardımcı olayım?'), isTrue);
+  });
+
+  testWidgets('chat input stays disabled until cloud history restoration finishes', (tester) async {
+    final client = _DelayedWorkspaceClient();
+    final api = MinaApiClient(tokenStore: _FakeTokenStore(), httpClient: client, platform: 'android');
+    await tester.pumpWidget(MinaCompanionApp(apiClient: api));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('login.username')), 'baba');
+    await tester.enterText(find.byKey(const Key('login.password')), 'test-password');
+    await tester.tap(find.byKey(const Key('login.submit')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byKey(const Key('chat.send')), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const Key('chat.composer'))).enabled, isFalse);
+    expect(tester.widget<FilledButton>(find.byKey(const Key('chat.send'))).onPressed, isNull);
+    expect(client.requests.where((request) => request.url.path == '/api/chat'), isEmpty);
+
+    client.workspace.complete(http.Response(
+      jsonEncode({'initialized': false, 'version': 0, 'data': {'conversations': [], 'projects': [], 'pinnedIds': [], 'libraryItems': []}}),
+      200,
+      headers: {'content-type': 'application/json'},
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('chat.composer'))).enabled, isTrue);
+    expect(tester.widget<FilledButton>(find.byKey(const Key('chat.send'))).onPressed, isNotNull);
+    api.close();
   });
 
   testWidgets('restores an existing secure session without showing login', (tester) async {
@@ -281,6 +311,28 @@ void main() {
     expect(tokenStore.token, isNull);
     expect(find.byKey(const Key('login.submit')), findsOneWidget);
   });
+}
+
+
+class _DelayedWorkspaceClient extends http.BaseClient {
+  final Completer<http.Response> workspace = Completer<http.Response>();
+  final List<http.BaseRequest> requests = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    requests.add(request);
+    http.Response response;
+    if (request.url.path == '/api/auth/login') {
+      response = http.Response(jsonEncode({'token': 'mobile-session-token', 'user': {'username': 'baba'}}), 200, headers: {'content-type': 'application/json'});
+    } else if (request.url.path == '/api/workspace' && request.method == 'GET') {
+      response = await workspace.future;
+    } else if (request.url.path == '/api/workspace' && request.method == 'PUT') {
+      response = http.Response(jsonEncode({'saved': true, 'version': 1}), 200, headers: {'content-type': 'application/json'});
+    } else {
+      throw StateError('Unexpected request: ${request.url.path}');
+    }
+    return http.StreamedResponse(Stream.value(utf8.encode(response.body)), response.statusCode, headers: response.headers, request: request);
+  }
 }
 
 class _FakeTokenStore implements SecureTokenStore {

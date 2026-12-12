@@ -749,7 +749,7 @@ unawaited(_scrollController.animateTo(
   Future<void> _send() async {
     final typedText = _controller.text.trim();
     final attachment = _attachment;
-    if ((typedText.isEmpty && attachment == null) || _sending) return;
+    if ((typedText.isEmpty && attachment == null) || _sending || _workspaceLoading) return;
     final text = typedText.isNotEmpty
         ? typedText
         : attachment!.isImage
@@ -1067,13 +1067,13 @@ unawaited(_scrollController.animateTo(
                       IconButton(
                         key: const Key('chat.voice'),
                         tooltip: 'Mina ile sesli sohbet',
-                        onPressed: _sending || _pickingAttachment ? null : _openVoice,
+                        onPressed: _sending || _pickingAttachment || _workspaceLoading ? null : _openVoice,
                         icon: const Icon(Icons.mic_none_rounded),
                       ),
                       IconButton(
                         key: const Key('chat.attach'),
                         tooltip: 'Fotoğraf veya dosya ekle',
-                        onPressed: _sending || _pickingAttachment ? null : _showAttachmentOptions,
+                        onPressed: _sending || _pickingAttachment || _workspaceLoading ? null : _showAttachmentOptions,
                         icon: _pickingAttachment
                             ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
                             : const Icon(Icons.add_circle_outline),
@@ -1086,6 +1086,7 @@ unawaited(_scrollController.animateTo(
                           maxLines: 4,
                           textCapitalization: TextCapitalization.sentences,
                           textInputAction: TextInputAction.send,
+                          enabled: !_workspaceLoading,
                           onSubmitted: (_) => unawaited(_send()),
                           decoration: const InputDecoration(
                             hintText: 'Mina’ya mesaj yaz…',
@@ -1102,7 +1103,7 @@ unawaited(_scrollController.animateTo(
                         width: 52,
                         child: FilledButton(
                           key: const Key('chat.send'),
-                          onPressed: _sending ? null : _send,
+                          onPressed: _sending || _workspaceLoading ? null : _send,
                           style: FilledButton.styleFrom(
                             padding: EdgeInsets.zero,
                             shape: RoundedRectangleBorder(
