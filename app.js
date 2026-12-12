@@ -540,6 +540,8 @@
       repoLabel.append(repoSelect);host.append(repoLabel);
       const pathLabel=document.createElement("label");pathLabel.textContent="Dosya yolu";pathLabel.className="workspace-field-label";
       const pathInput=document.createElement("input");pathInput.className="workspace-input";pathInput.type="text";pathInput.placeholder="src/index.js";pathLabel.append(pathInput);host.append(pathLabel);
+      pathInput.addEventListener("input",()=>{fileSha="";});
+      repoSelect.addEventListener("change",()=>{fileSha="";});
       const editor=document.createElement("textarea");editor.className="workspace-code-editor";editor.rows=14;editor.spellcheck=false;editor.placeholder="Dosya içeriği…";host.append(editor);
       const commitLabel=document.createElement("label");commitLabel.className="workspace-field-label";commitLabel.textContent="Commit mesajı";
       const commitMessage=document.createElement("input");commitMessage.className="workspace-input";commitMessage.type="text";commitMessage.value="Update file";commitLabel.append(commitMessage);host.append(commitLabel);
