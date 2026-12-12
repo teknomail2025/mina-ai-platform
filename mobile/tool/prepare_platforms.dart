@@ -35,6 +35,30 @@ Future<void> main() async {
     stdout.writeln('Android internet and microphone permissions already present.');
   }
 
+  final gradleKts = File('android/app/build.gradle.kts');
+  final gradleGroovy = File('android/app/build.gradle');
+  if (await gradleKts.exists()) {
+    var gradle = await gradleKts.readAsString();
+    final updated = gradle.replaceAll(
+      RegExp(r'minSdk\\s*=\\s*(?:flutter\\.minSdkVersion|\\d+)'),
+      'minSdk = 23',
+    );
+    if (updated != gradle) {
+      await gradleKts.writeAsString(updated);
+      stdout.writeln('Prepared Android minimum SDK 23 for microphone streaming.');
+    }
+  } else if (await gradleGroovy.exists()) {
+    var gradle = await gradleGroovy.readAsString();
+    final updated = gradle.replaceAll(
+      RegExp(r'minSdkVersion\\s+(?:flutter\\.minSdkVersion|\\d+)'),
+      'minSdkVersion 23',
+    );
+    if (updated != gradle) {
+      await gradleGroovy.writeAsString(updated);
+      stdout.writeln('Prepared Android minimum SDK 23 for microphone streaming.');
+    }
+  }
+
   const entitlements = [
     'com.apple.security.files.user-selected.read-only',
     'com.apple.security.device.audio-input',
