@@ -2566,6 +2566,18 @@ test("web settings allow only configured AI providers and persist provider selec
   assert.match(appSource, /localStorage\.setItem\(PROVIDER_KEY,minaProvider\)/);
 });
 
+test("web GitHub workspace uses server-side OAuth and repository browsing without exposing tokens", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  assert.match(appSource, /async function renderGitHubWorkspace/);
+  assert.match(appSource, /\/api\/github\/status/);
+  assert.match(appSource, /\/api\/github\/connect/);
+  assert.match(appSource, /\/api\/github\/repos/);
+  assert.match(appSource, /\/api\/github\/repo\/contents/);
+  assert.match(appSource, /\/api\/github\/disconnect/);
+  assert.match(appSource, /pre\.textContent=data\.file\.content/);
+  assert.doesNotMatch(appSource, /GITHUB_CLIENT_SECRET|ghu_test_access_token|access_token_enc/);
+});
+
 test("Mina uses Turkish as her native and default response language", () => {
   const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
   const i18nSource = fs.readFileSync(path.join(workerDir, "..", "i18n.js"), "utf8");
