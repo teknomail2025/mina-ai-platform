@@ -568,7 +568,7 @@ unawaited(_scrollController.animateTo(
   Future<void> _pickDocument() async {
     setState(() => _pickingAttachment = true);
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: [
           'pdf', 'txt', 'rpy', 'md', 'csv', 'json', 'html', 'css', 'js',
