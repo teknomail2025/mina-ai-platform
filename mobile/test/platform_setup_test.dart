@@ -1,0 +1,19 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('platform bootstrap declares Android camera and microphone permissions', () {
+    final source = File('tool/prepare_platforms.dart').readAsStringSync();
+    expect(source, contains('android.permission.CAMERA'));
+    expect(source, contains('android.permission.RECORD_AUDIO'));
+    expect(source, contains('android.permission.INTERNET'));
+  });
+
+  test('macOS bootstrap declares microphone and speech privacy and audio entitlement', () {
+    final source = File('tool/prepare_platforms.dart').readAsStringSync();
+    expect(source, contains('NSMicrophoneUsageDescription'));
+    expect(source, contains('NSSpeechRecognitionUsageDescription'));
+    expect(source, contains('com.apple.security.device.audio-input'));
+  });
+}
