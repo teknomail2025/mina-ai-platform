@@ -361,7 +361,7 @@ async function githubSaveConnection(db,env,tokenData,user){
 async function githubGetAccessToken(db,env){
  if(!githubAppConfigured(env))throw new Error("GitHub App sunucu yapılandırması eksik.");
  await ensureGithubSchema(db);
- const row=await db.prepare("SELECT token_ciphertext, token_iv, account_login, account_id, access_token_expires_at, refresh_token_expires_at FROM mina_github_connection WHERE id = 1").first();
+ const row=await db.prepare("SELECT token_ciphertext, token_iv, account_login, account_id, access_token_expires_at, refresh_token_expires_at FROM mina_github_connection WHERE id = 1").bind().first();
  if(!row)return null;
  let saved=await githubDecrypt(env,row.token_ciphertext,row.token_iv);
  if(Number(saved.accessTokenExpiresAt)>Date.now()+120000)return {token:saved.accessToken,login:row.account_login,id:row.account_id,expiresAt:saved.accessTokenExpiresAt};
@@ -372,7 +372,7 @@ async function githubGetAccessToken(db,env){
  if(!response.ok||!data.access_token||!data.refresh_token)throw new Error("GitHub oturumu yenilenemedi; yeniden bağlan.");
  const user={login:row.account_login,id:row.account_id};
  const refreshed=await githubSaveConnection(db,env,data,user);
- saved=await githubDecrypt(env,(await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").first()).token_ciphertext,(await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").first()).token_iv);
+ saved=await githubDecrypt(env,(await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").bind().first()).token_ciphertext,(await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").first()).token_iv);
  return {token:saved.accessToken,login:refreshed.login,id:refreshed.id,expiresAt:refreshed.expiresAt};
 }
 async function githubApiRequest(token,path,options={}){
@@ -855,7 +855,7 @@ export default {
   }
   if(url.pathname==="/api/github/status"&&request.method==="GET"){
     let connection=null;
-    try{if(env.MINA_DB&&githubAppConfigured(env)){await ensureGithubSchema(env.MINA_DB);connection=await env.MINA_DB.prepare("SELECT account_login, account_id, access_token_expires_at, refresh_token_expires_at, updated_at FROM mina_github_connection WHERE id = 1").first();}}catch{}
+    try{if(env.MINA_DB&&githubAppConfigured(env)){await ensureGithubSchema(env.MINA_DB);connection=await env.MINA_DB.prepare("SELECT account_login, account_id, access_token_expires_at, refresh_token_expires_at, updated_at FROM mina_github_connection WHERE id = 1").bind().first();}}catch{}
     return json({configured:githubAppConfigured(env),connected:!!connection,account:connection?.account_login||null,expiresAt:connection?.access_token_expires_at||null,installUrl:githubInstallUrl(env),message:!githubAppConfigured(env)?"GitHub App sunucu ayarları bekleniyor.":connection?"GitHub hesabı güvenli biçimde bağlandı.":"GitHub hesabı henüz bağlanmadı."},200,{...cors,"Cache-Control":"no-store"});
   }
   if(url.pathname==="/api/github/disconnect"&&request.method==="POST"){
