@@ -356,7 +356,11 @@ class MinaLiveVoiceController extends ChangeNotifier {
       _notify();
     } catch (error) {
       await _fail(
-        error is MinaApiException ? error.message : 'Mikrofon başlatılamadı.',
+        error is MinaApiException
+            ? error.message
+            : Platform.isWindows
+                ? 'Windows Ayarlar > Gizlilik ve güvenlik > Mikrofon bölümünde masaüstü uygulamalarına erişim izni ver.'
+                : 'Mikrofon başlatılamadı.',
         session,
       );
     }
