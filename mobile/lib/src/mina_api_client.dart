@@ -18,12 +18,13 @@ class MinaApiClient {
       defaultValue: _defaultApiBase,
     ),
     String? platform,
-  })  : _tokenStore = tokenStore,
-        _http = httpClient ?? http.Client(),
+  })  : _http = httpClient ?? http.Client(),
         _baseUri = _validatedBaseUri(apiBase),
-        _platform = _normalizePlatform(platform ?? _currentPlatform());
+        _platform = _normalizePlatform(platform ?? _currentPlatform()) {
+    _tokenStore = tokenStore;
+  }
 
-  final MinaTokenStore _tokenStore;
+  late final MinaTokenStore _tokenStore;
   final http.Client _http;
   final Uri _baseUri;
   final String _platform;
