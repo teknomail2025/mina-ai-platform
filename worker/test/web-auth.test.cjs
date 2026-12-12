@@ -16,11 +16,12 @@ test("admin login does not opt into persistent storage by default", () => {
   assert.ok(loginHtml.includes("Oturumumu açık tut"));
 });
 
-test("legacy persistent admin tokens are revoked and no longer read from localStorage", () => {
-  assert.ok(authSource.includes("const legacyPersistentToken="));
+test("legacy persistent admin tokens are migrated once while explicit remember-me remains supported", () => {
+  assert.ok(authSource.includes('localStorage.getItem(LEGACY_TOKEN_MIGRATION_KEY)==="done"'));
+  assert.ok(authSource.includes('localStorage.setItem(LEGACY_TOKEN_MIGRATION_KEY,"done")'));
   assert.ok(authSource.includes('nativeFetch(API_BASE+"/api/auth/logout"'));
-  assert.ok(authSource.includes('Authorization:"Bearer "+legacyPersistentToken'));
-  assert.ok(authSource.includes('const token=()=>{try{return sessionStorage.getItem(TOKEN_KEY)||"";}catch{return "";}'));
+  assert.ok(authSource.includes('localStorage.getItem(TOKEN_KEY)||""'));
+  assert.ok(authSource.includes('(rememberMe?localStorage:sessionStorage).setItem(TOKEN_KEY,value)'));
 });
 
 test("static frontend applies a restrictive Content Security Policy", () => {
