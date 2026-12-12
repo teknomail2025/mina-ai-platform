@@ -923,6 +923,61 @@ export default {
       catch{return json({error:"Dosya UTF-8 metin olarak çözümlenemedi."},415,cors);}
     }catch(error){return json({error:"GitHub dosya içeriği okunamadı."},502,cors);}
   }
+  if(url.pathname==="/api/github/repo/branch"&&request.method==="POST"){
+    const parsed=await readJsonLimited(request,8192);
+    if(parsed.tooLarge)return json({error:"Dal isteği çok büyük."},413,cors);
+    const body=parsed.value||{},owner=body.owner||"",name=body.repo||"",branchName=body.branch||"",baseBranch=body.base_branch||"";
+    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validMinaBranchName(branchName)||baseBranch&&(!/^[A-Za-z0-9._/-]{1,100}$/.test(baseBranch)||baseBranch.includes("..")||baseBranch.startsWith("/")||baseBranch.endsWith("/")))return json({error:"Depo veya Mina çalışma dalı bilgisi geçersiz."},400,cors);
+    if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
+    try{
+      const auth=await getGitHubAccessToken(env,env.MINA_DB);
+      if(!auth)return json({error:"GitHub bağlantısı yok veya süresi dolmuş. Yeniden bağlan."},401,cors);
+      const repoResponse=await githubApiFetch(auth.token,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(name));
+      const repoData=await repoResponse.json().catch(()=>({}));
+      if(!repoResponse.ok)return json({error:repoResponse.status===404?"Depo bulunamadı veya Mina'nın erişimi yok.":"Depo bilgisi alınamadı."},repoResponse.status===404?404:502,cors);
+      const base=baseBranch||repoData.default_branch||"main";
+      if(branchName===base)return json({error:"Mina yalnızca ayrı bir çalışma dalı oluşturabilir; varsayılan dal hedeflenemez."},400,cors);
+      const refPath=base.split("/").map(encodeURIComponent).join("/");
+      const baseResponse=await githubApiFetch(auth.token,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(name)+"/git/ref/heads/"+refPath);
+      const baseData=await baseResponse.json().catch(()=>({}));
+      if(!baseResponse.ok||!baseData.object?.sha)return json({error:"Başlangıç dalının commit bilgisi alınamadı."},502,cors);
+      const createResponse=await githubApiRequest(auth.token,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(name)+"/git/refs",{method:"POST",body:JSON.stringify({ref:"refs/heads/"+branchName,sha:baseData.object.sha})});
+      const created=await createResponse.json().catch(()=>({}));
+      if(!createResponse.ok)return json({error:createResponse.status===422?"Bu dal zaten var veya GitHub dal oluşturmayı reddetti.":"Mina çalışma dalı oluşturulamadı."},createResponse.status===422?409:502,cors);
+      return json({created:true,branch:branchName,base,sha:created.object?.sha||baseData.object.sha},201,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub çalışma dalı oluşturulamadı."},502,cors);}
+  }
+  if(url.pathname==="/api/github/repo/contents"&&request.method==="PUT"){
+    const parsed=await readJsonLimited(request,1_100_000);
+    if(parsed.tooLarge)return json({error:"Dosya içeriği 1 MB sınırını aşıyor."},413,cors);
+    const body=parsed.value||{},owner=body.owner||"",name=body.repo||"",filePath=body.path||"",branchName=body.branch||"",content=body.content,message=body.message||"",sha=body.sha;
+    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validGitHubFilePath(filePath)||!validMinaBranchName(branchName)||typeof content!=="string"||content.length>1_000_000||!message.trim()||message.length>120||sha!==undefined&&!/^[0-9a-f]{40}$/i.test(sha))return json({error:"Dosya kaydetme isteği geçersiz. Yalnızca Mina çalışma dallarına commit yapılabilir."},400,cors);
+    if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
+    try{
+      const auth=await getGitHubAccessToken(env,env.MINA_DB);
+      if(!auth)return json({error:"GitHub bağlantısı yok veya süresi dolmuş. Yeniden bağlan."},401,cors);
+      const endpoint="/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(name)+"/contents/"+filePath.split("/").map(encodeURIComponent).join("/");
+      const response=await githubApiRequest(auth.token,endpoint,{method:"PUT",body:JSON.stringify({message:message.trim(),content:utf8ToBase64(content),branch:branchName,...(sha?{sha}:{})})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)return json({error:response.status===409||response.status===422?"Dosya kaydedilemedi. Dalı, mevcut dosya SHA bilgisini ve GitHub Contents yazma iznini kontrol et.":"GitHub dosya commit işlemi başarısız."},response.status===409||response.status===422?409:502,cors);
+      return json({saved:true,path:data.content?.path||filePath,branch:branchName,sha:data.content?.sha||null,commit:data.commit?.sha||null,html_url:data.content?.html_url||null},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub dosyası kaydedilemedi."},502,cors);}
+  }
+  if(url.pathname==="/api/github/repo/pull-request"&&request.method==="POST"){
+    const parsed=await readJsonLimited(request,16384);
+    if(parsed.tooLarge)return json({error:"Pull request açıklaması çok büyük."},413,cors);
+    const body=parsed.value||{},owner=body.owner||"",name=body.repo||"",head=body.head||"",base=body.base||"",title=typeof body.title==="string"?body.title.trim():"",description=typeof body.body==="string"?body.body:"";
+    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validMinaBranchName(head)||!/^[A-Za-z0-9._/-]{1,100}$/.test(base)||base.includes("..")||base.startsWith("/")||base.endsWith("/")||head===base||!title||title.length>120||description.length>6000)return json({error:"Pull request bilgileri geçersiz. Kaynak dal Mina çalışma dalı olmalı."},400,cors);
+    if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
+    try{
+      const auth=await getGitHubAccessToken(env,env.MINA_DB);
+      if(!auth)return json({error:"GitHub bağlantısı yok veya süresi dolmuş. Yeniden bağlan."},401,cors);
+      const response=await githubApiRequest(auth.token,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(name)+"/pulls",{method:"POST",body:JSON.stringify({title,head,base,body:description})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)return json({error:response.status===422?"Pull request oluşturulamadı. Açık PR veya karşılaştırılabilir commit bulunmadığını kontrol et.":"GitHub pull request işlemi başarısız."},response.status===422?409:502,cors);
+      return json({created:true,number:data.number,url:data.html_url,state:data.state,head,base},201,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub pull request oluşturulamadı."},502,cors);}
+  }
   if(url.pathname==="/api/discipline/voice-check"&&request.method==="POST"){
     if(!env.MINA_DB)return json({error:"Disiplin veritabanı yapılandırılmamış."},503,cors);
     const parsed=await readJsonLimited(request,8192);
