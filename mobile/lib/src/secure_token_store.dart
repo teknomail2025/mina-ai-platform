@@ -16,10 +16,13 @@ class SecureTokenStore implements MinaTokenStore {
   static const _key = 'mina.session.token.v1';
   final FlutterSecureStorage _storage;
 
+  @override
   Future<void> write(String token) =>
       _storage.write(key: _key, value: token);
 
+  @override
   Future<String?> read() => _storage.read(key: _key);
 
+  @override
   Future<void> clear() => _storage.delete(key: _key);
 }
