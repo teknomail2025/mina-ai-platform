@@ -634,7 +634,7 @@ unawaited(_scrollController.animateTo(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Mina AI', style: TextStyle(fontWeight: FontWeight.w700)),
-                Text('Çevrimiçi sohbet', style: TextStyle(fontSize: 11)),
+                Text('@' + widget.username + ' · Türkçe sohbet', style: TextStyle(fontSize: 11)),
               ],
             ),
           ],
@@ -777,10 +777,11 @@ unawaited(_scrollController.animateTo(
 }
 
 class _ChatMessage {
-  const _ChatMessage({required this.role, required this.content});
+  const _ChatMessage({required this.role, required this.content, this.attachmentName});
 
   final String role;
   final String content;
+  final String? attachmentName;
 }
 
 class _MessageBubble extends StatelessWidget {
@@ -811,9 +812,33 @@ class _MessageBubble extends StatelessWidget {
               color: isUser ? colors.primaryContainer : const Color(0xFFEAE7F0),
             ),
           ),
-          child: SelectableText(
-            message.content,
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (message.attachmentName != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.attach_file, size: 16),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          message.attachmentName!,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              SelectableText(
+                message.content,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.4),
+              ),
+            ],
           ),
         ),
       ),
