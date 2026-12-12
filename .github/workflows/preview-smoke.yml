@@ -139,7 +139,6 @@ jobs:
           echo "$INCIDENTS" | jq -e --arg id "$INCIDENT_ID" 'any(.incidents[]?; .id == $id)' >/dev/null
           echo "$INCIDENTS" | jq -e --arg id "$INCIDENT_ID" '[.incidents[]? | select(.id == $id) | (.message + .stack)] | all(contains("[REDACTED]"))' >/dev/null
           echo "Self-healing authentication, fail-closed runner defaults, incident capture and credential redaction passed."
-          fi
 
           FILE_DATA="$(printf 'Mina Preview smoke test\n' | base64 -w0)"
           UPLOAD_BODY="$(jq -nc --arg name 'mina-preview-smoke.txt' --arg data "$FILE_DATA" '{name:$name,data:$data}')"
