@@ -585,7 +585,7 @@ export default {
     else await env.MINA_DB.prepare("UPDATE mina_discipline_state SET appeal_status = 'rejected', updated_at = ? WHERE user_id = ?").bind(now,userId).run();
     return json({reviewed:true,decision:action,restrictionCleared:action==="approve",note},200,{...cors,"Cache-Control":"no-store"});
   }
-  if(url.pathname==="/api/providers"&&request.method==="GET") return json({providers:{gemini:!!env.GEMINI_API_KEY,openai:!!env.OPENAI_API_KEY,anthropic:!!env.ANTHROPIC_API_KEY,huggingface:!!env.HF_TOKEN}},200,cors);
+  if(url.pathname==="/api/providers"&&request.method==="GET") return json({providers:{gemini:!!env.GEMINI_API_KEY,openai:!!env.OPENAI_API_KEY,anthropic:!!env.ANTHROPIC_API_KEY,huggingface:false},configured:{gemini:!!env.GEMINI_API_KEY,openai:!!env.OPENAI_API_KEY,anthropic:!!env.ANTHROPIC_API_KEY,huggingface:!!env.HF_TOKEN},supported:{gemini:true,openai:true,anthropic:true,huggingface:false}},200,cors);
   if(url.pathname==="/api/models"&&request.method==="GET") {
     const models=getGeminiModels(env);
     return json({provider:"Google Gemini",mode:"automatic",models:[{id:models.fast,role:"fast"},{id:models.advanced,role:"advanced"},{id:models.image,role:"image"},{id:models.imageFallback,role:"image_fallback"},{id:models.imageSecondaryFallback,role:"image_secondary_fallback"},{id:models.live,role:"live"}]},200,cors);
