@@ -313,6 +313,31 @@ test("protected API endpoints reject guests", async () => {
   assert.equal(result.status, 401);
 });
 
+test("provider readiness distinguishes configured keys from implemented providers", async () => {
+  const { worker } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/providers", {
+    token: login.data.token,
+    env: { OPENAI_API_KEY: "openai-test-key", ANTHROPIC_API_KEY: "anthropic-test-key", HF_TOKEN: "hf-test-token" }
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.data.providers, { gemini: true, openai: true, anthropic: true, huggingface: false });
+  assert.equal(result.data.configured.huggingface, true);
+  assert.equal(result.data.supported.huggingface, false);
+});
+
+test("configured Hugging Face token does not enable the unimplemented chat provider", async () => {
+  const { worker } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    env: { HF_TOKEN: "hf-test-token" },
+    body: { provider: "huggingface", messages: [{ role: "user", content: "Merhaba Mina" }] }
+  });
+  assert.equal(result.status, 501);
+  assert.match(result.data.error, /henüz etkinleştirilmedi/);
+});
+
 test("login rejects an incorrect password", async () => {
   const { worker } = createWorker();
   const result = await call(worker, "/api/auth/login", {
