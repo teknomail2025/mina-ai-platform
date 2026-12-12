@@ -463,6 +463,9 @@ unawaited(_scrollController.animateTo(
         _createConversation(save: false);
         _queueWorkspaceSave();
       } else {
+        _conversations.sort((a, b) =>
+            ((b['updatedAt'] as num?)?.toInt() ?? 0)
+                .compareTo((a['updatedAt'] as num?)?.toInt() ?? 0));
         final selected = _conversations.first;
         _activateConversation(selected['id']?.toString() ?? '');
       }
@@ -615,6 +618,12 @@ unawaited(_scrollController.animateTo(
         }
       }
     });
+  }
+
+  Future<void> _logoutWithSync() async {
+    await _workspaceSaveQueue;
+    if (!mounted) return;
+    await widget.onLogout();
   }
 
   Future<void> _confirmReloadWorkspace() async {
@@ -966,7 +975,7 @@ unawaited(_scrollController.animateTo(
           IconButton(
             key: const Key('chat.logout'),
             tooltip: 'Oturumu kapat',
-            onPressed: widget.onLogout,
+            onPressed: _logoutWithSync,
             icon: const Icon(Icons.logout),
           ),
           const SizedBox(width: 6),
