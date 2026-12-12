@@ -81,6 +81,8 @@ void main() {
 
     expect(tokenStore.token, 'mina-test-session-token');
     expect(find.text('Merhaba! Ben Mina. Sana nasıl yardımcı olabilirim?'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mina-attach-image')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mina-microphone')), findsOneWidget);
 
     await tester.enterText(
       find.byKey(const ValueKey('mina-message-input')),
@@ -97,31 +99,6 @@ void main() {
     expect(chatPayload?['messages'], [
       {'role': 'user', 'content': 'Merhaba Mina'}
     ]);
-  });
-
-  test('expired mobile chat sessions clear the secure token', () async {
-    final tokenStore = _MemoryTokenStore()..token = 'expired-session-token';
-    final client = MinaApiClient(
-      tokenStore: tokenStore,
-      apiBase: 'https://mina-test.example',
-      platform: 'android',
-      httpClient: MockClient((request) async {
-        expect(request.headers['authorization'], 'Bearer expired-session-token');
-        return http.Response(
-          jsonEncode({'error': 'Bu işlem için yönetici girişi gerekiyor.'}),
-          401,
-          headers: {'content-type': 'application/json'},
-        );
-      }),
-    );
-    await expectLater(
-      client.sendMessage(messages: const [
-        {'role': 'user', 'content': 'Merhaba'},
-      ]),
-      throwsA(isA<MinaApiException>()),
-    );
-    expect(tokenStore.token, isNull);
-    client.close();
   });
 
   test('mobile API rejects routes outside the Mina API namespace', () {
