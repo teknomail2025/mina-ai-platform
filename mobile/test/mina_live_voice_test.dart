@@ -1,0 +1,299 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:mina_companion/src/mina_api_client.dart';
+import 'package:mina_companion/src/mina_live_voice.dart';
+import 'package:mina_companion/src/secure_token_store.dart';
+
+void main() {
+  test('Live voice streams microphone PCM and plays the completed audio turn', () async {
+    final httpClient = _FakeHttpClient((request) {
+      if (request.url.path == '/api/live-token') {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['messages'], [
+          {'role': 'user', 'content': 'Önceki mesaj'},
+        ]);
+        return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      }
+      if (request.url.path == '/api/live-minute') {
+        return _json({'consumed': true});
+      }
+      if (request.url.path == '/api/discipline/voice-check') {
+        return _json({'restricted': false});
+      }
+      throw StateError('Unexpected route: ${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: _FakeTokenStore()..token = 'session-token',
+      httpClient: httpClient,
+      platform: 'android',
+    );
+    final socket = _FakeVoiceSocket();
+    final connector = _FakeVoiceConnector(socket);
+    final capture = _FakeVoiceCapture();
+    final output = _FakeVoiceOutput();
+    final controller = MinaLiveVoiceController(
+      apiClient: api,
+      socketConnector: connector,
+      capture: capture,
+      output: output,
+    );
+
+    await controller.start(contextMessages: [
+      {'role': 'user', 'content': 'Önceki mesaj'},
+    ]);
+    expect(controller.isConnecting, isTrue);
+    expect(connector.uri?.queryParameters['access_token'], 'temporary-live-token');
+    final setup = jsonDecode(socket.sent.single) as Map;
+    expect(setup['setup']['model'], 'models/gemini-live');
+    expect(setup['setup']['generationConfig']['responseModalities'], ['AUDIO']);
+
+    socket.emit({'setupComplete': {}});
+    await pumpEventQueue();
+    expect(controller.isActive, isTrue);
+    expect(controller.status, 'Seni dinliyorum…');
+
+    final microphoneBytes = Uint8List.fromList([1, 2, 3, 4]);
+    capture.streamController!.add(microphoneBytes);
+    await pumpEventQueue();
+    final audioMessage = jsonDecode(socket.sent.last) as Map;
+    expect(audioMessage['realtimeInput']['audio']['mimeType'], 'audio/pcm;rate=16000');
+    expect(audioMessage['realtimeInput']['audio']['data'], base64Encode(microphoneBytes));
+
+    final responsePcm = Uint8List.fromList([10, 0, 20, 0, 30, 0, 40, 0]);
+    socket.emit({
+      'serverContent': {
+        'inputTranscription': {'text': 'Merhaba Mina'},
+        'outputTranscription': {'text': 'Merhaba Baba'},
+        'modelTurn': {
+          'parts': [
+            {'inlineData': {'data': base64Encode(responsePcm)}}
+          ],
+        },
+        'turnComplete': true,
+      },
+    });
+    await pumpEventQueue();
+
+    expect(controller.turns, hasLength(1));
+    expect(controller.turns.single.input, 'Merhaba Mina');
+    expect(controller.turns.single.output, 'Merhaba Baba');
+    expect(output.played, hasLength(1));
+    expect(String.fromCharCodes(output.played.single.take(4)), 'RIFF');
+    expect(
+      ByteData.sublistView(output.played.single, 24, 28).getUint32(0, Endian.little),
+      24000,
+    );
+
+    await controller.stop();
+    expect(controller.isActive, isFalse);
+    expect(socket.closed, isTrue);
+    expect(capture.stopCount, greaterThan(0));
+    controller.dispose();
+    api.close();
+    await pumpEventQueue();
+  });
+
+  test('Live voice fails closed when transcript moderation is unavailable', () async {
+    final httpClient = _FakeHttpClient((request) {
+      if (request.url.path == '/api/live-token') {
+        return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      }
+      if (request.url.path == '/api/live-minute') return _json({'consumed': true});
+      if (request.url.path == '/api/discipline/voice-check') {
+        return _json({'error': 'moderation unavailable'}, status: 503);
+      }
+      throw StateError('Unexpected route: ${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: _FakeTokenStore()..token = 'session-token',
+      httpClient: httpClient,
+    );
+    final socket = _FakeVoiceSocket();
+    final capture = _FakeVoiceCapture();
+    final controller = MinaLiveVoiceController(
+      apiClient: api,
+      socketConnector: _FakeVoiceConnector(socket),
+      capture: capture,
+      output: _FakeVoiceOutput(),
+    );
+
+    await controller.start();
+    socket.emit({'setupComplete': {}});
+    await pumpEventQueue();
+    expect(controller.isActive, isTrue);
+
+    socket.emit({
+      'serverContent': {
+        'inputTranscription': {'text': 'Bu bir test mesajıdır.'},
+        'turnComplete': true,
+      },
+    });
+    await pumpEventQueue();
+
+    expect(controller.isActive, isFalse);
+    expect(controller.status, contains('güvenlik kontrolü yapılamadı'));
+    expect(socket.closed, isTrue);
+    controller.dispose();
+    api.close();
+    await pumpEventQueue();
+  });
+
+  test('Live voice does not connect when microphone permission is denied', () async {
+    final httpClient = _FakeHttpClient(
+      (_) => throw StateError('Token endpoint must not be called.'),
+    );
+    final api = MinaApiClient(
+      tokenStore: _FakeTokenStore()..token = 'session-token',
+      httpClient: httpClient,
+    );
+    final capture = _FakeVoiceCapture()..permission = false;
+    final connector = _FakeVoiceConnector(_FakeVoiceSocket());
+    final controller = MinaLiveVoiceController(
+      apiClient: api,
+      socketConnector: connector,
+      capture: capture,
+      output: _FakeVoiceOutput(),
+    );
+
+    await controller.start();
+    expect(controller.isActive, isFalse);
+    expect(controller.isConnecting, isFalse);
+    expect(controller.status, contains('Mikrofon izni verilmedi'));
+    expect(connector.uri, isNull);
+    expect(httpClient.requests, isEmpty);
+    controller.dispose();
+    api.close();
+    await pumpEventQueue();
+  });
+
+  test('PCM to WAV conversion writes a valid mono 24 kHz header and drops odd trailing byte', () {
+    final wav = minaPcm16ToWav(Uint8List.fromList([1, 2, 3, 4, 5]));
+    expect(String.fromCharCodes(wav.take(4)), 'RIFF');
+    expect(String.fromCharCodes(wav.skip(8).take(4)), 'WAVE');
+    expect(ByteData.sublistView(wav, 24, 28).getUint32(0, Endian.little), 24000);
+    expect(ByteData.sublistView(wav, 40, 44).getUint32(0, Endian.little), 4);
+    expect(wav.length, 48);
+  });
+}
+
+http.Response _json(Map<String, dynamic> value, {int status = 200}) =>
+    http.Response(
+      jsonEncode(value),
+      status,
+      headers: {'content-type': 'application/json'},
+    );
+
+class _FakeTokenStore implements SecureTokenStore {
+  String? token;
+
+  @override
+  Future<void> write(String value) async => token = value;
+
+  @override
+  Future<String?> read() async => token;
+
+  @override
+  Future<void> clear() async => token = null;
+}
+
+class _FakeHttpClient extends http.BaseClient {
+  _FakeHttpClient(this.handler);
+
+  final http.Response Function(http.BaseRequest request) handler;
+  final List<http.BaseRequest> requests = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    requests.add(request);
+    final response = handler(request);
+    return http.StreamedResponse(
+      Stream.value(utf8.encode(response.body)),
+      response.statusCode,
+      headers: response.headers,
+      request: request,
+    );
+  }
+}
+
+class _FakeVoiceSocket implements MinaVoiceSocket {
+  final StreamController<dynamic> _events = StreamController<dynamic>.broadcast();
+  final List<String> sent = [];
+  bool closed = false;
+
+  @override
+  Stream<dynamic> get stream => _events.stream;
+
+  @override
+  void send(String message) => sent.add(message);
+
+  void emit(Map<String, dynamic> message) => _events.add(jsonEncode(message));
+
+  @override
+  Future<void> close() async {
+    closed = true;
+    if (!_events.isClosed) await _events.close();
+  }
+}
+
+class _FakeVoiceConnector implements MinaVoiceSocketConnector {
+  _FakeVoiceConnector(this.socket);
+
+  final _FakeVoiceSocket socket;
+  Uri? uri;
+
+  @override
+  Future<MinaVoiceSocket> connect(Uri value) async {
+    uri = value;
+    return socket;
+  }
+}
+
+class _FakeVoiceCapture implements MinaVoiceCapture {
+  bool permission = true;
+  int stopCount = 0;
+  StreamController<Uint8List>? streamController;
+
+  @override
+  Future<bool> hasPermission() async => permission;
+
+  @override
+  Future<Stream<Uint8List>> startStream() async {
+    streamController = StreamController<Uint8List>.broadcast();
+    return streamController!.stream;
+  }
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> resume() async {}
+
+  @override
+  Future<void> stop() async {
+    stopCount++;
+    final controller = streamController;
+    streamController = null;
+    if (controller != null && !controller.isClosed) await controller.close();
+  }
+
+  @override
+  void dispose() {}
+}
+
+class _FakeVoiceOutput implements MinaVoiceOutput {
+  final List<Uint8List> played = [];
+  int stopCount = 0;
+
+  @override
+  Future<void> play(Uint8List wavBytes) async => played.add(wavBytes);
+
+  @override
+  Future<void> stop() async => stopCount++;
+
+  @override
+  Future<void> dispose() async {}
+}
