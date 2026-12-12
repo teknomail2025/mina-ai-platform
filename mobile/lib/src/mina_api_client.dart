@@ -185,9 +185,11 @@ class MinaApiClient {
     final bytes = attachment.bytes;
     if (attachment.mimeType == 'image/png') {
       const signature = [137, 80, 78, 71, 13, 10, 26, 10];
-      return bytes.length >= signature.length &&
-          List.generate(signature.length, (index) => bytes[index])
-              .every((value) => value == signature[bytes.indexOf(value)]);
+      if (bytes.length < signature.length) return false;
+      for (var index = 0; index < signature.length; index++) {
+        if (bytes[index] != signature[index]) return false;
+      }
+      return true;
     }
     if (attachment.mimeType == 'image/jpeg') {
       return bytes.length >= 3 && bytes[0] == 0xff &&
