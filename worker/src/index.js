@@ -527,6 +527,8 @@ export default {
    if(env.MINA_DB){
      await ensureAdminAuthSchema(env.MINA_DB);
      await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)").bind(now,now-86400).run();
+     await ensureGithubSchema(env.MINA_DB);
+     await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE expires_at <= ?").bind(now).run();
      await env.MINA_DB.prepare("DELETE FROM mina_admin_login_attempts WHERE updated_at <= ?").bind(now-86400).run();
    }
  } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
