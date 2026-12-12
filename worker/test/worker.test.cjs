@@ -1286,7 +1286,7 @@ test("frontend applies chat capability to the composer and sends capability sett
   assert.match(frontendSource, /els\.input\.disabled=chatDisabled\|\|busy/);
   assert.match(frontendSource, /MINA_CAPABILITIES\.chat===false/);
   assert.match(frontendSource, /capabilities:\s*MINA_CAPABILITIES/);
-  assert.match(frontendSource, /id="minaProviderSelect"/);
+  assert.doesNotMatch(frontendSource, /minaProviderSelect/);
   assert.doesNotMatch(frontendSource, /OPENAI_API_KEY|ANTHROPIC_API_KEY/);
 });
 
