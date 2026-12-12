@@ -1,6 +1,6 @@
 # Mina companion app
 
-This Flutter app provides the first usable mobile/desktop client for Mina AI: Turkish-first sign-in, secure session restoration, text chat, supported file/image/video attachments, camera capture on supported devices, image generation, and logout. It uses the same Mina Worker API as the web client.
+This Flutter app provides the first usable mobile/desktop client for Mina AI: Turkish-first sign-in, secure session restoration, text chat, supported file/image/video attachments, camera capture on supported devices, image generation, Live voice conversations, and logout. It uses the same Mina Worker API as the web client.
 
 ## Included in this phase
 - Turkish-first Material 3 login and chat screens.
