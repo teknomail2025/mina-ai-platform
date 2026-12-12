@@ -146,9 +146,6 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
               if (sql.startsWith("SELECT token_ciphertext, token_iv, account_login")) return githubConnectionRow ? {token_ciphertext:githubConnectionRow.token_ciphertext,token_iv:githubConnectionRow.token_iv,account_login:githubConnectionRow.account_login,account_id:githubConnectionRow.account_id,access_token_expires_at:githubConnectionRow.access_token_expires_at,refresh_token_expires_at:githubConnectionRow.refresh_token_expires_at} : null;
               if (sql.startsWith("SELECT token_ciphertext, token_iv FROM mina_github_connection")) return githubConnectionRow ? {token_ciphertext:githubConnectionRow.token_ciphertext,token_iv:githubConnectionRow.token_iv} : null;
               if (sql.startsWith("SELECT account_login, account_id")) return githubConnectionRow ? {account_login:githubConnectionRow.account_login,account_id:githubConnectionRow.account_id,access_token_expires_at:githubConnectionRow.access_token_expires_at,refresh_token_expires_at:githubConnectionRow.refresh_token_expires_at,updated_at:githubConnectionRow.updated_at} : null;
-              if (sql.startsWith("DELETE FROM mina_github_oauth_states") && sql.includes("RETURNING")) {
-                const row=githubOAuthStateStore.get(values[0]);if(!row||row.expires_at<=values[1])return null;githubOAuthStateStore.delete(values[0]);return {verifier_ciphertext:row.verifier_ciphertext,verifier_iv:row.verifier_iv};
-              }
               if (sql.startsWith("SELECT attempts, window_started_at FROM mina_admin_login_attempts")) {
                 return loginAttemptStore.get(values[0]) || null;
               }
@@ -206,8 +203,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
               } else if (sql.startsWith("INSERT INTO mina_github_connection")) {
                 githubConnectionRow={token_ciphertext:values[0],token_iv:values[1],account_login:values[2],account_id:values[3],access_token_expires_at:values[4],refresh_token_expires_at:values[5],updated_at:values[6]};
               } else if (sql.startsWith("DELETE FROM mina_github_connection")) githubConnectionRow=null;
-              if (sql.startsWith("DELETE FROM mina_github_connection")) githubConnectionRow=null;
-                    if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) loginAttemptStore.delete(values[0]);
+              if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) loginAttemptStore.delete(values[0]);
               else if (sql.startsWith("INSERT INTO mina_admin_sessions")) adminSessionStore.set(values[0], { jti: values[0], expires_at: values[1], revoked_at: null, created_at: values[2] });
               else if (sql.startsWith("UPDATE mina_admin_sessions")) {
                 const row = adminSessionStore.get(values[1]);
@@ -258,6 +254,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
           return sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
         },
         run: async () => {
+          if (sql.startsWith("DELETE FROM mina_github_connection")) githubConnectionRow=null;
           if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) loginAttemptStore.delete(values[0]);
           else if (sql.startsWith("INSERT INTO mina_admin_sessions")) adminSessionStore.set(values[0], { jti: values[0], expires_at: values[1], revoked_at: values[2], created_at: values[3] });
           else if (sql.startsWith("UPDATE mina_admin_sessions")) {
