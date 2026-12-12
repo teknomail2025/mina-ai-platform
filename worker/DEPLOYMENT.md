@@ -24,10 +24,28 @@ Optional provider integrations, only when intentionally enabled:
 
 Hugging Face chat uses the OpenAI-compatible Inference Providers endpoint. The default model is `deepseek-ai/DeepSeek-V4.1-Flash`; optionally set the non-secret Worker variables `HF_MODEL` and `HF_ADVANCED_MODEL` to model IDs available to the Hugging Face Inference Providers account. The model IDs are configuration, not credentials. The web settings page exposes only providers whose server-side secrets are configured.
 
+### GitHub App connection
+
+Mina uses a GitHub App user-authorization flow (not a browser-stored personal access token). Register a GitHub App and set its callback URL to exactly:
+
+`https://mina-ai-api.teknomail2025.workers.dev/api/github/callback`
+
+Use `https://teknomail2025.github.io/` as the homepage URL. Enable user authorization during installation. For the current repository-browsing phase, grant only **Metadata: read-only** and **Contents: read-only**. Install the App only on the repositories Mina should be able to view. If repository write/branch/pull-request features are added later, review and explicitly grant the additional permissions at that time; do not grant them pre-emptively.
+
+Configure these Worker settings (never commit credentials):
+
+- `GITHUB_CLIENT_ID` — GitHub App Client ID (non-secret Worker variable).
+- `GITHUB_CLIENT_SECRET` — GitHub App Client Secret (Cloudflare Worker Secret).
+- `GITHUB_REDIRECT_URI` — exact callback URL shown above (non-secret Worker variable).
+- `GITHUB_FRONTEND_URL` — optional frontend origin; defaults to `https://teknomail2025.github.io`.
+
+The OAuth flow uses an unguessable one-time state, PKCE S256 and `offline_access`. Access and refresh tokens are encrypted with a key derived from `SESSION_SECRET` before being stored in D1; tokens are never sent to the browser. Access tokens are refreshed server-side. Disconnect attempts to revoke the GitHub App authorization before deleting the local encrypted connection. The callback requires no admin bearer token because GitHub redirects the browser directly to it; the one-time state and PKCE verifier are validated server-side.
+
+
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
 - `HF_TOKEN` (Hugging Face fine-grained User Access Token with the `Make calls to Inference Providers` permission; stored only as a Cloudflare Worker Secret)
-- `GITHUB_TOKEN`
+
 
 ## Self-healing safeguards
 
