@@ -13,6 +13,16 @@ const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 
+test("GitHub App deployment docs require the exact callback and fine-grained repository permissions", () => {
+  assert.match(deploymentDocs, /GITHUB_CLIENT_ID/);
+  assert.match(deploymentDocs, /GITHUB_CLIENT_SECRET.*Cloudflare Worker Secret/);
+  assert.match(deploymentDocs, /GITHUB_REDIRECT_URI.*api\/github\/oauth\/callback/);
+  assert.match(deploymentDocs, /Metadata: read/);
+  assert.match(deploymentDocs, /Contents: read and write/);
+  assert.match(deploymentDocs, /PKCE S256/);
+  assert.match(deploymentDocs, /AES-GCM encryption at rest/);
+});
+
 test("repository-root Wrangler config is Preview-only and matches Cloudflare Build service", () => {
   assert.match(rootPreview, /^name = "mina-ai-platform"$/m);
   assert.ok(rootPreview.includes('main = "worker/src/index.js"'));
