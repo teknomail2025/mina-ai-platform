@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
-import 'dart:typed_data';
 
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter/foundation.dart';
@@ -138,6 +137,8 @@ class MinaLiveVoiceController extends ChangeNotifier {
         return;
       }
       final socket = _socket!;
+      // Stored for cancellation by _cleanupResources when this session ends.
+      // ignore: cancel_subscriptions
       _socketSub = socket.stream.listen(
         (event) {
           _eventQueue = _eventQueue.then((_) => _handleEvent(event, session)).catchError(
@@ -330,7 +331,9 @@ class MinaLiveVoiceController extends ChangeNotifier {
       _connecting = false;
       _active = true;
       _status = 'Seni dinliyorum…';
-      _micSub = stream.listen(
+      // Stored for cancellation by _cleanupResources when this session ends.
+    // ignore: cancel_subscriptions
+    _micSub = stream.listen(
         (chunk) {
           if (session != _session || !_active || _muted || chunk.isEmpty) return;
           _userAudioSinceTurn = true;
