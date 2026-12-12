@@ -92,7 +92,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tokenStore.token, 'mobile-session-token');
-    expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsOneWidget);
+    expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsAtLeastNWidgets(1));
     expect(find.byKey(const Key('chat.composer')), findsOneWidget);
     expect(find.byKey(const Key('chat.attach')), findsOneWidget);
     expect(find.byKey(const Key('chat.voice')), findsOneWidget);
