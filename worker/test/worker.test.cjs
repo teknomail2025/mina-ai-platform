@@ -103,6 +103,25 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         status: 200, headers: { "Content-Type": "application/json" }
       });
     }
+    if (target === "https://api.github.com/repos/mina-test-user/mina-demo") {
+      githubRequests.push({ url: target, options });
+      return new Response(JSON.stringify({ id: 77, full_name: "mina-test-user/mina-demo", default_branch: "main" }), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
+    if (target === "https://api.github.com/repos/mina-test-user/mina-demo/git/ref/heads/main") {
+      githubRequests.push({ url: target, options });
+      return new Response(JSON.stringify({ object: { sha: "1234567890123456789012345678901234567890" } }), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
+    if (target === "https://api.github.com/repos/mina-test-user/mina-demo/git/refs" && options.method === "POST") {
+      githubRequests.push({ url: target, options });
+      const payload = JSON.parse(options.body || "{}");
+      return new Response(JSON.stringify({ ref: payload.ref, object: { sha: payload.sha } }), {
+        status: 201, headers: { "Content-Type": "application/json" }
+      });
+    }
     if (target.startsWith("https://api.github.com/user/repos")) {
       githubRequests.push({ url: target, options });
       return new Response(JSON.stringify([{
@@ -110,6 +129,22 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         private: true, default_branch: "main", html_url: "https://github.com/mina-test-user/mina-demo",
         updated_at: "2026-12-12T12:00:00Z", permissions: { admin: true, push: true, pull: true }
       }]), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (target.includes("https://api.github.com/repos/mina-test-user/mina-demo/contents") && options.method === "PUT") {
+      githubRequests.push({ url: target, options });
+      const payload = JSON.parse(options.body || "{}");
+      return new Response(JSON.stringify({
+        content: { path: "README.md", sha: "fedcba9876543210fedcba9876543210fedcba98", html_url: "https://github.com/mina-test-user/mina-demo/blob/mina/test/README.md" },
+        commit: { sha: "abcdef0123456789abcdef0123456789abcdef01", message: payload.message }
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (target === "https://api.github.com/repos/mina-test-user/mina-demo/pulls" && options.method === "POST") {
+      githubRequests.push({ url: target, options });
+      const payload = JSON.parse(options.body || "{}");
+      return new Response(JSON.stringify({
+        number: 9, html_url: "https://github.com/mina-test-user/mina-demo/pull/9",
+        state: "open", head: { ref: payload.head }, base: { ref: payload.base }
+      }), { status: 201, headers: { "Content-Type": "application/json" } });
     }
     if (target.includes("https://api.github.com/repos/mina-test-user/mina-demo/contents")) {
       githubRequests.push({ url: target, options });
@@ -303,6 +338,15 @@ async function call(worker, endpoint, options = {}) {
   return { response, status: response.status, data: await response.json() };
 }
 
+async function connectGitHubForTest(worker, token, githubEnv) {
+  const start = await call(worker, "/api/github/connect", { token, env: githubEnv });
+  const state = new URL(start.data.authorizationUrl).searchParams.get("state");
+  const callback = new Request("https://mina-test.workers.dev/api/github/callback?code=temporary-code&state=" + encodeURIComponent(state));
+  const response = await worker.fetch(callback, githubEnv);
+  assert.equal(response.status, 302);
+  assert.match(response.headers.get("Location"), /github=connected/);
+}
+
 test("CORS preflight allows MinaData PUT with authorization", async () => {
   const { worker } = createWorker();
   const request = new Request("https://mina-test.workers.dev/api/memory", {
@@ -481,6 +525,66 @@ test("GitHub connection can be disconnected and private repository APIs reject g
   assert.equal(githubConnectionStore.row, null);
   const status = await call(worker, "/api/github/status", { token: login.data.token });
   assert.equal(status.data.connected, false);
+});
+
+test("GitHub repository writes are restricted to mina/* branches and require explicit authenticated API calls", async () => {
+  const { worker, githubRequests } = createWorker();
+  const guest = await call(worker, "/api/github/repo/branch", { method: "POST", body: { owner: "mina-test-user", repo: "mina-demo", branch: "mina/work" } });
+  assert.equal(guest.status, 401);
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const githubEnv = {
+    ...env,
+    GITHUB_CLIENT_ID: "Iv1.test-client-id",
+    GITHUB_CLIENT_SECRET: "test-client-secret",
+    GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback"
+  };
+  await connectGitHubForTest(worker, login.data.token, githubEnv);
+  const created = await call(worker, "/api/github/repo/branch", {
+    method: "POST", token: login.data.token, env: githubEnv,
+    body: { owner: "mina-test-user", repo: "mina-demo", branch: "mina/ai-work-1" }
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.branch, "mina/ai-work-1");
+  const createRef = githubRequests.find(item => item.url.endsWith("/git/refs"));
+  assert.equal(JSON.parse(createRef.options.body).ref, "refs/heads/mina/ai-work-1");
+  const defaultBranch = await call(worker, "/api/github/repo/branch", {
+    method: "POST", token: login.data.token, env: githubEnv,
+    body: { owner: "mina-test-user", repo: "mina-demo", branch: "main" }
+  });
+  assert.equal(defaultBranch.status, 400);
+  const saved = await call(worker, "/api/github/repo/contents", {
+    method: "PUT", token: login.data.token, env: githubEnv,
+    body: {
+      owner: "mina-test-user", repo: "mina-demo", path: "README.md",
+      branch: "mina/ai-work-1", content: "Mina Türkçe içerik", message: "Mina: update README",
+      sha: "1234567890123456789012345678901234567890"
+    }
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.saved, true);
+  const put = githubRequests.find(item => item.url.includes("/contents/README.md") && item.options.method === "PUT");
+  const putPayload = JSON.parse(put.options.body);
+  assert.equal(putPayload.branch, "mina/ai-work-1");
+  assert.equal(new TextDecoder().decode(Uint8Array.from(atob(putPayload.content), c => c.charCodeAt(0))), "Mina Türkçe içerik");
+  const unsafeSave = await call(worker, "/api/github/repo/contents", {
+    method: "PUT", token: login.data.token, env: githubEnv,
+    body: { owner: "mina-test-user", repo: "mina-demo", path: "../secrets.txt", branch: "main", content: "x", message: "bad" }
+  });
+  assert.equal(unsafeSave.status, 400);
+  const pr = await call(worker, "/api/github/repo/pull-request", {
+    method: "POST", token: login.data.token, env: githubEnv,
+    body: { owner: "mina-test-user", repo: "mina-demo", head: "mina/ai-work-1", base: "main", title: "Mina changes", body: "Automated, reviewed changes." }
+  });
+  assert.equal(pr.status, 201);
+  assert.equal(pr.data.number, 9);
+  const prPayload = JSON.parse(githubRequests.find(item => item.url.endsWith("/pulls")).options.body);
+  assert.equal(prPayload.head, "mina/ai-work-1");
+  assert.equal(prPayload.base, "main");
+  const unsafePr = await call(worker, "/api/github/repo/pull-request", {
+    method: "POST", token: login.data.token, env: githubEnv,
+    body: { owner: "mina-test-user", repo: "mina-demo", head: "main", base: "main", title: "Unsafe", body: "" }
+  });
+  assert.equal(unsafePr.status, 400);
 });
 
 test("Mina preferences are private and sync through the D1 binding", async () => {
