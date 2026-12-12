@@ -121,7 +121,7 @@ class MinaApiClient {
         throw ArgumentError.value(attachment.bytes.length, 'attachment', 'Attachments must be between 1 byte and 10 MB.');
       }
       if (attachment.isImage) {
-        if (!{'image/jpeg', 'image/png', 'image/webp'}.contains(attachment.mimeType) ||
+        if (!_isValidImageAttachment(attachment) ||
             attachment.bytes.length > 8 * 1024 * 1024) {
           throw ArgumentError.value(attachment.mimeType, 'attachment', 'Images must be JPG, PNG or WEBP and no larger than 8 MB.');
         }
@@ -179,6 +179,26 @@ class MinaApiClient {
       }
       rethrow;
     }
+  }
+
+  bool _isValidImageAttachment(MinaChatAttachment attachment) {
+    final bytes = attachment.bytes;
+    if (attachment.mimeType == 'image/png') {
+      const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+      return bytes.length >= signature.length &&
+          List.generate(signature.length, (index) => bytes[index])
+              .every((value) => value == signature[bytes.indexOf(value)]);
+    }
+    if (attachment.mimeType == 'image/jpeg') {
+      return bytes.length >= 3 && bytes[0] == 0xff &&
+          bytes[1] == 0xd8 && bytes[2] == 0xff;
+    }
+    if (attachment.mimeType == 'image/webp') {
+      return bytes.length >= 12 &&
+          String.fromCharCodes(bytes.sublist(0, 4)) == 'RIFF' &&
+          String.fromCharCodes(bytes.sublist(8, 12)) == 'WEBP';
+    }
+    return false;
   }
 
   Future<Map<String, dynamic>> _uploadFile(MinaChatAttachment attachment) async {
