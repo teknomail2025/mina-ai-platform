@@ -88,6 +88,7 @@ test("isolated repair workflow tests without secrets and creates only a review p
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
   const validator = fs.readFileSync(new URL("../scripts/validate_self_healing_patch.py", import.meta.url), "utf8");
   assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /if: github\.repository == 'teknomail2025\/mina-ai-platform-sandbox'/);
   assert.match(workflow, /validate-and-test:[\s\S]*?permissions:\s*contents: read/);
   assert.match(workflow, /create-review-pull-request:[\s\S]*?permissions:\s*contents: write\s*pull-requests: write/);
   assert.ok(workflow.includes("node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)"));
