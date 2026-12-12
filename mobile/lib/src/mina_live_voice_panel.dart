@@ -10,10 +10,12 @@ class MinaLiveVoicePanel extends StatefulWidget {
     super.key,
     required this.apiClient,
     required this.contextMessages,
+    this.onTurn,
   });
 
   final MinaApiClient apiClient;
   final List<Map<String, String>> contextMessages;
+  final ValueChanged<MinaVoiceTurn>? onTurn;
 
   @override
   State<MinaLiveVoicePanel> createState() => _MinaLiveVoicePanelState();
@@ -22,6 +24,7 @@ class MinaLiveVoicePanel extends StatefulWidget {
 class _MinaLiveVoicePanelState extends State<MinaLiveVoicePanel> {
   late final MinaLiveVoiceController _controller = MinaLiveVoiceController(
     apiClient: widget.apiClient,
+    onTurn: widget.onTurn,
   );
 
   @override
