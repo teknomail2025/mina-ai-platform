@@ -237,6 +237,56 @@ class MinaApiClient {
     }
   }
 
+  Future<MinaGeneratedImage> generateImage(String prompt) async {
+    final value = prompt.trim();
+    if (value.isEmpty || value.length > 4000) {
+      throw ArgumentError.value(
+        prompt,
+        'prompt',
+        'Image prompts must be 1 to 4000 characters.',
+      );
+    }
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/image'),
+      headers: headers,
+      body: jsonEncode({'prompt': value}),
+    ).timeout(const Duration(seconds: 120));
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    final image = data['image'];
+    if (image is! Map ||
+        image['mimeType'] is! String ||
+        image['data'] is! String) {
+      throw const MinaApiException(502, 'Mina geçerli bir görsel verisi döndürmedi.');
+    }
+    late final Uint8List bytes;
+    try {
+      bytes = base64Decode(image['data'] as String);
+    } on FormatException {
+      throw const MinaApiException(502, 'Üretilen görsel verisi çözümlenemedi.');
+    }
+    final mimeType = image['mimeType'] as String;
+    if (!_isValidImageAttachment(MinaChatAttachment(
+      name: 'mina-generated-image',
+      mimeType: mimeType,
+      bytes: bytes,
+    ))) {
+      throw const MinaApiException(502, 'Üretilen görsel biçimi geçerli değil.');
+    }
+    return MinaGeneratedImage(
+      bytes: bytes,
+      mimeType: mimeType,
+      caption: data['caption'] is String ? data['caption'] as String : '',
+      model: data['model'] is String ? data['model'] as String : '',
+      fallbackUsed: data['fallback_used'] == true,
+    );
+  }
+
   Future<Map<String, dynamic>> createLiveToken({
     required List<Map<String, String>> messages,
   }) async {
@@ -371,6 +421,22 @@ class MinaApiClient {
   }
 
   void close() => _http.close();
+}
+
+class MinaGeneratedImage {
+  const MinaGeneratedImage({
+    required this.bytes,
+    required this.mimeType,
+    this.caption = '',
+    this.model = '',
+    this.fallbackUsed = false,
+  });
+
+  final Uint8List bytes;
+  final String mimeType;
+  final String caption;
+  final String model;
+  final bool fallbackUsed;
 }
 
 class MinaChatAttachment {
