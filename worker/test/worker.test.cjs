@@ -56,7 +56,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       const payload = JSON.parse(options.body || "{}");
       providerRequests.push({ provider: "huggingface", url: target, headers: options.headers, payload });
       if (fetchOverride) return fetchOverride(target, options);
-      return new Response(JSON.stringify({ choices: [{ message: { content: "Hugging Face test yanıtı" } }] }),
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Hugging Face test yanıtı" } }] }), {
         status: 200, headers: { "Content-Type": "application/json" }
       });
     }
