@@ -11,6 +11,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'src/mina_api_client.dart';
+import 'src/mina_live_voice_panel.dart';
 import 'src/secure_token_store.dart';
 
 class MinaFileAttachment {
@@ -563,6 +564,7 @@ class MinaChatScreen extends StatefulWidget {
   const MinaChatScreen({
     super.key,
     required this.username,
+    required this.apiClient,
     required this.onLogout,
     required this.onSend,
     required this.onPickAttachment,
@@ -572,6 +574,7 @@ class MinaChatScreen extends StatefulWidget {
   });
 
   final String username;
+  final MinaApiClient apiClient;
   final Future<void> Function() onLogout;
   final Future<String> Function(List<Map<String, String>> messages, MinaFileAttachment? file) onSend;
   final Future<MinaFileAttachment?> Function() onPickAttachment;
@@ -601,6 +604,31 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openVoice() async {
+    final contextMessages = _messages
+        .where((message) =>
+            message.role == 'user' || message.role == 'assistant')
+        .toList()
+        .reversed
+        .take(8)
+        .toList()
+        .reversed
+        .map((message) => {
+              'role': message.role,
+              'content': message.content,
+            })
+        .toList();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => MinaLiveVoicePanel(
+        apiClient: widget.apiClient,
+        contextMessages: contextMessages,
+      ),
+    );
   }
 
   void _scrollToBottom() {
@@ -780,6 +808,12 @@ unawaited(_scrollController.animateTo(
           ],
         ),
         actions: [
+          IconButton(
+            key: const Key('chat.voice'),
+            tooltip: 'Sesli sohbet',
+            onPressed: () => unawaited(_openVoice()),
+            icon: const Icon(Icons.mic_none_rounded),
+          ),
           IconButton(
             key: const Key('chat.logout'),
             tooltip: 'Oturumu kapat',
