@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "worker/**"
+      - "mobile/**"
       - ".github/workflows/validate-worker-pr.yml"
       - ".github/workflows/deploy-worker.yml"
       - ".github/workflows/pages.yml"
