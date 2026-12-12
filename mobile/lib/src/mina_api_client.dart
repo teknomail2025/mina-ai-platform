@@ -106,25 +106,28 @@ class MinaApiClient {
 
   Future<String> sendMessage({
     required List<Map<String, String>> messages,
+    Map<String, String>? image,
   }) async {
     final headers = await _headersWithToken();
     headers['Content-Type'] = 'application/json';
+    final payload = <String, dynamic>{
+      'provider': 'gemini',
+      'model': 'auto',
+      'language': 'tr',
+      'capabilities': {
+        'chat': true,
+        'vision': image != null,
+        'web': true,
+        'code': true,
+        'voice': false,
+      },
+      'messages': messages,
+      if (image != null) 'image': image,
+    };
     final response = await _http.post(
       endpoint('/api/chat'),
       headers: headers,
-      body: jsonEncode({
-        'provider': 'gemini',
-        'model': 'auto',
-        'language': 'tr',
-        'capabilities': const {
-          'chat': true,
-          'vision': true,
-          'web': true,
-          'code': true,
-          'voice': true,
-        },
-        'messages': messages,
-      }),
+      body: jsonEncode(payload),
     );
     final data = _decode(response);
     if (response.statusCode < 200 || response.statusCode >= 300) {
