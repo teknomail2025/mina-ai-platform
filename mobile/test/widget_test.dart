@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
@@ -89,6 +90,74 @@ void main() {
 
     expect(find.byKey(const Key('chat.composer')), findsOneWidget);
     expect(find.byKey(const Key('login.submit')), findsNothing);
+  });
+
+  testWidgets('selects a PDF and sends it as a secure chat attachment', (tester) async {
+    const fileId = '550e8400-e29b-41d4-a716-446655440000';
+    final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
+    final client = _FakeHttpClient((request) {
+      if (request.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/files') {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['name'], 'guide.pdf');
+        expect(body['data'], base64Encode([0x25, 0x50, 0x44, 0x46, 0x2d]));
+        return http.Response(
+          jsonEncode({'saved': true, 'id': fileId, 'name': 'guide.pdf'}),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/chat') {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['language'], 'tr');
+        expect(body['storedFileId'], fileId);
+        expect(body['document'], {'mimeType': 'application/pdf'});
+        expect(body['messages'].last['content'],
+            'Ekli PDF belgesi: guide.pdf. Belgeyi incele ve özetle.');
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'PDF belgesini inceledim, Baba.'}}
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      throw StateError('Unexpected request: \${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: tokenStore,
+      httpClient: client,
+      platform: 'android',
+    );
+
+    await tester.pumpWidget(MinaCompanionApp(
+      apiClient: api,
+      attachmentPicker: () async => MinaFileAttachment(
+        name: 'guide.pdf',
+        bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2d]),
+        kind: 'pdf',
+        mimeType: 'application/pdf',
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chat.attach')));
+    await tester.pumpAndSettle();
+    expect(find.text('guide.pdf'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('chat.send')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('PDF belgesini inceledim, Baba.'), findsOneWidget);
+    expect(find.text('guide.pdf'), findsOneWidget);
   });
 
   testWidgets('logout returns to login and clears the local token', (tester) async {
