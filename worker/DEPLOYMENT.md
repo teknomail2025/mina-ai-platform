@@ -4,7 +4,11 @@ This runbook describes the existing Cloudflare Worker and GitHub Pages deploymen
 
 ## GitHub Actions secrets
 
-Configure these repository or deployment-environment secrets before the first approved release:
+Production Worker and GitHub Pages workflows do not deploy automatically on pushes or merges. Each requires an explicit `workflow_dispatch` from the `main` branch. The Worker job is additionally gated by the GitHub `production` environment.
+
+Create the GitHub `production` environment and configure required reviewers before storing the Cloudflare deployment secrets there. Keep the Cloudflare credentials environment-scoped where possible; do not place them in workflow files or ordinary variables.
+
+Configure these deployment-environment secrets before the first approved release:
 
 - `CLOUDFLARE_API_TOKEN`: Cloudflare API token with the minimum permissions required to deploy Workers and apply D1 migrations.
 - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account identifier for the target account.
@@ -54,9 +58,9 @@ Never point Preview bindings at production D1 or R2 resources. Keep the root Wra
 
 ## Release sequence
 
-The approved Worker deployment workflow validates JavaScript, runs Worker tests and Wrangler dry-runs, applies pending production D1 migrations, and then deploys the Worker. The migration step must complete before the new Worker code is deployed.
+The manually dispatched Worker deployment workflow runs only from `main`, validates JavaScript, runs Worker tests and Wrangler dry-runs, applies pending production D1 migrations, and then deploys the Worker. The `production` environment should require owner/reviewer approval. The migration step must complete before the new Worker code is deployed. Concurrent releases are queued rather than cancelling an in-progress migration/deployment.
 
-The Pages workflow validates frontend and Worker code, runs a local Worker/browser smoke test, then publishes the site. GitHub Pages must be configured to publish using GitHub Actions.
+The manually dispatched Pages workflow also runs only from `main`; it validates frontend and Worker code, runs a local Worker/browser smoke test, then publishes the site. GitHub Pages must be configured to publish using GitHub Actions. Merging a PR alone must not publish either production component.
 
 The frontend origin currently allowed by Wrangler is `https://teknomail2025.github.io`. Update `ALLOWED_ORIGINS` in all three Wrangler configurations together if the frontend origin changes.
 
