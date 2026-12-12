@@ -376,7 +376,6 @@ class _FakeVoiceCapture implements MinaVoiceCapture {
     return streamController!.stream;
   }
 
-  @override
   void emit(Uint8List bytes) => streamController?.add(bytes);
 
   @override
