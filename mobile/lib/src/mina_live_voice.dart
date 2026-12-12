@@ -294,13 +294,21 @@ class MinaLiveVoiceController extends ChangeNotifier {
 
       // Do not expose or play Mina's response until the user's transcript has
       // passed moderation. A moderation outage or restriction fails closed.
-      if (inputText.isNotEmpty) await _moderateInput(inputText, session);
+      String? warning;
+      if (inputText.isNotEmpty) {
+        warning = await _moderateInput(inputText, session);
+      }
       if (session != _session || !_active) return;
 
       if (completedTurn != null) {
-        turns.add(completedTurn);
+        final moderatedTurn = MinaVoiceTurn(
+          input: completedTurn.input,
+          output: completedTurn.output,
+          warning: warning,
+        );
+        turns.add(moderatedTurn);
         if (turns.length > 30) turns.removeAt(0);
-        onTurn?.call(turns.last);
+        onTurn?.call(moderatedTurn);
         _notify();
       }
 
@@ -403,10 +411,10 @@ class MinaLiveVoiceController extends ChangeNotifier {
     }
   }
 
-  Future<void> _moderateInput(String text, int session) async {
+  Future<String?> _moderateInput(String text, int session) async {
     try {
       final result = await _api.checkVoiceText(text);
-      if (session != _session) return;
+      if (session != _session) return null;
       if (result['restricted'] == true) {
         await _fail(
           result['error'] is String
@@ -414,23 +422,16 @@ class MinaLiveVoiceController extends ChangeNotifier {
               : 'Sesli iletişim güvenlik nedeniyle durduruldu.',
           session,
         );
-        return;
+        return null;
       }
       final warning = result['warning'];
-      if (warning is String && warning.isNotEmpty && turns.isNotEmpty) {
-        final last = turns.removeLast();
-        turns.add(MinaVoiceTurn(
-          input: last.input,
-          output: last.output,
-          warning: warning,
-        ));
-        _notify();
-      }
+      return warning is String && warning.isNotEmpty ? warning : null;
     } catch (_) {
       await _fail(
         'Sesli iletişim güvenlik kontrolü yapılamadı. Oturum güvenli biçimde kapatıldı.',
         session,
       );
+      return null;
     }
   }
 
