@@ -379,6 +379,66 @@ void main() {
       client.close();
     });
 
+    test('generates an image through the authenticated Mina Worker endpoint', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/image');
+        expect(request.method, 'POST');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['prompt'], 'Türk bayrağı ve gün doğumu');
+        return http.Response(
+          jsonEncode({
+            'image': {'mimeType': 'image/png', 'data': 'iVBORw0KGgo='},
+            'caption': 'Gün doğumunda Türk bayrağı.',
+            'model': 'gemini-nano-banana-2.1',
+            'fallback_used': false,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      final result = await client.generateImage('Türk bayrağı ve gün doğumu');
+      expect(result.mimeType, 'image/png');
+      expect(result.bytes, [137, 80, 78, 71, 13, 10, 26, 10]);
+      expect(result.caption, 'Gün doğumunda Türk bayrağı.');
+      expect(result.model, 'gemini-nano-banana-2.1');
+      expect(result.fallbackUsed, isFalse);
+      client.close();
+    });
+
+    test('rejects empty and oversized image prompts before network access', () async {
+      final httpClient = _FakeHttpClient((_) => throw StateError('Unexpected request.'));
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(client.generateImage('  '), throwsArgumentError);
+      await expectLater(client.generateImage('x' * 4001), throwsArgumentError);
+      expect(httpClient.requests, isEmpty);
+      client.close();
+    });
+
+    test('rejects invalid generated image bytes returned by the server', () async {
+      final httpClient = _FakeHttpClient((_) => http.Response(
+            jsonEncode({
+              'image': {'mimeType': 'image/png', 'data': 'AQID'},
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          ));
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(
+        client.generateImage('Bir dağ manzarası çiz.'),
+        throwsA(isA<MinaApiException>()),
+      );
+      client.close();
+    });
+
     test('creates a short-lived Live Voice token with authenticated chat context', () async {
       final tokenStore = _FakeTokenStore()..token = 'session-token';
       final httpClient = _FakeHttpClient((request) {
