@@ -2099,7 +2099,7 @@ test("GitHub writes are restricted to Mina branches and require explicit create 
   assert.equal(created.data.saved, true);
   assert.equal(created.data.branch, "mina/test-branch");
   assert.equal(created.data.commit.sha, "commit-test-sha");
-  const update = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/test-branch", path: "src/new.txt", content: "Güncellendi", sha: "current-sha", message: "Update file" } });
+  const update = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/test-branch", path: "src/new.txt", content: "Güncellendi", sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", message: "Update file" } });
   assert.equal(update.status, 200);
   assert.equal(githubFileStore.size, 1);
 });
@@ -2582,6 +2582,17 @@ test("web settings allow only configured AI providers and persist provider selec
   assert.match(appSource, /id="minaProviderSelect"/);
   assert.match(appSource, /option.disabled=!data.configured\?\.\[key\]/);
   assert.match(appSource, /localStorage\.setItem\(PROVIDER_KEY,minaProvider\)/);
+});
+
+test("GitHub workspace exposes isolated Mina branches and confirmed draft pull requests", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  assert.match(appSource, /id="minaProviderSelect"/);
+  assert.match(appSource, /Mina çalışma dalı oluştur/);
+  assert.match(appSource, /\/api\/github\/branch/);
+  assert.match(appSource, /branch:branchInput\.value\.trim\(\)/);
+  assert.match(appSource, /\/api\/github\/pull-request/);
+  assert.match(appSource, /Varsayılan dala doğrudan commit yapılamaz/);
+  assert.match(appSource, /if\(!confirm\("Bu dosya değişikliği GitHub deposuna commit edilsin mi\?"\)\)return/);
 });
 
 test("Mina uses Turkish as her native and default response language", () => {
