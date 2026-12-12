@@ -451,7 +451,7 @@ async function callGitHubApi(env,userId,path,options={}) {
   return data;
 }
 function validGitHubRepoPart(value) { return typeof value==="string"&&/^[A-Za-z0-9_.-]{1,100}$/.test(value)&&value!=="."&&value!==".."; }
-function validGitHubPath(value) { return typeof value==="string"&&value.length>0&&value.length<=500&&!value.startsWith("/")&&!value.split("/").some(part=>!part||part==="."||part==="..")&&!/[\\x00-\\x1f\\x7f]/.test(value); }
+function validGitHubPath(value) { return typeof value==="string"&&value.length>0&&value.length<=500&&!value.startsWith("/")&&!value.split("/").some(part=>!part||part==="."||part==="..")&&!/[\x00-\x1f\x7f]/.test(value); }
 async function verifySession(request, env) {
   try {
     if (!env.SESSION_SECRET || !env.MINA_DB) return false;
@@ -841,7 +841,6 @@ export default {
       return json({image,caption:textPart?.text||"",model:result.model,fallback_used:result.model!==imageModel},200,cors);
     }catch(e){await refundDailyUsage(env.MINA_DB,userId,"image_generation",quota.day);await recordSelfHealingIncident(env,url.pathname,e);return json({error:"Görsel üretim servisine bağlanılamadı."},502,cors);}
   }
-  if(url.pathname==="/api/github/status"&&request.method==="GET") return json({connected:!!env.GITHUB_TOKEN,message:env.GITHUB_TOKEN?"GitHub sunucu anahtarı tanımlı.":"GitHub OAuth/anahtar bağlantısı henüz kurulmadı."},200,cors);
   if(url.pathname==="/api/github/oauth/start"&&request.method==="POST"){
     if(!env.MINA_DB||!env.SESSION_SECRET||!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET||!env.GITHUB_REDIRECT_URI)return json({error:"GitHub App bağlantısı henüz yapılandırılmadı. Client ID, Client Secret ve callback URL sunucuya eklenmeli."},503,cors);
     const redirectUri=env.GITHUB_REDIRECT_URI||new URL("/api/github/oauth/callback",request.url).toString();
@@ -888,7 +887,7 @@ export default {
   }
   if(url.pathname==="/api/github/file"&&request.method==="GET"){
     const owner=url.searchParams.get("owner")||"",repo=url.searchParams.get("repo")||"",filePath=url.searchParams.get("path")||"",ref=url.searchParams.get("ref")||"";
-    if(!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||ref.length>200||/[\\x00-\\x1f\\x7f]/.test(ref))return json({error:"Depo, dosya yolu veya dal bilgisi geçersiz."},400,cors);
+    if(!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||ref.length>200||/[\x00-\x1f\x7f]/.test(ref))return json({error:"Depo, dosya yolu veya dal bilgisi geçersiz."},400,cors);
     try{
       const query=ref?"?ref="+encodeURIComponent(ref):"";
       const file=await callGitHubApi(env,String(env.ADMIN_USERNAME||"admin"),"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo)+"/contents/"+filePath.split("/").map(encodeURIComponent).join("/") + query);
@@ -905,7 +904,7 @@ export default {
     if(parsed.tooLarge)return json({error:"GitHub dosya düzenleme isteği çok büyük."},413,cors);
     const body=parsed.value||{};
     const owner=body.owner||"",repo=body.repo||"",filePath=body.path||"",content=body.content,sha=body.sha||"",message=body.message||"",fileBranch=body.branch||"";
-    if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||typeof content!=="string"||new TextEncoder().encode(content).byteLength>500000||typeof message!=="string"||!message.trim()||message.length>200||typeof sha!=="string"||sha.length>100||typeof fileBranch!=="string"||fileBranch.length>200||/[\\x00-\\x1f\\x7f]/.test(fileBranch))return json({error:"Dosya içeriği, depo yolu veya commit bilgileri geçersiz. En fazla 500 KB metin gönderilebilir."},400,cors);
+    if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||typeof content!=="string"||new TextEncoder().encode(content).byteLength>500000||typeof message!=="string"||!message.trim()||message.length>200||typeof sha!=="string"||sha.length>100||typeof fileBranch!=="string"||fileBranch.length>200||/[\x00-\x1f\x7f]/.test(fileBranch))return json({error:"Dosya içeriği, depo yolu veya commit bilgileri geçersiz. En fazla 500 KB metin gönderilebilir."},400,cors);
     if(!sha&&!body.createNew)return json({error:"Var olan dosyayı güncellemek için GitHub dosya SHA değeri gerekli. Yeni dosya oluştururken createNew=true gönder."},409,cors);
     try{
       const payload={message:message.trim(),content:bytesToBase64(new TextEncoder().encode(content))};
