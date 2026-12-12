@@ -556,6 +556,138 @@ void main() {
       client.close();
     });
 
+    test('reads the shared cloud workspace with authenticated version metadata', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient((request) {
+          expect(request.url.path, '/api/workspace');
+          expect(request.method, 'GET');
+          expect(request.headers['authorization'], 'Bearer session-token');
+          return http.Response(
+            jsonEncode({
+              'initialized': true,
+              'version': 4,
+              'data': {
+                'conversations': [
+                  {'id': 'chat-1', 'title': 'Önceki sohbet', 'messages': []}
+                ],
+                'projects': [],
+                'pinnedIds': [],
+                'libraryItems': [],
+              }
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      final result = await client.getWorkspace();
+      expect(result['version'], 4);
+      expect((result['data']['conversations'] as List).single['id'], 'chat-1');
+      client.close();
+    });
+
+    test('saves mobile conversations using optimistic workspace versions', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient((request) {
+          expect(request.url.path, '/api/workspace');
+          expect(request.method, 'PUT');
+          expect(request.headers['authorization'], 'Bearer session-token');
+          expect(request.headers['content-type'], 'application/json');
+          final body = jsonDecode((request as http.Request).body) as Map;
+          expect(body['version'], 4);
+          expect(body['data']['conversations'][0]['id'], 'chat-1');
+          return http.Response(
+            jsonEncode({'saved': true, 'version': 5}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      final result = await client.putWorkspace(
+        version: 4,
+        data: {
+          'conversations': [
+            {'id': 'chat-1', 'title': 'Güncel sohbet', 'messages': []}
+          ],
+          'projects': [],
+          'pinnedIds': [],
+          'libraryItems': [],
+        },
+      );
+      expect(result['version'], 5);
+      client.close();
+    });
+
+    test('clears an expired session when cloud workspace returns 401', () async {
+      final tokenStore = _FakeTokenStore()..token = 'expired-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient((_) => http.Response(
+              jsonEncode({'error': 'Oturum süresi doldu.'}),
+              401,
+              headers: {'content-type': 'application/json'},
+            )),
+      );
+      await expectLater(client.getWorkspace(), throwsA(isA<MinaApiException>()));
+      expect(tokenStore.token, isNull);
+      expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
+    test('rejects oversized cloud workspaces before network access', () async {
+      final httpClient = _FakeHttpClient(
+        (_) => throw StateError('No request should be sent.'),
+      );
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(
+        client.putWorkspace(
+          version: 1,
+          data: {
+            'conversations': [],
+            'projects': [],
+            'pinnedIds': [],
+            'libraryItems': [
+              {'id': 'large', 'name': 'large.txt', 'content': List.filled(5000001, 'x').join()}
+            ],
+          },
+        ),
+        throwsArgumentError,
+      );
+      expect(httpClient.requests, isEmpty);
+      client.close();
+    });
+
+    test('preserves cloud workspace conflicts instead of silently overwriting', () async {
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: _FakeHttpClient((request) => http.Response(
+              jsonEncode({'error': 'Çalışma alanı başka bir cihazda değiştirildi.'}),
+              409,
+              headers: {'content-type': 'application/json'},
+            )),
+      );
+      await expectLater(
+        client.putWorkspace(
+          version: 4,
+          data: {
+            'conversations': [],
+            'projects': [],
+            'pinnedIds': [],
+            'libraryItems': [],
+          },
+        ),
+        throwsA(isA<MinaApiException>().having((error) => error.statusCode, 'statusCode', 409)),
+      );
+      client.close();
+    });
+
   });
 }
 

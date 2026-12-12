@@ -312,6 +312,47 @@ class MinaApiClient {
     return data;
   }
 
+  Future<Map<String, dynamic>> getWorkspace() async {
+    final response = await _http.get(
+      endpoint('/api/workspace'),
+      headers: await _headersWithToken(),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    if (data['data'] is! Map<String, dynamic> || data['version'] is! int) {
+      throw const MinaApiException(502, 'Bulut sohbet geçmişi okunamadı.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> putWorkspace({
+    required int version,
+    required Map<String, dynamic> data,
+  }) async {
+    if (version < 0) throw ArgumentError.value(version, 'version');
+    if (utf8.encode(jsonEncode(data)).length > 5000000) {
+      throw ArgumentError('Çalışma alanı verisi 5 MB sınırını aşıyor.');
+    }
+    final body = jsonEncode({'version': version, 'data': data});
+    final response = await _http.put(
+      endpoint('/api/workspace'),
+      headers: await _headersWithToken(json: true),
+      body: body,
+    );
+    final result = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(result['error']));
+    }
+    if (result['version'] is! int) {
+      throw const MinaApiException(502, 'Bulut sohbet geçmişi kaydedilemedi.');
+    }
+    return result;
+  }
+
   Future<Map<String, dynamic>> currentUser() async {
     final response = await _http.get(
       endpoint('/api/auth/me'),
@@ -341,8 +382,8 @@ class MinaApiClient {
     }
   }
 
-  Future<Map<String, String>> _headersWithToken() async {
-    final headers = _headers();
+  Future<Map<String, String>> _headersWithToken({bool json = false}) async {
+    final headers = _headers(json: json);
     final token = await _tokenStore.read();
     if (token != null && token.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';

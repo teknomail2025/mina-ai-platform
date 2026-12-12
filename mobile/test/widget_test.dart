@@ -20,6 +20,7 @@ void main() {
 
   testWidgets('Turkish login opens the Mina chat and sends a message', (tester) async {
     final tokenStore = _FakeTokenStore();
+    final workspaceWrites = <Map<String, dynamic>>[];
     final client = _FakeHttpClient((request) {
       if (request.url.path == '/api/auth/login') {
         final body = jsonDecode((request as http.Request).body) as Map;
@@ -29,6 +30,31 @@ void main() {
             'token': 'mobile-session-token',
             'user': {'username': 'baba'},
           }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/workspace') {
+        if (request.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'initialized': false,
+              'version': 0,
+              'data': {
+                'conversations': [],
+                'projects': [],
+                'pinnedIds': [],
+                'libraryItems': [],
+              }
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        final body = jsonDecode((request as http.Request).body) as Map<String, dynamic>;
+        workspaceWrites.add(body);
+        return http.Response(
+          jsonEncode({'saved': true, 'version': (body['version'] as int) + 1}),
           200,
           headers: {'content-type': 'application/json'},
         );
@@ -66,7 +92,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tokenStore.token, 'mobile-session-token');
-    expect(find.text('Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?'), findsOneWidget);
+    expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsAtLeastNWidgets(1));
     expect(find.byKey(const Key('chat.composer')), findsOneWidget);
     expect(find.byKey(const Key('chat.attach')), findsOneWidget);
     expect(find.byKey(const Key('chat.voice')), findsOneWidget);
@@ -76,19 +102,53 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Merhaba Mina'), findsOneWidget);
-    expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsOneWidget);
+    expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsAtLeastNWidgets(2));
+    expect(workspaceWrites, isNotEmpty);
+    final savedMessages = (workspaceWrites.last['data']['conversations'] as List)
+        .cast<Map>()
+        .first['messages'] as List;
+    expect(savedMessages.any((message) => message['content'] == 'Merhaba Mina'), isTrue);
+    expect(savedMessages.any((message) => message['content'] == 'Merhaba Baba! Sana nasıl yardımcı olayım?'), isTrue);
   });
 
   testWidgets('restores an existing secure session without showing login', (tester) async {
     final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
     final client = _FakeHttpClient((request) {
-      expect(request.url.path, '/api/auth/me');
-      expect(request.headers['authorization'], 'Bearer saved-session-token');
-      return http.Response(
-        jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
-        200,
-        headers: {'content-type': 'application/json'},
-      );
+      if (request.url.path == '/api/auth/me') {
+        expect(request.headers['authorization'], 'Bearer saved-session-token');
+        return http.Response(
+          jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/workspace') {
+        return http.Response(
+          jsonEncode({
+            'initialized': true,
+            'version': 3,
+            'data': {
+              'conversations': [
+                {
+                  'id': 'chat-existing',
+                  'title': 'Önceki sohbet',
+                  'messages': [
+                    {'role': 'user', 'content': 'Önceki soru'},
+                    {'role': 'assistant', 'content': 'Önceki yanıt'},
+                  ],
+                  'updatedAt': 300,
+                }
+              ],
+              'projects': [],
+              'pinnedIds': [],
+              'libraryItems': [],
+            }
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      throw StateError('Unexpected request: ${request.url.path}');
     });
     final api = MinaApiClient(
       tokenStore: tokenStore,
@@ -103,12 +163,97 @@ void main() {
     expect(find.byKey(const Key('login.submit')), findsNothing);
   });
 
+  testWidgets('restores shared cloud conversation history and switches conversations', (tester) async {
+    final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
+    final client = _FakeHttpClient((request) {
+      if (request.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/workspace') {
+        return http.Response(
+          jsonEncode({
+            'initialized': true,
+            'version': 8,
+            'data': {
+              'conversations': [
+                {
+                  'id': 'chat-newest',
+                  'title': 'Son sohbet',
+                  'messages': [
+                    {'role': 'user', 'content': 'Son sorum'},
+                    {'role': 'assistant', 'content': 'Son yanıtım'},
+                  ],
+                  'updatedAt': 800,
+                },
+                {
+                  'id': 'chat-older',
+                  'title': 'Eski sohbet',
+                  'messages': [
+                    {'role': 'user', 'content': 'Önceki soru'},
+                    {'role': 'assistant', 'content': 'Önceki yanıt'},
+                  ],
+                  'updatedAt': 400,
+                },
+              ],
+              'projects': [],
+              'pinnedIds': [],
+              'libraryItems': [],
+            }
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      throw StateError('Unexpected request: ${request.url.path}');
+    });
+    final api = MinaApiClient(tokenStore: tokenStore, httpClient: client, platform: 'android');
+    await tester.pumpWidget(MinaCompanionApp(apiClient: api));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Son sorum'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('chat.history')));
+    await tester.pumpAndSettle();
+    expect(find.text('Eski sohbet'), findsOneWidget);
+    await tester.tap(find.text('Eski sohbet'));
+    await tester.pumpAndSettle();
+    expect(find.text('Önceki soru'), findsOneWidget);
+    expect(find.text('Önceki yanıt'), findsOneWidget);
+  });
+
   testWidgets('logout returns to login and clears the local token', (tester) async {
     final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
     final client = _FakeHttpClient((request) {
       if (request.url.path == '/api/auth/me') {
         return http.Response(
           jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/workspace') {
+        if (request.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'initialized': false,
+              'version': 0,
+              'data': {
+                'conversations': [],
+                'projects': [],
+                'pinnedIds': [],
+                'libraryItems': [],
+              }
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        final body = jsonDecode((request as http.Request).body) as Map;
+        return http.Response(
+          jsonEncode({'saved': true, 'version': (body['version'] as int) + 1}),
           200,
           headers: {'content-type': 'application/json'},
         );
