@@ -1,4 +1,4 @@
-/* Mina AI single-admin authentication. Tokens stay in sessionStorage and expire server-side. */
+/* Mina AI single-admin authentication. Session storage is the default; persistent storage is opt-in and server-revocable. */
 (() => {
   "use strict";
   const API_BASE=(window.MINA_API_BASE||"https://mina-ai-api.teknomail2025.workers.dev").replace(/\/$/,"");
