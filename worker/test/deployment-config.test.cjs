@@ -18,7 +18,9 @@ test("GitHub App OAuth deployment docs define least-privilege permissions and en
   assert.match(deploymentDocs, /GITHUB_CLIENT_SECRET.*Cloudflare Worker Secret/);
   assert.match(deploymentDocs, /GITHUB_REDIRECT_URI/);
   assert.match(deploymentDocs, /Metadata: read-only/);
-  assert.match(deploymentDocs, /Contents: read-only/);
+  assert.match(deploymentDocs, /Contents: read and write/);
+  assert.match(deploymentDocs, /Pull requests: read and write/);
+  assert.match(deploymentDocs, /branches prefixed with `mina\//);
   assert.match(deploymentDocs, /PKCE S256/);
   assert.match(deploymentDocs, /encrypted with a key derived from `SESSION_SECRET`/);
   assert.doesNotMatch(deploymentDocs, /^- `GITHUB_TOKEN`/m);
