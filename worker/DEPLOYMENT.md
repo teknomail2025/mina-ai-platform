@@ -22,11 +22,16 @@ The Worker must receive these secrets through Cloudflare Worker Secrets (never c
 
 Optional provider integrations, only when intentionally enabled:
 
+Android push notifications use Firebase Cloud Messaging HTTP v1. Enable the Firebase Cloud Messaging API in the Firebase project, create a service account with only the Firebase Cloud Messaging API Admin permission, and store its full JSON key as the Worker secret `FCM_SERVICE_ACCOUNT_JSON`. Device Firebase Installation IDs are encrypted at rest using `SESSION_SECRET`; they are never returned by the API. Push payloads contain only a generic “Mina replied” notice and no chat text. The mobile app requests notification permission only after the user taps the notification control. Android is the only push target in this release.
+
+The Android app must be registered in Firebase with package ID `ai.mina.mina_companion`. Pass the Firebase public client settings at build time using `MINA_FIREBASE_API_KEY`, `MINA_FIREBASE_APP_ID`, `MINA_FIREBASE_MESSAGING_SENDER_ID`, and `MINA_FIREBASE_PROJECT_ID` Dart defines. These client settings are not service-account credentials. Do not put the service-account private key in the app or in any Dart define.
+
 Hugging Face chat uses the OpenAI-compatible Inference Providers endpoint. The default model is `deepseek-ai/DeepSeek-V4.1-Flash`; optionally set the non-secret Worker variables `HF_MODEL` and `HF_ADVANCED_MODEL` to model IDs available to the Hugging Face Inference Providers account. The model IDs are configuration, not credentials. The web settings page exposes only providers whose server-side secrets are configured.
 
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
 - `HF_TOKEN` (Hugging Face fine-grained User Access Token with the `Make calls to Inference Providers` permission; stored only as a Cloudflare Worker Secret)
+- `FCM_SERVICE_ACCOUNT_JSON` (Firebase service-account JSON for FCM HTTP v1; stored only as a Cloudflare Worker Secret, never committed or sent to the mobile app)
 - `GITHUB_CLIENT_ID` (GitHub App client ID; Worker secret/variable)
 - `GITHUB_CLIENT_SECRET` (GitHub App client secret; Cloudflare Worker Secret only)
 - `GITHUB_REDIRECT_URI` (exact HTTPS callback URL: `https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback`)
