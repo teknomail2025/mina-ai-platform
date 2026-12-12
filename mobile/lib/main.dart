@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -31,7 +33,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
   @override
   void initState() {
     super.initState();
-    _restoreSession();
+    unawaited(_restoreSession());
   }
 
   Future<void> _restoreSession() async {
@@ -221,7 +223,7 @@ class _MinaLoginScreenState extends State<MinaLoginScreen> {
 
   void _submit() {
     if (!_formKey.currentState!.validate() || widget.loading) return;
-    widget.onLogin(_username.text, _password.text, _rememberMe);
+    unawaited(widget.onLogin(_username.text, _password.text, _rememberMe));
   }
 
   @override
@@ -397,11 +399,11 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
-      _scrollController.animateTo(
+unawaited(_scrollController.animateTo(
         _scrollController.position.maxScrollExtent,
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
-      );
+      ));
     });
   }
 
@@ -515,7 +517,7 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
                           maxLines: 4,
                           textCapitalization: TextCapitalization.sentences,
                           textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _send(),
+                          onSubmitted: (_) => unawaited(_send()),
                           decoration: const InputDecoration(
                             hintText: 'Mina’ya mesaj yaz…',
                             contentPadding: EdgeInsets.symmetric(
