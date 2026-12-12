@@ -101,6 +101,42 @@ void main() {
     await pumpEventQueue();
   });
 
+  test('Live Voice mute pauses microphone capture and unmute resumes it', () async {
+    final httpClient = _FakeHttpClient((request) {
+      if (request.url.path == '/api/live-token') return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      if (request.url.path == '/api/live-minute') return _json({'consumed': true});
+      throw StateError('Unexpected route: ${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: _FakeTokenStore()..token = 'session-token',
+      httpClient: httpClient,
+    );
+    final socket = _FakeVoiceSocket();
+    final capture = _FakeVoiceCapture();
+    final controller = MinaLiveVoiceController(
+      apiClient: api,
+      socketConnector: _FakeVoiceConnector(socket),
+      capture: capture,
+      output: _FakeVoiceOutput(),
+    );
+    await controller.start();
+    socket.emit({'setupComplete': {}});
+    await pumpEventQueue();
+    expect(controller.isActive, isTrue);
+
+    await controller.setMuted(true);
+    expect(controller.isMuted, isTrue);
+    expect(capture.pauseCount, 1);
+    await controller.setMuted(false);
+    expect(controller.isMuted, isFalse);
+    expect(capture.resumeCount, 1);
+
+    await controller.stop();
+    controller.dispose();
+    api.close();
+    await pumpEventQueue();
+  });
+
   test('Live voice fails closed when transcript moderation is unavailable', () async {
     final httpClient = _FakeHttpClient((request) {
       if (request.url.path == '/api/live-token') {
@@ -293,6 +329,8 @@ class _FakeVoiceConnector implements MinaVoiceSocketConnector {
 class _FakeVoiceCapture implements MinaVoiceCapture {
   bool permission = true;
   int stopCount = 0;
+  int pauseCount = 0;
+  int resumeCount = 0;
   StreamController<Uint8List>? streamController;
 
   @override
@@ -305,10 +343,10 @@ class _FakeVoiceCapture implements MinaVoiceCapture {
   }
 
   @override
-  Future<void> pause() async {}
+  Future<void> pause() async => pauseCount++;
 
   @override
-  Future<void> resume() async {}
+  Future<void> resume() async => resumeCount++;
 
   @override
   Future<void> stop() async {
