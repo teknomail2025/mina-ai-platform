@@ -2063,6 +2063,10 @@ test("browser voice handoff exports only the latest eight short text messages", 
   const appSource = fs.readFileSync(path.join(repoRoot, "app.js"), "utf8");
   const voiceSource = fs.readFileSync(path.join(repoRoot, "voice.js"), "utf8");
   assert.match(appSource, /MINA_GET_LIVE_CONTEXT/);
+  assert.match(appSource, /MINA_ADD_VOICE_TURN/);
+  assert.match(appSource, /conversation\.messages\.push/);
+  assert.match(voiceSource, /MINA_ADD_VOICE_TURN/);
+  assert.match(voiceSource, /pendingOutputText/);
   assert.match(appSource, /slice\(-8\)/);
   assert.match(appSource, /content\.slice\(-1200\)/);
   assert.match(voiceSource, /MINA_GET_LIVE_CONTEXT/);
