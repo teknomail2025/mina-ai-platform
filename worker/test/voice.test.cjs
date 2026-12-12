@@ -21,9 +21,10 @@ test("voice moderation preserves every completed utterance and checks them in or
   let processor;
   let microphoneStopped = false;
   const moderationRequests = [];
+  const completedVoiceTurns = [];
   const fetch = async (url, options = {}) => {
     if (String(url).endsWith("/api/live-token")) {
-      return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-3.8-live" }) };
+      return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-4-live" }) };
     }
     if (String(url).endsWith("/api/live-minute")) {
       return { ok: true, status: 200, json: async () => ({ ok: true, usedMinutes: 1, remainingMinutes: 9 }) };
@@ -52,7 +53,7 @@ test("voice moderation preserves every completed utterance and checks them in or
     createScriptProcessor() { processor = { connect() {}, disconnect() {}, onaudioprocess: null }; return processor; }
     createGain() { return { gain: { value: 1 }, connect() {} }; }
   }
-  const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
+  const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, MINA_ADD_VOICE_TURN: (user, assistant) => completedVoiceTurns.push([user, assistant]), WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const microphoneTrack = { enabled: true, stop() { microphoneStopped = true; } };
   const microphoneStream = { getTracks: () => [microphoneTrack], getAudioTracks: () => [microphoneTrack] };
@@ -70,7 +71,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   assert.equal(socket.url, "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=ephemeral-test-token");
   socket.onopen();
   const setupFrame = JSON.parse(socket.lastSent);
-  assert.equal(setupFrame.setup.model, "models/gemini-3.8-live");
+  assert.equal(setupFrame.setup.model, "models/gemini-4-live");
   assert.deepEqual(setupFrame.setup.generationConfig.responseModalities, ["AUDIO"]);
   assert.ok(setupFrame.setup.inputAudioTranscription);
   assert.ok(setupFrame.setup.outputAudioTranscription);
@@ -101,6 +102,15 @@ test("voice moderation preserves every completed utterance and checks them in or
   firstModerationResolve();
   for (let i = 0; i < 20 && moderationRequests.length < 2; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(moderationRequests, ["İlk konuşma", "İkinci konuşma"]);
+  assert.deepEqual(completedVoiceTurns, [["İlk konuşma", ""], ["İkinci konuşma", ""]]);
+  socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yarım kalan yanıt" } } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Üçüncü konuşma" }, turnComplete: true } }) });
+  assert.deepEqual(completedVoiceTurns[2], ["Üçüncü konuşma", ""], "interrupted output must not be attached to the next user turn");
+  socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yeni yanıt" } } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
+  assert.deepEqual(completedVoiceTurns[3], ["", "Yeni yanıt"], "the next completed assistant turn must contain only its own transcript");
+  assert.equal(completedVoiceTurns.some(turn => turn.includes("Yarım kalan yanıt")), false);
   for (const handler of element("liveVoiceClose").handlers.click) await handler();
   assert.equal(microphoneStopped, true, "ending voice chat must stop microphone tracks");
   assert.equal(audioContext.closed, true, "ending voice chat must close the audio context");
