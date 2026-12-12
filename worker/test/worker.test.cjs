@@ -322,6 +322,27 @@ test("GitHub App integration stays disabled without server credentials", async (
   assert.equal(connect.status,503);
 });
 
+test("GitHub connection and repository endpoints require the Mina admin session", async () => {
+  const {worker}=createWorker();
+  for(const endpoint of ["/api/github/status","/api/github/repositories","/api/github/disconnect"]){
+    const result=await call(worker,endpoint,{method:endpoint.endsWith("disconnect")?"POST":"GET",body:endpoint.endsWith("disconnect")?{}:undefined});
+    assert.equal(result.status,401,endpoint);
+  }
+  const callback=new Request("https://mina-test.workers.dev/api/github/callback?code=invalid&state=not-a-valid-state");
+  const response=await worker.fetch(callback,{...env,...githubTestEnv});
+  assert.match(await response.text(),/doğrulama bilgisi geçersiz/);
+});
+
+test("GitHub workspace UI never stores GitHub access tokens in browser storage", () => {
+  const appSource=fs.readFileSync(path.join(workerDir,"..","app.js"),"utf8");
+  assert.match(appSource,/function renderGithubWorkspace\(\)/);
+  assert.match(appSource,/\/api\/github\/connect/);
+  assert.match(appSource,/\/api\/github\/repositories/);
+  assert.match(appSource,/mina-github-oauth-result/);
+  assert.match(appSource,/\/api\/github\/disco(?:nnect)/);
+  assert.doesNotMatch(appSource,/localStorage\.setItem\([^\n]*(?:github|ghu_|ghr_)/i);
+});
+
 test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and scoped repository operations", async () => {
   const githubCalls=[];
   const githubFetch=async(url,options={})=>{
