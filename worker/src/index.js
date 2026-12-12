@@ -856,6 +856,41 @@ export default {
     }catch(error){return json({error:"MinaData hafızası kaydedilemedi. Veritabanı geçişini kontrol edin."},503,cors);}
   }
 
+  if(url.pathname==="/api/push/status"&&request.method==="GET"){
+    if(!env.MINA_DB||!env.SESSION_SECRET)return json({configured:false,registered:false,deviceCount:0},200,{...cors,"Cache-Control":"no-store"});
+    try{
+      await ensurePushSchema(env.MINA_DB);
+      const userId=String(env.ADMIN_USERNAME||"admin");
+      const row=await env.MINA_DB.prepare("SELECT COUNT(*) AS device_count FROM mina_push_devices WHERE user_id = ?").bind(userId).first();
+      return json({configured:!!parseFcmServiceAccount(env),registered:Number(row?.device_count||0)>0,deviceCount:Number(row?.device_count)||0},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"Bildirim durumu okunamadı."},503,cors);}
+  }
+  if(url.pathname==="/api/push/register"&&request.method==="POST"){
+    if(!env.MINA_DB||!env.SESSION_SECRET||!parseFcmServiceAccount(env))return json({error:"Anlık bildirim hizmeti sunucuda yapılandırılmamış."},503,cors);
+    const parsed=await readJsonLimited(request,8192);
+    if(parsed.tooLarge)return json({error:"Bildirim kayıt isteği çok büyük."},413,cors);
+    const body=parsed.value||{},fid=typeof body.fid==="string"?body.fid.trim():"",platform=body.platform||"";
+    if(parsed.invalid||!/^[A-Za-z0-9_-]{16,128}$/.test(fid)||platform!=="android")return json({error:"Firebase cihaz kimliği veya platform bilgisi geçersiz."},400,cors);
+    try{
+      await ensurePushSchema(env.MINA_DB);
+      const userId=String(env.ADMIN_USERNAME||"admin"),now=Date.now(),fidHash=await sha256Base64Url(fid),cipher=await encryptPushFid(fid,env.SESSION_SECRET);
+      await env.MINA_DB.prepare("INSERT INTO mina_push_devices (user_id, fid_hash, fid_cipher, platform, created_at, updated_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, fid_hash) DO UPDATE SET fid_cipher = excluded.fid_cipher, platform = excluded.platform, updated_at = excluded.updated_at, last_seen_at = excluded.last_seen_at").bind(userId,fidHash,cipher,platform,now,now,now).run();
+      return json({registered:true,platform},201,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"Bildirim cihazı güvenli biçimde kaydedilemedi."},503,cors);}
+  }
+  if(url.pathname==="/api/push/unregister"&&request.method==="POST"){
+    if(!env.MINA_DB||!env.SESSION_SECRET)return json({error:"Bildirim depolama alanı yapılandırılmamış."},503,cors);
+    const parsed=await readJsonLimited(request,8192);
+    if(parsed.tooLarge)return json({error:"Bildirim kaldırma isteği çok büyük."},413,cors);
+    const fid=typeof parsed.value?.fid==="string"?parsed.value.fid.trim():"";
+    if(parsed.invalid||!/^[A-Za-z0-9_-]{16,128}$/.test(fid))return json({error:"Firebase cihaz kimliği geçersiz."},400,cors);
+    try{
+      await ensurePushSchema(env.MINA_DB);
+      const userId=String(env.ADMIN_USERNAME||"admin"),fidHash=await sha256Base64Url(fid);
+      await env.MINA_DB.prepare("DELETE FROM mina_push_devices WHERE user_id = ? AND fid_hash = ?").bind(userId,fidHash).run();
+      return json({unregistered:true},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"Bildirim kaydı kaldırılamadı."},503,cors);}
+  }
   if(url.pathname==="/api/workspace"&&request.method==="GET"){
     if(!env.MINA_DB)return json({error:"Mina çalışma alanı veritabanı yapılandırılmamış."},503,cors);
     try{
