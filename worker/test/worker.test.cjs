@@ -25,6 +25,9 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const liveTokenRequests = [];
   const interactionRequests = [];
   const providerRequests = [];
+  const githubTokenRequests = [];
+  const githubFileStore = new Map();
+  const githubRevocationRequests = [];
   const mockFetch = async (url, options = {}) => {
     const target = String(url);
     if (target.includes("/v1beta/auth_tokens")) {
@@ -59,6 +62,24 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         status: 200, headers: { "Content-Type": "application/json" }
       });
     }
+    if (target === "https://github.com/login/oauth/access_token") {
+      const payload = Object.fromEntries(new URLSearchParams(options.body || ""));
+      githubTokenRequests.push({ url: target, payload });
+      if (fetchOverride) return fetchOverride(target, options);
+      if (payload.grant_type === "refresh_token") return new Response(JSON.stringify({ access_token: "ghu_refreshed_test", refresh_token: "ghr_refreshed_test", expires_in: 28800, refresh_token_expires_in: 15897600 }), { status: 200, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ access_token: "ghu_test_access", refresh_token: "ghr_test_refresh", expires_in: payload.code === "short-lived-code" ? 1 : 28800, refresh_token_expires_in: 15897600, token_type: "bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (target === "https://api.github.com/user") return new Response(JSON.stringify({ login: "mina-test-user", id: 98765 }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (target === "https://api.github.com/applications/github-client-id/grant") { githubRevocationRequests.push(JSON.parse(options.body || "{}")); return new Response(null, { status: 204 }); }
+    if (target.startsWith("https://api.github.com/user/repos?")) return new Response(JSON.stringify([{ id: 123, full_name: "mina-test-user/demo", name: "demo", owner: { login: "mina-test-user" }, private: false, default_branch: "main", description: "Test repository", html_url: "https://github.com/mina-test-user/demo", permissions: { contents: "write" } }]), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (target.startsWith("https://api.github.com/repos/mina-test-user/demo/contents/")) {
+      if (options.method === "PUT") {
+        const payload = JSON.parse(options.body || "{}");
+        githubFileStore.set(target, { content: payload.content, sha: "updated-file-sha", message: payload.message });
+        return new Response(JSON.stringify({ commit: { sha: "commit-test-sha", html_url: "https://github.com/mina-test-user/demo/commit/commit-test-sha" }, content: { path: "src/test.txt", sha: "updated-file-sha", html_url: "https://github.com/mina-test-user/demo/blob/main/src/test.txt" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ type: "file", name: "test.txt", path: "src/test.txt", sha: "file-test-sha", size: 5, content: "SGVsbG8=\n", html_url: "https://github.com/mina-test-user/demo/blob/main/src/test.txt" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     if (target.includes(":generateContent")) {
       requestedModels.push(target);
       const payload = JSON.parse(options.body || "{}");
@@ -81,6 +102,8 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const workspaceStore = { row: null };
   const disciplineStore = { row: null, events: [] };
   const loginAttemptStore = new Map();
+  const githubOAuthStateStore = new Map();
+  const githubConnectionStore = new Map();
   const adminSessionStore = new Map();
   const usageStore = new Map();
   const r2Objects = new Map();
@@ -107,6 +130,13 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         bind(...values) {
           return {
             first: async () => {
+              if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE state_hash")) {
+                const row = githubOAuthStateStore.get(values[0]) || null;
+                githubOAuthStateStore.delete(values[0]);
+                return row;
+              }
+              if (sql.startsWith("SELECT credentials_cipher, github_login")) return githubConnectionStore.get(values[0]) || null;
+              if (sql.startsWith("SELECT user_id FROM mina_github_connections")) return githubConnectionStore.has(values[0]) ? { user_id: values[0] } : null;
               if (sql.startsWith("SELECT attempts, window_started_at FROM mina_admin_login_attempts")) {
                 return loginAttemptStore.get(values[0]) || null;
               }
@@ -118,7 +148,8 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
                 loginAttemptStore.set(ipHash, row);
                 return { attempts };
               }
-              if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) {
+              if (sql.startsWith("SELECT user_id FROM mina_github_connections")) return githubConnectionStore.has(values[0]) ? { user_id: values[0] } : null;
+          if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) {
                 const row = adminSessionStore.get(values[0]);
                 return row && row.revoked_at == null && row.expires_at > values[1] ? { jti: row.jti } : null;
               }
@@ -157,6 +188,13 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
             },
             all: async () => ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
+              if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE expires_at")) {
+                for (const [key,row] of githubOAuthStateStore) if (row.expires_at <= values[0]) githubOAuthStateStore.delete(key);
+              } else if (sql.startsWith("INSERT INTO mina_github_oauth_states")) {
+                githubOAuthStateStore.set(values[0], { state_hash: values[0], user_id: values[1], verifier_cipher: values[2], expires_at: values[3], created_at: values[4] });
+              } else if (sql.startsWith("INSERT INTO mina_github_connections")) {
+                githubConnectionStore.set(values[0], { credentials_cipher: values[1], github_login: values[2], github_id: values[3], expires_at: values[4], refresh_expires_at: values[5], updated_at: values[6] });
+              } else if (sql.startsWith("DELETE FROM mina_github_connections")) githubConnectionStore.delete(values[0]);
               if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) loginAttemptStore.delete(values[0]);
               else if (sql.startsWith("INSERT INTO mina_admin_sessions")) adminSessionStore.set(values[0], { jti: values[0], expires_at: values[1], revoked_at: null, created_at: values[2] });
               else if (sql.startsWith("UPDATE mina_admin_sessions")) {
@@ -222,7 +260,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -393,29 +431,17 @@ test("protected API endpoints reject guests", async () => {
   assert.equal(result.status, 401);
 });
 
-test("provider readiness distinguishes configured keys from implemented providers", async () => {
+test("provider readiness distinguishes configured keys and implemented providers", async () => {
   const { worker } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
   const result = await call(worker, "/api/providers", {
     token: login.data.token,
-    env: { OPENAI_API_KEY: "openai-test-key", ANTHROPIC_API_KEY: "anthropic-test-key", HF_TOKEN: "hf-test-token" }
+    env: { OPENAI_API_KEY: "openai-test-key", ANTHROPIC_API_KEY: "anthropic-test-key" }
   });
   assert.equal(result.status, 200);
-  assert.deepEqual(result.data.providers, { gemini: true, openai: true, anthropic: true, huggingface: false });
-  assert.equal(result.data.configured.huggingface, true);
-  assert.equal(result.data.supported.huggingface, false);
-});
-
-test("configured Hugging Face token does not enable the unimplemented chat provider", async () => {
-  const { worker } = createWorker();
-  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
-  const result = await call(worker, "/api/chat", {
-    token: login.data.token,
-    env: { HF_TOKEN: "hf-test-token" },
-    body: { provider: "huggingface", messages: [{ role: "user", content: "Merhaba Mina" }] }
-  });
-  assert.equal(result.status, 501);
-  assert.match(result.data.error, /henüz etkinleştirilmedi/);
+  assert.deepEqual(result.data.providers, { gemini: true, openai: true, anthropic: true });
+  assert.deepEqual(result.data.configured, { gemini: true, openai: true, anthropic: true });
+  assert.deepEqual(result.data.supported, { gemini: true, openai: true, anthropic: true });
 });
 
 test("login rejects an incorrect password", async () => {
@@ -1260,7 +1286,8 @@ test("frontend applies chat capability to the composer and sends capability sett
   assert.match(frontendSource, /els\.input\.disabled=chatDisabled\|\|busy/);
   assert.match(frontendSource, /MINA_CAPABILITIES\.chat===false/);
   assert.match(frontendSource, /capabilities:\s*MINA_CAPABILITIES/);
-  assert.doesNotMatch(frontendSource, /aiProviderSelect|OPENAI_API_KEY|ANTHROPIC_API_KEY|Hugging Face/);
+  assert.match(frontendSource, /id="minaProviderSelect"/);
+  assert.doesNotMatch(frontendSource, /OPENAI_API_KEY|ANTHROPIC_API_KEY/);
 });
 
 
@@ -1941,6 +1968,118 @@ test("every self-healing route requires a valid administrator session", async ()
 });
 
 
+test("GitHub App OAuth uses one-time state, PKCE and stores encrypted expiring credentials", async () => {
+  const { worker, githubOAuthStateStore, githubConnectionStore, githubTokenRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
+  const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
+  assert.equal(start.status, 200);
+  const authorize = new URL(start.data.authorizationUrl);
+  assert.equal(authorize.origin, "https://github.com");
+  assert.equal(authorize.pathname, "/login/oauth/authorize");
+  assert.equal(authorize.searchParams.get("client_id"), "github-client-id");
+  assert.equal(authorize.searchParams.get("redirect_uri"), configured.GITHUB_REDIRECT_URI);
+  assert.equal(authorize.searchParams.get("scope"), "offline_access");
+  assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
+  assert.match(authorize.searchParams.get("code_challenge"), /^[A-Za-z0-9_-]{43}$/);
+  const state = authorize.searchParams.get("state");
+  assert.match(state, /^[A-Za-z0-9_-]{40,100}$/);
+  assert.equal(githubOAuthStateStore.size, 1);
+  const storedState = [...githubOAuthStateStore.values()][0];
+  assert.equal(storedState.user_id, "Argion");
+  assert.doesNotMatch(storedState.verifier_cipher, /verifier|ghu_/);
+  const callback = await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
+  assert.equal(callback.status, 302);
+  assert.match(callback.headers.get("Location"), /github=connected/);
+  assert.equal(githubOAuthStateStore.size, 0);
+  assert.equal(githubConnectionStore.size, 1);
+  const saved = githubConnectionStore.get("Argion");
+  assert.doesNotMatch(saved.credentials_cipher, /ghu_test_access|ghr_test_refresh/);
+  assert.equal(githubTokenRequests[0].payload.code_verifier.length, 64);
+  const status = await call(worker, "/api/github/status", { token: login.data.token, env: configured });
+  assert.equal(status.status, 200);
+  assert.equal(status.data.connected, true);
+  assert.equal(status.data.account, "mina-test-user");
+  assert.equal(status.data.configured, true);
+  const replay = await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
+  assert.match(replay.headers.get("Location"), /github=expired/);
+});
+
+test("GitHub expiring user access tokens refresh before repository API calls", async () => {
+  const { worker, githubTokenRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
+  const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
+  const state = new URL(start.data.authorizationUrl).searchParams.get("state");
+  await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=short-lived-code&state="+encodeURIComponent(state)), configured);
+  const repos = await call(worker, "/api/github/repos", { token: login.data.token, env: configured });
+  assert.equal(repos.status, 200);
+  assert.equal(githubTokenRequests.length, 2);
+  assert.equal(githubTokenRequests[1].payload.grant_type, "refresh_token");
+  assert.equal(githubTokenRequests[1].payload.refresh_token, "ghr_test_refresh");
+});
+
+test("GitHub repository API lists only accessible repositories and safely reads file content", async () => {
+  const { worker } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
+  const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
+  const state = new URL(start.data.authorizationUrl).searchParams.get("state");
+  await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
+  const repos = await call(worker, "/api/github/repos", { token: login.data.token, env: configured });
+  assert.equal(repos.status, 200);
+  assert.equal(repos.data.repositories[0].full_name, "mina-test-user/demo");
+  assert.equal(repos.data.repositories[0].permissions.contents, "write");
+  const file = await call(worker, "/api/github/file?owner=mina-test-user&repo=demo&path=src%2Ftest.txt", { token: login.data.token, env: configured });
+  assert.equal(file.status, 200);
+  assert.equal(file.data.file.content, "Hello");
+  assert.equal(file.data.file.sha, "file-test-sha");
+});
+
+test("GitHub file writes require explicit create intent or current SHA and commit with base64 content", async () => {
+  const { worker, githubFileStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
+  const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
+  const state = new URL(start.data.authorizationUrl).searchParams.get("state");
+  await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
+  const rejected = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", path: "src/new.txt", content: "Merhaba", message: "Add file" } });
+  assert.equal(rejected.status, 409);
+  const created = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", path: "src/new.txt", content: "Merhaba", message: "Add file", createNew: true } });
+  assert.equal(created.status, 200);
+  assert.equal(created.data.saved, true);
+  assert.equal(created.data.commit.sha, "commit-test-sha");
+  const update = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", path: "src/new.txt", content: "Güncellendi", sha: "current-sha", message: "Update file" } });
+  assert.equal(update.status, 200);
+});
+
+test("GitHub disconnect revokes the provider authorization before removing local credentials", async () => {
+  const { worker, githubRevocationRequests, githubConnectionStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
+  const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
+  const state = new URL(start.data.authorizationUrl).searchParams.get("state");
+  await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
+  const disconnected = await call(worker, "/api/github/connection", { token: login.data.token, method: "DELETE", env: configured });
+  assert.equal(disconnected.status, 200);
+  assert.equal(disconnected.data.providerRevoked, true);
+  assert.equal(githubRevocationRequests.length, 1);
+  assert.equal(githubRevocationRequests[0].access_token, "ghu_test_access");
+  assert.equal(githubConnectionStore.size, 0);
+});
+
+test("GitHub endpoints reject unauthenticated access and unsafe repository paths", async () => {
+  const { worker } = createWorker();
+  const unauthenticated = await call(worker, "/api/github/repos");
+  assert.equal(unauthenticated.status, 401);
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const unsafe = await call(worker, "/api/github/file?owner=mina-test-user&repo=demo&path=..%2Fsecrets.txt", { token: login.data.token });
+  assert.equal(unsafe.status, 400);
+  const disconnected = await call(worker, "/api/github/connection", { token: login.data.token, method: "DELETE" });
+  assert.equal(disconnected.status, 200);
+  assert.equal(disconnected.data.disconnected, true);
+});
+
 test("chat provider errors never expose raw upstream diagnostics", async () => {
   const secret = "private-upstream-key-should-never-leak";
   const { worker } = createWorker(
@@ -2290,4 +2429,11 @@ test("legacy automatic language preference is migrated to Turkish", () => {
   const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
   assert.match(appSource, /prefs\.language==="auto"/);
   assert.match(appSource, /minaLanguage=prefs\.language==="en"\?"en":"tr"/);
+});
+
+
+test("web chat remains on Gemini and does not expose provider selection", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  assert.match(appSource, /provider:"gemini"/);
+  assert.doesNotMatch(appSource, /minaProviderSelect|PROVIDER_KEY/);
 });
