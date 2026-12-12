@@ -43,7 +43,7 @@ Production configuration: `worker/wrangler.production.toml`
 - D1 binding: `MINA_DB`, database `mina-ai-db`
 - R2 binding: `MINA_FILES`, bucket `mina-temporary-files`
 - Scheduled cleanup: every 15 minutes
-- Gemini Live model: `gemini-4-live`
+- Gemini Live model: `gemini-3.8-live`
 
 Preview configuration uses separate resources:
 
