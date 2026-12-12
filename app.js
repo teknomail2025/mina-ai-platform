@@ -791,7 +791,9 @@
     ];
     items.forEach(([icon,title,desc,action])=>{
       const b=document.createElement("button");b.type="button";b.className="discover-card";
-      b.innerHTML="<strong>"+icon+" &nbsp;"+title+"</strong><small>"+desc+"</small>";
+      const heading=document.createElement("strong");heading.textContent=icon+" "+title;
+      const description=document.createElement("small");description.textContent=desc;
+      b.append(heading,description);
       b.addEventListener("click",()=>{$("workspaceDialog").hidden=true;action();});host.append(b);
     });
     openWorkspace("Keşfet",host);

@@ -19,11 +19,13 @@ test("voice moderation preserves every completed utterance and checks them in or
   let microphoneConstraints;
   let audioContext;
   let processor;
+  let playbackNodeCount = 0;
   let microphoneStopped = false;
   const moderationRequests = [];
+  const completedVoiceTurns = [];
   const fetch = async (url, options = {}) => {
     if (String(url).endsWith("/api/live-token")) {
-      return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-3.8-live" }) };
+      return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-4-live" }) };
     }
     if (String(url).endsWith("/api/live-minute")) {
       return { ok: true, status: 200, json: async () => ({ ok: true, usedMinutes: 1, remainingMinutes: 9 }) };
@@ -32,9 +34,9 @@ test("voice moderation preserves every completed utterance and checks them in or
       const payload = JSON.parse(options.body);
       moderationRequests.push(payload.text);
       if (moderationRequests.length === 1) {
-        return new Promise(resolve => { firstModerationResolve = () => resolve({ status: 200, json: async () => ({ ok: true }) }); });
+        return new Promise(resolve => { firstModerationResolve = () => resolve({ ok: true, status: 200, json: async () => ({ ok: true }) }); });
       }
-      return { status: 200, json: async () => ({ ok: true }) };
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
     }
     throw new Error("Unexpected fetch: " + url);
   };
@@ -51,8 +53,10 @@ test("voice moderation preserves every completed utterance and checks them in or
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createScriptProcessor() { processor = { connect() {}, disconnect() {}, onaudioprocess: null }; return processor; }
     createGain() { return { gain: { value: 1 }, connect() {} }; }
+    createBuffer(channels, length) { return { duration: length / 24000, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() { playbackNodeCount++; return { connect() {}, start() {}, stop() {} }; }
   }
-  const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
+  const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, MINA_ADD_VOICE_TURN: (user, assistant) => completedVoiceTurns.push([user, assistant]), WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const microphoneTrack = { enabled: true, stop() { microphoneStopped = true; } };
   const microphoneStream = { getTracks: () => [microphoneTrack], getAudioTracks: () => [microphoneTrack] };
@@ -70,7 +74,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   assert.equal(socket.url, "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=ephemeral-test-token");
   socket.onopen();
   const setupFrame = JSON.parse(socket.lastSent);
-  assert.equal(setupFrame.setup.model, "models/gemini-3.8-live");
+  assert.equal(setupFrame.setup.model, "models/gemini-4-live");
   assert.deepEqual(setupFrame.setup.generationConfig.responseModalities, ["AUDIO"]);
   assert.ok(setupFrame.setup.inputAudioTranscription);
   assert.ok(setupFrame.setup.outputAudioTranscription);
@@ -101,6 +105,17 @@ test("voice moderation preserves every completed utterance and checks them in or
   firstModerationResolve();
   for (let i = 0; i < 20 && moderationRequests.length < 2; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(moderationRequests, ["İlk konuşma", "İkinci konuşma"]);
+  assert.deepEqual(completedVoiceTurns, [["İlk konuşma", ""], ["İkinci konuşma", ""]]);
+  socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yarım kalan yanıt" } } }) });
+  const playbackBeforeInterrupt = playbackNodeCount;
+  socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true, outputTranscription: { text: "İptal edilen parça" }, modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } }) });
+  assert.equal(playbackNodeCount, playbackBeforeInterrupt, "audio chunks in an interruption frame must not start playback");
+  socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Üçüncü konuşma" }, turnComplete: true } }) });
+  assert.deepEqual(completedVoiceTurns[2], ["Üçüncü konuşma", ""], "interrupted output must not be attached to the next user turn");
+  socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yeni yanıt" } } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
+  assert.deepEqual(completedVoiceTurns[3], ["", "Yeni yanıt"], "the next completed assistant turn must contain only its own transcript");
+  assert.equal(completedVoiceTurns.some(turn => turn.includes("Yarım kalan yanıt") || turn.includes("İptal edilen parça")), false);
   for (const handler of element("liveVoiceClose").handlers.click) await handler();
   assert.equal(microphoneStopped, true, "ending voice chat must stop microphone tracks");
   assert.equal(audioContext.closed, true, "ending voice chat must close the audio context");
@@ -172,4 +187,56 @@ test("muting while microphone permission is pending disables the track when it a
   assert.equal(track.enabled, false, "a mute chosen before permission resolves must disable device capture immediately");
   for (const handler of element("liveVoiceClose").handlers.click) await handler();
   assert.equal(track.stopped, true, "closing must stop the microphone track");
+});
+
+test("voice moderation fails closed and stops the microphone when the safety endpoint is unavailable", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "..", "voice.js"), "utf8");
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      id, hidden: true, disabled: false, textContent: "", text: "", dataset: {},
+      handlers: {}, addEventListener(name, callback) { (this.handlers[name] ||= []).push(callback); }
+    });
+    return elements.get(id);
+  };
+  let socket;
+  let microphoneStopped = false;
+  const track = { enabled: true, stop() { microphoneStopped = true; } };
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+  const fetch = async url => {
+    if (String(url).endsWith("/api/live-token")) return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-live" }) };
+    if (String(url).endsWith("/api/live-minute")) return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    if (String(url).endsWith("/api/discipline/voice-check")) return { ok: false, status: 503, json: async () => ({ error: "Safety check unavailable" }) };
+    throw new Error("Unexpected fetch: " + url);
+  };
+  class FakeWebSocket {
+    static OPEN = 1;
+    constructor() { this.readyState = 1; socket = this; }
+    send() {}
+    close() { this.readyState = 3; this.onclose?.(); }
+  }
+  class FakeAudioContext {
+    constructor() { this.sampleRate = 48000; this.currentTime = 0; this.destination = {}; }
+    async resume() {}
+    async close() {}
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
+    createGain() { return { gain: { value: 0 }, connect() {} }; }
+  }
+  const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
+  const document = { getElementById: element };
+  const navigator = { mediaDevices: { getUserMedia: async () => stream } };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  vm.runInNewContext(source, context, { filename: "voice.js" });
+  for (const handler of element("voiceModeBtn").handlers.click) await handler();
+  for (let i = 0; i < 20 && !socket; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(socket, "voice session should connect before the moderation check");
+  socket.onopen();
+  socket.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+  for (let i = 0; i < 20 && !element("liveVoiceStatus").textContent.includes("dinliyorum"); i++) await new Promise(resolve => setImmediate(resolve));
+  socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Test konuşması" }, turnComplete: true } }) });
+  for (let i = 0; i < 30 && !microphoneStopped; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(microphoneStopped, true, "microphone must stop if the safety endpoint returns an error");
+  assert.equal(element("liveVoiceStatus").textContent, "Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.");
+  assert.equal(element("liveVoice").hidden, false, "keep the panel visible so the user can read the safety error");
 });

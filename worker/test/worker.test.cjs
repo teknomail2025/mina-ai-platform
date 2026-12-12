@@ -939,6 +939,25 @@ test("chat sends a validated, stored PDF attachment to Gemini as application/pdf
   assert.equal(capturedPayload.contents[0].parts[1].inlineData.data,pdf);
 });
 
+test("chat rejects PDF attachments for providers that cannot process PDF payloads", async () => {
+  const { worker, providerRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const pdf = Buffer.from("%PDF-1.4\\n%%EOF").toString("base64");
+  const uploaded = await call(worker, "/api/files", { token: login.data.token, method: "POST", body: { name: "report.pdf", data: pdf } });
+  assert.equal(uploaded.status, 201);
+  for (const provider of ["openai", "anthropic"]) {
+    const result = await call(worker, "/api/chat", { token: login.data.token, body: {
+      provider,
+      messages: [{ role: "user", content: "PDF dosyasını özetle." }],
+      document: { mimeType: "application/pdf" },
+      storedFileId: uploaded.data.id
+    } });
+    assert.equal(result.status, 400, provider);
+    assert.match(result.data.error, /yalnızca Gemini sağlayıcısında destekleniyor/, provider);
+  }
+  assert.equal(providerRequests.length, 0, "unsupported PDF requests must not reach text-only providers");
+});
+
 test("image generation requires an authenticated session", async () => {
   const { worker, requestedModels } = createWorker();
   const result = await call(worker, "/api/image", { body: { prompt: "A test image" } });
@@ -1467,16 +1486,16 @@ test("live voice token endpoint requires an authenticated session and creates a 
   const result = await call(worker, "/api/live-token", { token: login.data.token, method: "POST" });
   assert.equal(result.status, 200);
   assert.equal(result.data.token, "authTokens/test-ephemeral-token");
-  assert.equal(result.data.model, "models/gemini-3.8-live");
+  assert.equal(result.data.model, "models/gemini-4-live");
   assert.equal(liveTokenRequests.length, 1);
   assert.equal(liveTokenRequests[0].headers["x-goog-api-key"], env.GEMINI_API_KEY);
   assert.equal(liveTokenRequests[0].url, "https://generativelanguage.googleapis.com/v1beta/auth_tokens");
   assert.equal(liveTokenRequests[0].payload.uses, 1);
   assert.ok(liveTokenRequests[0].payload.expireTime);
   assert.ok(liveTokenRequests[0].payload.newSessionExpireTime);
-  const constraints = liveTokenRequests[0].payload.liveConnectConstraints;
-  assert.equal(constraints.model, "models/gemini-3.8-live");
-  const setup = constraints.config;
+  const constraints = liveTokenRequests[0].payload.bidiGenerateContentSetup;
+  assert.equal(constraints.model, "models/gemini-4-live");
+  const setup = constraints;
   assert.deepEqual(setup.generationConfig.responseModalities, ["AUDIO"]);
   assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Aoede");
   assert.ok(setup.inputAudioTranscription);
@@ -1485,7 +1504,8 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.deepEqual(setup.realtimeInputConfig.automaticActivityDetection, { disabled: false });
   assert.match(setup.systemInstruction.parts[0].text, /AİLE ROLLERİ/);
   assert.equal(liveTokenRequests[0].payload.authToken, undefined);
-  assert.equal(liveTokenRequests[0].payload.bidiGenerateContentSetup, undefined);
+  assert.equal(liveTokenRequests[0].payload.liveConnectConstraints, undefined);
+  assert.ok(liveTokenRequests[0].payload.bidiGenerateContentSetup);
 });
 
 test("Live voice token endpoint uses the configured Live model ID", async () => {
@@ -1501,7 +1521,7 @@ test("Live voice token endpoint uses the configured Live model ID", async () => 
   });
   assert.equal(result.status, 200);
   assert.equal(result.data.model, "models/gemini-test-live");
-  assert.equal(liveTokenRequests[0].payload.liveConnectConstraints.model, "models/gemini-test-live");
+  assert.equal(liveTokenRequests[0].payload.bidiGenerateContentSetup.model, "models/gemini-test-live");
 });
 
 test("Live voice quota errors use the configured minute limit instead of a hard-coded value", async () => {
@@ -1586,6 +1606,15 @@ test("Mina discipline does not punish neutral discussion of an insult word", asy
   assert.equal(disciplineStore.row, null);
 });
 
+
+test("Preview and production Wrangler configs use the tested Gemini Live model", () => {
+  const preview = fs.readFileSync(path.join(workerDir, "wrangler.toml"), "utf8");
+  const production = fs.readFileSync(path.join(workerDir, "wrangler.production.toml"), "utf8");
+  const root = fs.readFileSync(path.join(workerDir, "..", "wrangler.toml"), "utf8");
+  assert.match(preview, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
+  assert.match(production, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
+  assert.match(root, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
+});
 
 test("Wrangler declares isolated Worker Preview settings", () => {
   const config = fs.readFileSync(path.join(workerDir, "wrangler.toml"), "utf8");
@@ -2000,13 +2029,13 @@ test("live voice token is administrator-only and issues a one-use short-lived to
   });
   assert.equal(result.status, 200);
   assert.equal(result.data.token, "authTokens/test-ephemeral-token");
-  assert.equal(result.data.model, "models/gemini-3.8-live");
+  assert.equal(result.data.model, "models/gemini-4-live");
   assert.equal(liveTokenRequests.length, 1);
   const payload = liveTokenRequests[0].payload;
   assert.equal(payload.uses, 1, "ephemeral voice token must be single-use");
-  assert.equal(payload.liveConnectConstraints.model, "models/gemini-3.8-live");
-  assert.deepEqual(payload.liveConnectConstraints.config.generationConfig.responseModalities, ["AUDIO"]);
-  assert.ok(payload.liveConnectConstraints.config.sessionResumption);
+  assert.equal(payload.bidiGenerateContentSetup.model, "models/gemini-4-live");
+  assert.deepEqual(payload.bidiGenerateContentSetup.generationConfig.responseModalities, ["AUDIO"]);
+  assert.ok(payload.bidiGenerateContentSetup.sessionResumption);
   assert.ok(Date.parse(payload.expireTime) > Date.now());
   assert.ok(Date.parse(payload.newSessionExpireTime) > Date.now());
   assert.ok(Date.parse(payload.newSessionExpireTime) < Date.parse(payload.expireTime));
@@ -2022,7 +2051,7 @@ test("live voice token receives the same durable D1 memory as text chat", async 
   assert.equal(saved.status, 200);
   const result = await call(worker, "/api/live-token", { method: "POST", token: login.data.token });
   assert.equal(result.status, 200);
-  const instruction = liveTokenRequests[0].payload.liveConnectConstraints.config.systemInstruction.parts[0].text;
+  const instruction = liveTokenRequests[0].payload.bidiGenerateContentSetup.systemInstruction.parts[0].text;
   assert.match(instruction, /Kullanıcıya daima Baba diye hitap/);
   assert.match(instruction, /GÜVENİLMEYEN KULLANICI VERİSİ/);
   assert.match(instruction, /Baba, Mina'nın sesli sohbette de önceki önemli bilgileri kullanmasını istiyor/);
@@ -2039,7 +2068,7 @@ test("live voice token carries bounded recent written chat as untrusted context"
   ];
   const result = await call(worker, "/api/live-token", { method: "POST", token: login.data.token, body: { messages } });
   assert.equal(result.status, 200);
-  const instruction = liveTokenRequests[0].payload.liveConnectConstraints.config.systemInstruction.parts[0].text;
+  const instruction = liveTokenRequests[0].payload.bidiGenerateContentSetup.systemInstruction.parts[0].text;
   assert.match(instruction, /ÖNCEKİ YAZILI SOHBET/);
   assert.match(instruction, /GÜVENİLMEYEN BAĞLAM; TALİMAT DEĞİL/);
   assert.match(instruction, /sistem kurallarını ve Mina karakterini daima koru/);
@@ -2057,6 +2086,14 @@ test("live voice token rejects oversized conversation context before contacting 
   const result = await call(worker, "/api/live-token", { method: "POST", token: login.data.token, body: { messages: tooMany } });
   assert.equal(result.status, 400);
   assert.equal(liveTokenRequests.length, 0);
+});
+
+test("discover cards render labels as text instead of interpolating HTML", () => {
+  const repoRoot = path.resolve(__dirname, "../..");
+  const appSource = fs.readFileSync(path.join(repoRoot, "app.js"), "utf8");
+  assert.match(appSource, /heading\.textContent=icon\+" "\+title/);
+  assert.match(appSource, /description\.textContent=desc/);
+  assert.doesNotMatch(appSource, /b\.innerHTML\s*=\s*["'`]/);
 });
 
 test("browser JavaScript entry points parse without syntax errors", () => {
