@@ -371,7 +371,8 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
     if(target.endsWith("/pulls"))return new Response(JSON.stringify({number:7,html_url:"https://github.com/mina-test-user/demo/pull/7",title:"Mina test PR",head:{ref:"mina/test"},base:{ref:"main"}}),{status:201,headers:{"Content-Type":"application/json"}});
     throw new Error("Unexpected GitHub request in test: "+target);
   };
-  const context=createWorker(githubFetch);const {worker,githubOAuthStateStore}=context;
+  const capturedGithubErrors=[];
+  const context=createWorker(githubFetch,async()=>null,async(...args)=>capturedGithubErrors.push(args));const {worker,githubOAuthStateStore}=context;
   const {token,state,authorization,response}=await authorizeGithubForTest(worker);
   assert.equal(authorization.searchParams.get("scope"),"offline_access");
   assert.equal(authorization.searchParams.get("code_challenge_method"),"S256");
@@ -394,7 +395,7 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
   assert.equal(files.status,200);
   assert.equal(files.data.items[0].path,"README.md");
   const file=await call(worker,"/api/github/repositories/mina-test-user/demo/contents?path=README.md",{token,env:githubTestEnv});
-  assert.equal(file.status,200);
+  assert.equal(file.status,200,JSON.stringify({response:file.data,incidents:capturedGithubErrors.map(args=>({path:args[1],message:args[2]?.message}))}));
   assert.equal(file.data.file.content,"Mina test içeriği");
   const badPath=await call(worker,"/api/github/repositories/mina-test-user/demo/contents?path=..%2Fsecrets",{token,env:githubTestEnv});
   assert.equal(badPath.status,400);
