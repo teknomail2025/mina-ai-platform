@@ -67,6 +67,23 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         status: 200, headers: { "Content-Type": "application/json" }
       });
     }
+    if (target === "https://github.com/login/oauth/access_token") {
+      const payload = JSON.parse(options.body || "{}");
+      githubTokenRequests.push({ url: target, payload });
+      if (fetchOverride) return fetchOverride(target, options);
+      if (payload.grant_type === "refresh_token") return new Response(JSON.stringify({ access_token: "ghu_refreshed_test", refresh_token: "ghr_refreshed_test", expires_in: 28800, refresh_token_expires_in: 15897600 }), { status: 200, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ access_token: "ghu_test_access", refresh_token: "ghr_test_refresh", expires_in: 28800, refresh_token_expires_in: 15897600, token_type: "bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (target === "https://api.github.com/user") return new Response(JSON.stringify({ login: "mina-test-user", id: 98765 }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (target.startsWith("https://api.github.com/user/repos?")) return new Response(JSON.stringify([{ id: 123, full_name: "mina-test-user/demo", name: "demo", owner: { login: "mina-test-user" }, private: false, default_branch: "main", description: "Test repository", html_url: "https://github.com/mina-test-user/demo", permissions: { contents: "write" } }]), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (target.startsWith("https://api.github.com/repos/mina-test-user/demo/contents/")) {
+      if (options.method === "PUT") {
+        const payload = JSON.parse(options.body || "{}");
+        githubFileStore.set(target, { content: payload.content, sha: "updated-file-sha", message: payload.message });
+        return new Response(JSON.stringify({ commit: { sha: "commit-test-sha", html_url: "https://github.com/mina-test-user/demo/commit/commit-test-sha" }, content: { path: "src/test.txt", sha: "updated-file-sha", html_url: "https://github.com/mina-test-user/demo/blob/main/src/test.txt" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ type: "file", name: "test.txt", path: "src/test.txt", sha: "file-test-sha", size: 5, content: "SGVsbG8=\n", html_url: "https://github.com/mina-test-user/demo/blob/main/src/test.txt" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     if (target.includes(":generateContent")) {
       requestedModels.push(target);
       const payload = JSON.parse(options.body || "{}");
@@ -88,7 +105,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const preferencesStore = { row: null };
   const workspaceStore = { row: null };
   const disciplineStore = { row: null, events: [] };
-  const loginAttemptStore = new Map();
+  const loginAttemptStore = new Map();\n  const githubOAuthStateStore = new Map();\n  const githubConnectionStore = new Map();
   const adminSessionStore = new Map();
   const usageStore = new Map();
   const r2Objects = new Map();
@@ -115,6 +132,12 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         bind(...values) {
           return {
             first: async () => {
+              if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE state_hash")) {
+                const row = githubOAuthStateStore.get(values[0]) || null;
+                githubOAuthStateStore.delete(values[0]);
+                return row;
+              }
+              if (sql.startsWith("SELECT credentials_cipher, github_login")) return githubConnectionStore.get(values[0]) || null;
               if (sql.startsWith("SELECT attempts, window_started_at FROM mina_admin_login_attempts")) {
                 return loginAttemptStore.get(values[0]) || null;
               }
@@ -165,6 +188,13 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
             },
             all: async () => ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
+              if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE expires_at")) {
+                for (const [key,row] of githubOAuthStateStore) if (row.expires_at <= values[0]) githubOAuthStateStore.delete(key);
+              } else if (sql.startsWith("INSERT INTO mina_github_oauth_states")) {
+                githubOAuthStateStore.set(values[0], { state_hash: values[0], user_id: values[1], verifier_cipher: values[2], expires_at: values[3], created_at: values[4] });
+              } else if (sql.startsWith("INSERT INTO mina_github_connections")) {
+                githubConnectionStore.set(values[0], { credentials_cipher: values[1], github_login: values[2], github_id: values[3], expires_at: values[4], refresh_expires_at: values[5], updated_at: values[6] });
+              } else if (sql.startsWith("DELETE FROM mina_github_connections")) githubConnectionStore.delete(values[0]);
               if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) loginAttemptStore.delete(values[0]);
               else if (sql.startsWith("INSERT INTO mina_admin_sessions")) adminSessionStore.set(values[0], { jti: values[0], expires_at: values[1], revoked_at: null, created_at: values[2] });
               else if (sql.startsWith("UPDATE mina_admin_sessions")) {
@@ -230,7 +260,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
 
 async function call(worker, endpoint, options = {}) {
