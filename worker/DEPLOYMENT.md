@@ -29,7 +29,7 @@ Optional provider integrations, only when intentionally enabled:
 
 ## Self-healing safeguards
 
-Self-healing patch generation and isolated runner dispatch must remain disabled until the dedicated sandbox repository and its runner workflow have been independently created, secured, and tested.
+Self-healing patch generation and isolated runner dispatch must remain disabled until the dedicated sandbox repository and its runner workflow have been independently created, secured, and tested. The `.github/workflows/mina-self-healing-runner.yml` file in this repository is a guarded reference template: its jobs refuse to run unless the workflow is installed in the exact `teknomail2025/mina-ai-platform-sandbox` repository.
 
 The code recognizes these optional Worker secrets/settings:
 
