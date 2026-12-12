@@ -645,7 +645,7 @@
     addButton("Depoları yükle",renderRepos);
     addButton("GitHub bağlantısını kes",async()=>{
       if(!confirm("GitHub bağlantısı ve sunucuda saklanan erişim anahtarları silinsin mi?"))return;
-      try{await api("/api/github/disconnect",{method:"POST",body:"{}"});showStatus("GitHub bağlantısı kaldırıldı.");repoHost.replaceChildren();}
+      try{const result=await api("/api/github/disconnect",{method:"POST",body:"{}"});showStatus(result.message||"GitHub bağlantısı kaldırıldı.");repoHost.replaceChildren();}
       catch(error){showStatus(error.message);}
     });
     void renderRepos();
