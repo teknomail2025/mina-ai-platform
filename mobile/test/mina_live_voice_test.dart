@@ -9,7 +9,7 @@ import 'package:mina_companion/src/mina_live_voice.dart';
 import 'package:mina_companion/src/secure_token_store.dart';
 
 void main() {
-  test('Live voice streams microphone PCM and plays the completed audio turn', () async {
+  test('Live voice waits for transcript moderation before playing audio', () async {
     final httpClient = _FakeHttpClient((request) {
       if (request.url.path == '/api/live-token') {
         final body = jsonDecode((request as http.Request).body) as Map;
@@ -76,8 +76,7 @@ void main() {
       },
     });
     await pumpEventQueue();
-    expect(output.chunks, hasLength(1), reason: 'audio is played as chunks arrive, before turnComplete');
-    expect(output.chunks.single, responsePcm);
+    expect(output.chunks, isEmpty, reason: 'audio must stay buffered until moderation succeeds');
 
     socket.emit({
       'serverContent': {
@@ -88,6 +87,8 @@ void main() {
     });
     await pumpEventQueue();
 
+    expect(output.chunks, hasLength(1), reason: 'audio is released only after moderation succeeds');
+    expect(output.chunks.single, responsePcm);
     expect(controller.turns, hasLength(1));
     expect(controller.turns.single.input, 'Merhaba Mina');
     expect(controller.turns.single.output, 'Merhaba Baba');
@@ -269,7 +270,7 @@ void main() {
     final stalePcm = Uint8List.fromList([1, 2, 3, 4]);
     socket.emit({'serverContent': {'modelTurn': {'parts': [{'inlineData': {'data': base64Encode(stalePcm)}}]}}});
     await pumpEventQueue();
-    expect(output.chunks, hasLength(1));
+    expect(output.chunks, isEmpty, reason: 'unmoderated audio stays buffered');
 
     socket.emit({
       'serverContent': {
@@ -279,13 +280,41 @@ void main() {
     });
     await pumpEventQueue();
     expect(output.stopCount, greaterThan(0));
-    expect(output.chunks, hasLength(1), reason: 'interrupted frame audio must be discarded');
+    expect(output.chunks, isEmpty, reason: 'interrupted and unmoderated audio must never play');
 
     await controller.stop();
     controller.dispose();
     api.close();
     await pumpEventQueue();
   });
+  test('Live voice never plays buffered audio when moderation restricts the transcript', () async {
+    final httpClient = _FakeHttpClient((request) {
+      if (request.url.path == '/api/live-token') return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      if (request.url.path == '/api/live-minute') return _json({'consumed': true});
+      if (request.url.path == '/api/discipline/voice-check') return _json({'restricted': true, 'error': 'Sesli iletişim kısıtlandı.'}, status: 429);
+      throw StateError('Unexpected route: ${request.url.path}');
+    });
+    final api = MinaApiClient(tokenStore: _FakeTokenStore()..token = 'session-token', httpClient: httpClient);
+    final socket = _FakeVoiceSocket();
+    final output = _FakeVoiceOutput();
+    final controller = MinaLiveVoiceController(apiClient: api, socketConnector: _FakeVoiceConnector(socket), capture: _FakeVoiceCapture(), output: output);
+    await controller.start();
+    socket.emit({'setupComplete': {}});
+    await pumpEventQueue();
+    socket.emit({'serverContent': {'modelTurn': {'parts': [{'inlineData': {'data': base64Encode(Uint8List.fromList([1, 2, 3, 4]))}}]}}});
+    await pumpEventQueue();
+    expect(output.chunks, isEmpty);
+    socket.emit({'serverContent': {'inputTranscription': {'text': 'Kural ihlali testi'}, 'outputTranscription': {'text': 'Yanıt metni'}, 'turnComplete': true}});
+    await pumpEventQueue();
+    expect(controller.isActive, isFalse);
+    expect(controller.status, 'Sesli iletişim kısıtlandı.');
+    expect(output.chunks, isEmpty, reason: 'restricted turns must never reach audio output');
+    expect(socket.closed, isTrue);
+    controller.dispose();
+    api.close();
+    await pumpEventQueue();
+  });
+
 }
 
 http.Response _json(Map<String, dynamic> value, {int status = 200}) =>
