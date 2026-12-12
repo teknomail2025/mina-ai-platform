@@ -574,7 +574,7 @@ export default {
       await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE state_hash = ?").bind(stateHash).run();
       if(!stateRow||Number(stateRow.expires_at)<=Math.floor(Date.now()/1000))return redirect("failed");
       const verifier=await decryptGitHubSecret(stateRow.verifier_enc,env.SESSION_SECRET);
-      const tokenResponse=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:env.GITHUB_REDIRECT_URI,code_verifier:verifier})});
+      const tokenResponse=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:env.GITHUB_REDIRECT_URI,code_verifier:verifier})});
       const tokenData=await tokenResponse.json().catch(()=>({}));
       if(!tokenResponse.ok||typeof tokenData.access_token!=="string"||!tokenData.access_token)return redirect("failed");
       const userResponse=await fetch("https://api.github.com/user",{headers:{"Accept":"application/vnd.github+json","Authorization":"Bearer "+tokenData.access_token,"X-GitHub-Api-Version":"2026-03-10"}});
