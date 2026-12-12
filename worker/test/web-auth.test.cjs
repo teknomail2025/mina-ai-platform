@@ -40,3 +40,11 @@ test("admin token uses session storage unless persistent login is explicitly sel
   assert.ok(authSource.includes("setToken(data.token,data.remembered===true)"));
   assert.ok(authSource.includes("(rememberMe?localStorage:sessionStorage).setItem(TOKEN_KEY,value)"));
 });
+
+test("logout only reports server revocation after a successful response", () => {
+  const logout = authSource.slice(authSource.indexOf('getElementById("minaLogoutBtn")'), authSource.indexOf("async function verifySession"));
+  assert.match(logout, /serverRevoked=response\.ok/);
+  assert.match(logout, /setToken\(" "\)/);
+  assert.match(logout, /serverRevoked\s*\?/);
+  assert.match(logout, /sunucu oturumu iptal edilemedi/);
+});
