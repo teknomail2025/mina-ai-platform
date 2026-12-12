@@ -99,25 +99,74 @@ class MinaApiClient {
 
   Future<void> clearLocalSession() => _tokenStore.clear();
 
+  Future<Map<String, dynamic>> uploadFile({
+    required String name,
+    required List<int> bytes,
+  }) async {
+    if (name.trim().isEmpty ||
+        name.length > 255 ||
+        name.contains('/') ||
+        name.contains(String.fromCharCode(92))) {
+      throw ArgumentError.value(name, 'name', 'A safe file name is required.');
+    }
+    if (bytes.isEmpty || bytes.length > 10 * 1024 * 1024) {
+      throw ArgumentError.value(bytes.length, 'bytes', 'Files must be between 1 byte and 10 MB.');
+    }
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/files'),
+      headers: headers,
+      body: jsonEncode({'name': name, 'data': base64Encode(bytes)}),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        data['saved'] != true ||
+        data['id'] is! String) {
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
+  Future<void> deleteStoredFile(String id) async {
+    if (!RegExp(r'^[0-9a-f-]{36}$', caseSensitive: false).hasMatch(id)) {
+      throw ArgumentError.value(id, 'id', 'A valid stored file id is required.');
+    }
+    final response = await _http.delete(
+      endpoint('/api/files/${Uri.encodeComponent(id)}'),
+      headers: await _headersWithToken(),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+  }
+
   Future<Map<String, dynamic>> sendChat({
     required List<Map<String, String>> messages,
+    Map<String, dynamic>? attachment,
+    String? storedFileId,
   }) async {
     if (messages.isEmpty || messages.length > 20) {
       throw ArgumentError.value(messages.length, 'messages', 'Between 1 and 20 messages are required.');
     }
     final headers = await _headersWithToken();
     headers['Content-Type'] = 'application/json';
+    final payload = <String, dynamic>{
+      'mode': 'auto',
+      'provider': 'gemini',
+      'model': 'auto',
+      'language': 'tr',
+      'capabilities': {'chat': true},
+      'messages': messages,
+    };
+    if (attachment != null) payload.addAll(attachment);
+    if (storedFileId != null) payload['storedFileId'] = storedFileId;
     final response = await _http.post(
       endpoint('/api/chat'),
       headers: headers,
-      body: jsonEncode({
-        'mode': 'auto',
-        'provider': 'gemini',
-        'model': 'auto',
-        'language': 'tr',
-        'capabilities': {'chat': true},
-        'messages': messages,
-      }),
+      body: jsonEncode(payload),
     );
     final data = _decode(response);
     final choices = data['choices'];

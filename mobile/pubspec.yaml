@@ -4,14 +4,15 @@ publish_to: "none"
 version: 0.1.0+1
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
+  sdk: ">=3.11.0 <4.0.0"
 
 dependencies:
   flutter:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  flutter_secure_storage: ^9.2.4
+  file_picker: ^13.6.1
+  flutter_secure_storage: ^10.3.4
   http: ^1.2.2
 
 dev_dependencies:

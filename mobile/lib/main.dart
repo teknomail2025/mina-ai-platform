@@ -2,12 +2,85 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'src/mina_api_client.dart';
 import 'src/secure_token_store.dart';
+
+class MinaFileAttachment {
+  const MinaFileAttachment({
+    required this.name,
+    required this.bytes,
+    required this.kind,
+    required this.mimeType,
+  });
+
+  final String name;
+  final Uint8List bytes;
+  final String kind;
+  final String mimeType;
+}
+
+Future<MinaFileAttachment?> pickMinaAttachment() async {
+  final file = await FilePicker.pickFile(type: FileType.any);
+  if (file == null) return null;
+  final extension = (file.extension ?? file.name.split('.').last).toLowerCase();
+  const textExtensions = {
+    'txt', 'md', 'csv', 'json', 'html', 'css', 'js', 'py', 'log',
+    'ts', 'tsx', 'jsx', 'java', 'cs', 'cpp', 'h', 'xml', 'yaml',
+    'yml', 'toml', 'ini', 'sql', 'rpy',
+  };
+  const imageTypes = {
+    'jpg': 'image/jpeg',
+    'jpeg': 'image/jpeg',
+    'png': 'image/png',
+    'webp': 'image/webp',
+  };
+  const videoTypes = {
+    'mp4': 'video/mp4',
+    'webm': 'video/webm',
+  };
+  late final String kind;
+  late final String mimeType;
+  if (extension == 'pdf') {
+    kind = 'pdf';
+    mimeType = 'application/pdf';
+  } else if (imageTypes.containsKey(extension)) {
+    kind = 'image';
+    mimeType = imageTypes[extension]!;
+  } else if (videoTypes.containsKey(extension)) {
+    kind = 'video';
+    mimeType = videoTypes[extension]!;
+  } else if (textExtensions.contains(extension)) {
+    kind = 'text';
+    mimeType = 'text/plain';
+  } else {
+    throw const MinaApiException(
+      415,
+      'Bu dosya türü desteklenmiyor. PDF, metin/kod, JPG, PNG, WEBP, MP4 veya WEBM seç.',
+    );
+  }
+  final maxBytes = kind == 'image' ? 8 * 1024 * 1024 : 10 * 1024 * 1024;
+  final size = await file.length();
+  if (size == null || size < 1 || size > maxBytes) {
+    throw MinaApiException(413, 'Dosya boyutu izin verilen sınırı aşıyor.');
+  }
+  final bytes = await file.readAsBytes();
+  if (bytes.length != size) {
+    throw const MinaApiException(400, 'Dosya tam okunamadı. Yeniden seç.');
+  }
+  return MinaFileAttachment(
+    name: file.name,
+    bytes: bytes,
+    kind: kind,
+    mimeType: mimeType,
+  );
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,9 +88,10 @@ void main() {
 }
 
 class MinaCompanionApp extends StatefulWidget {
-  const MinaCompanionApp({super.key, this.apiClient});
+  const MinaCompanionApp({super.key, this.apiClient, this.attachmentPicker});
 
   final MinaApiClient? apiClient;
+  final Future<MinaFileAttachment?> Function()? attachmentPicker;
 
   @override
   State<MinaCompanionApp> createState() => _MinaCompanionAppState();
@@ -106,16 +180,62 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
     });
   }
 
-  Future<String> _sendChat(List<Map<String, String>> messages) async {
-    final result = await _api.sendChat(messages: messages);
-    final choices = result['choices'];
-    if (choices is List && choices.isNotEmpty && choices.first is Map) {
-      final message = (choices.first as Map)['message'];
-      if (message is Map && message['content'] is String) {
-        return message['content'] as String;
+  Future<String> _sendChat(
+    List<Map<String, String>> messages,
+    MinaFileAttachment? file,
+  ) async {
+    Map<String, dynamic>? attachment;
+    String? storedFileId;
+    if (file != null) {
+      if (file.kind == 'image') {
+        attachment = {
+          'image': {
+            'mimeType': file.mimeType,
+            'data': base64Encode(file.bytes),
+          },
+        };
+      } else {
+        final stored = await _api.uploadFile(name: file.name, bytes: file.bytes);
+        storedFileId = stored['id'] as String;
+        switch (file.kind) {
+          case 'pdf':
+            attachment = {'document': {'mimeType': 'application/pdf'}};
+            break;
+          case 'video':
+            attachment = {
+              'video': {'name': file.name, 'mimeType': file.mimeType},
+            };
+            break;
+          case 'text':
+            attachment = {'fileAttachment': {'name': file.name}};
+            break;
+        }
       }
     }
-    throw const MinaApiException(502, 'Mina yanıtı okunamadı.');
+    try {
+      final result = await _api.sendChat(
+        messages: messages,
+        attachment: attachment,
+        storedFileId: storedFileId,
+      );
+      final choices = result['choices'];
+      if (choices is List && choices.isNotEmpty && choices.first is Map) {
+        final message = (choices.first as Map)['message'];
+        if (message is Map && message['content'] is String) {
+          return message['content'] as String;
+        }
+      }
+      throw const MinaApiException(502, 'Mina yanıtı okunamadı.');
+    } catch (_) {
+      if (storedFileId != null) {
+        try {
+          await _api.deleteStoredFile(storedFileId);
+        } catch (_) {
+          // The file still expires automatically after 24 hours.
+        }
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -163,6 +283,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
                   username: (_user['username'] ?? 'Baba').toString(),
                   onLogout: _logout,
                   onSend: _sendChat,
+                  onPickAttachment: widget.attachmentPicker ?? pickMinaAttachment,
                 )
               : MinaLoginScreen(
                   loading: _loggingIn,
@@ -371,11 +492,13 @@ class MinaChatScreen extends StatefulWidget {
     required this.username,
     required this.onLogout,
     required this.onSend,
+    required this.onPickAttachment,
   });
 
   final String username;
   final Future<void> Function() onLogout;
-  final Future<String> Function(List<Map<String, String>> messages) onSend;
+  final Future<String> Function(List<Map<String, String>> messages, MinaFileAttachment? file) onSend;
+  final Future<MinaFileAttachment?> Function() onPickAttachment;
 
   @override
   State<MinaChatScreen> createState() => _MinaChatScreenState();
@@ -391,6 +514,7 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
     ),
   ];
   bool _sending = false;
+  MinaFileAttachment? _selectedAttachment;
 
   @override
   void dispose() {
@@ -410,37 +534,82 @@ unawaited(_scrollController.animateTo(
     });
   }
 
+  Future<void> _pickAttachment() async {
+    if (_sending) return;
+    try {
+      final file = await widget.onPickAttachment();
+      if (file != null && mounted) {
+        setState(() => _selectedAttachment = file);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error is MinaApiException
+              ? error.message
+              : 'Dosya seçilemedi. Tekrar dene.'),
+        ),
+      );
+    }
+  }
+
   Future<void> _send() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _sending) return;
+    final file = _selectedAttachment;
+    if ((text.isEmpty && file == null) || _sending) return;
+    var prompt = text;
+    if (prompt.isEmpty && file != null) {
+      if (file.kind == 'image') {
+        prompt = 'Eklediğim resmi incele ve açıkla.';
+      } else if (file.kind == 'pdf') {
+        prompt = 'Ekli PDF belgesi: ${file.name}. Belgeyi incele ve özetle.';
+      } else if (file.kind == 'video') {
+        prompt = 'Ekli video: ${file.name}. Videoyu analiz et ve özetle.';
+      } else {
+        prompt = 'Ekli dosya: ${file.name}. İçeriğini incele ve açıkla.';
+      }
+    }
     setState(() {
-      _messages.add(_ChatMessage(role: 'user', content: text));
+      _messages.add(_ChatMessage(
+        role: 'user',
+        content: prompt,
+        attachmentName: file?.name,
+      ));
       _sending = true;
       _controller.clear();
     });
     _scrollToBottom();
     try {
       final history = _messages
-          .where((message) => message.role == 'user' || message.role == 'assistant')
+          .where((message) =>
+              message.role == 'user' || message.role == 'assistant')
           .toList()
           .reversed
           .take(20)
           .toList()
           .reversed
-          .map((message) => {'role': message.role, 'content': message.content})
+          .map((message) => {
+                'role': message.role,
+                'content': message.content,
+              })
           .toList();
-      final reply = await widget.onSend(history);
+      final reply = await widget.onSend(history, file);
       if (!mounted) return;
-      setState(() => _messages.add(
-            _ChatMessage(role: 'assistant', content: reply),
-          ));
+      setState(() {
+        _messages.add(_ChatMessage(role: 'assistant', content: reply));
+        if (identical(_selectedAttachment, file)) {
+          _selectedAttachment = null;
+        }
+      });
       _scrollToBottom();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error is MinaApiException
-            ? error.message
-            : 'Mina şu anda yanıt veremiyor. Tekrar dene.')),
+        SnackBar(
+          content: Text(error is MinaApiException
+              ? error.message
+              : 'Mina şu anda yanıt veremiyor. Tekrar dene.'),
+        ),
       );
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -461,11 +630,11 @@ unawaited(_scrollController.animateTo(
               child: Icon(Icons.auto_awesome, color: colors.primary, size: 20),
             ),
             const SizedBox(width: 10),
-            const Column(
+            Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Mina AI', style: TextStyle(fontWeight: FontWeight.w700)),
-                Text('Çevrimiçi sohbet', style: TextStyle(fontSize: 11)),
+                const Text('Mina AI', style: TextStyle(fontWeight: FontWeight.w700)),
+                Text('@${widget.username} · Türkçe sohbet', style: const TextStyle(fontSize: 11)),
               ],
             ),
           ],
@@ -509,50 +678,91 @@ unawaited(_scrollController.animateTo(
                       top: BorderSide(color: Color(0xFFE8E4EF)),
                     ),
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('chat.composer'),
-                          controller: _controller,
-                          minLines: 1,
-                          maxLines: 4,
-                          textCapitalization: TextCapitalization.sentences,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => unawaited(_send()),
-                          decoration: const InputDecoration(
-                            hintText: 'Mina’ya mesaj yaz…',
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 14,
+                      if (_selectedAttachment != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: InputChip(
+                              avatar: Icon(
+                                _selectedAttachment!.kind == 'pdf'
+                                    ? Icons.picture_as_pdf_outlined
+                                    : _selectedAttachment!.kind == 'image'
+                                        ? Icons.image_outlined
+                                        : _selectedAttachment!.kind == 'video'
+                                            ? Icons.video_file_outlined
+                                            : Icons.description_outlined,
+                              ),
+                              label: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 250),
+                                child: Text(
+                                  _selectedAttachment!.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              onDeleted: _sending
+                                  ? null
+                                  : () => setState(() => _selectedAttachment = null),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      SizedBox(
-                        height: 52,
-                        width: 52,
-                        child: FilledButton(
-                          key: const Key('chat.send'),
-                          onPressed: _sending ? null : _send,
-                          style: FilledButton.styleFrom(
-                            padding: EdgeInsets.zero,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(18),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          IconButton(
+                            key: const Key('chat.attach'),
+                            tooltip: 'Dosya ekle',
+                            onPressed: _sending
+                                ? null
+                                : () => unawaited(_pickAttachment()),
+                            icon: const Icon(Icons.attach_file),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              key: const Key('chat.composer'),
+                              controller: _controller,
+                              minLines: 1,
+                              maxLines: 4,
+                              textCapitalization: TextCapitalization.sentences,
+                              textInputAction: TextInputAction.send,
+                              onSubmitted: (_) => unawaited(_send()),
+                              decoration: const InputDecoration(
+                                hintText: 'Mina’ya mesaj yaz…',
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 14,
+                                ),
+                              ),
                             ),
                           ),
-                          child: _sending
-                              ? const SizedBox(
-                                  height: 19,
-                                  width: 19,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.send_rounded),
-                        ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            height: 52,
+                            width: 52,
+                            child: FilledButton(
+                              key: const Key('chat.send'),
+                              onPressed: _sending ? null : _send,
+                              style: FilledButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                              ),
+                              child: _sending
+                                  ? const SizedBox(
+                                      height: 19,
+                                      width: 19,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.send_rounded),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -567,10 +777,11 @@ unawaited(_scrollController.animateTo(
 }
 
 class _ChatMessage {
-  const _ChatMessage({required this.role, required this.content});
+  const _ChatMessage({required this.role, required this.content, this.attachmentName});
 
   final String role;
   final String content;
+  final String? attachmentName;
 }
 
 class _MessageBubble extends StatelessWidget {
@@ -601,9 +812,33 @@ class _MessageBubble extends StatelessWidget {
               color: isUser ? colors.primaryContainer : const Color(0xFFEAE7F0),
             ),
           ),
-          child: SelectableText(
-            message.content,
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (message.attachmentName != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.attach_file, size: 16),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          message.attachmentName!,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              SelectableText(
+                message.content,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.4),
+              ),
+            ],
           ),
         ),
       ),
