@@ -893,6 +893,7 @@ export default {
   }
   if(body.image&&!imageDataIsValid(body.image)) return json({error:"Resim biçimi desteklenmiyor veya dosya çok büyük. JPG, PNG ya da WEBP ve en fazla yaklaşık 8 MB kullan."},400,cors);
   const provider=["gemini","openai","anthropic","huggingface"].includes(body.provider)?body.provider:"gemini";
+  if(body.document&&provider!=="gemini")return json({error:"PDF belge analizi şu anda yalnızca Gemini sağlayıcısında destekleniyor."},400,cors);
   if(body.video&&provider!=="gemini")return json({error:"Video analizi şu anda yalnızca Gemini sağlayıcısında etkin."},400,cors);
   const apiKey={gemini:env.GEMINI_API_KEY,openai:env.OPENAI_API_KEY,anthropic:env.ANTHROPIC_API_KEY,huggingface:env.HF_TOKEN}[provider];
   if(!apiKey) return json({error:provider+" sağlayıcısı sunucuda yapılandırılmamış. Cloudflare Worker Secrets bölümüne API anahtarını ekleyin."},503,cors);
