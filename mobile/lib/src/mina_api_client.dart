@@ -130,6 +130,7 @@ class MinaApiClient {
         response.statusCode >= 300 ||
         content is! String ||
         content.isEmpty) {
+      if (response.statusCode == 401) await _tokenStore.clear();
       throw MinaApiException(response.statusCode, _safeMessage(data['error']));
     }
     return data;
@@ -142,6 +143,7 @@ class MinaApiClient {
     );
     final data = _decode(response);
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
       throw MinaApiException(response.statusCode, _safeMessage(data['error']));
     }
     return data;
