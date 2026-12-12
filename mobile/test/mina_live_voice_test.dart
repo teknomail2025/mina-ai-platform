@@ -400,9 +400,13 @@ class _FakeVoiceCapture implements MinaVoiceCapture {
 class _FakeVoiceOutput implements MinaVoiceOutput {
   final List<Uint8List> chunks = [];
   int stopCount = 0;
+  final List<Duration> completedTurns = [];
 
   @override
   Future<void> addPcm(Uint8List pcmBytes) async => chunks.add(Uint8List.fromList(pcmBytes));
+
+  @override
+  Future<void> finishTurn(Duration expectedDuration) async => completedTurns.add(expectedDuration);
 
   @override
   Future<void> stop() async => stopCount++;
