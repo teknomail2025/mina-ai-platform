@@ -401,10 +401,24 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
   bool _sending = false;
   bool _pickingAttachment = false;
   MinaChatAttachment? _attachment;
+  final List<Map<String, dynamic>> _conversations = [];
+  Map<String, dynamic> _workspaceData = {
+    'conversations': <Map<String, dynamic>>[],
+    'projects': <dynamic>[],
+    'pinnedIds': <dynamic>[],
+    'libraryItems': <dynamic>[],
+  };
+  int _workspaceVersion = 0;
+  String? _activeConversationId;
+  bool _workspaceLoading = true;
+  bool _workspaceReady = false;
+  bool _workspaceConflict = false;
+  Future<void> _workspaceSaveQueue = Future<void>.value();
 
   @override
   void initState() {
     super.initState();
+    unawaited(_loadWorkspace());
     if (Platform.isAndroid) unawaited(_recoverLostImage());
   }
 
@@ -425,6 +439,219 @@ unawaited(_scrollController.animateTo(
       ));
     });
   }
+  Future<void> _loadWorkspace() async {
+    try {
+      final remote = await widget.apiClient.getWorkspace();
+      final data = Map<String, dynamic>.from(remote['data'] as Map);
+      final rawConversations = data['conversations'];
+      _conversations
+        ..clear()
+        ..addAll(rawConversations is List
+            ? rawConversations.whereType<Map>().map((item) => Map<String, dynamic>.from(item))
+            : const <Map<String, dynamic>>[]);
+      _workspaceData = {
+        'conversations': _conversations,
+        'projects': data['projects'] is List ? data['projects'] : <dynamic>[],
+        'pinnedIds': data['pinnedIds'] is List ? data['pinnedIds'] : <dynamic>[],
+        'libraryItems': data['libraryItems'] is List ? data['libraryItems'] : <dynamic>[],
+      };
+      _workspaceVersion = remote['version'] as int;
+      _workspaceReady = true;
+      if (_conversations.isEmpty) {
+        _createConversation(save: false);
+        _queueWorkspaceSave();
+      } else {
+        final selected = _conversations.first;
+        _activateConversation(selected['id']?.toString() ?? '');
+      }
+    } on MinaApiException catch (error) {
+      if (error.statusCode == 401) {
+        await widget.onLogout();
+        return;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sohbet geçmişi buluttan alınamadı: ' + error.message)),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Sohbet geçmişi şu anda eşitlenemiyor. Yeni mesajların bu oturumda korunacak.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _workspaceLoading = false);
+    }
+  }
+
+  List<_ChatMessage> _messagesFromConversation(Map<String, dynamic> conversation) {
+    final raw = conversation['messages'];
+    final result = <_ChatMessage>[];
+    if (raw is List) {
+      for (final item in raw.whereType<Map>()) {
+        final role = item['role'];
+        final content = item['content'];
+        if ((role == 'user' || role == 'assistant') && content is String) {
+          result.add(_ChatMessage(role: role as String, content: content));
+        }
+      }
+    }
+    if (result.isEmpty) {
+      result.add(const _ChatMessage(
+        role: 'assistant',
+        content: 'Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?',
+      ));
+    }
+    return result;
+  }
+
+  void _activateConversation(String id) {
+    final conversation = _conversations.where((item) => item['id'] == id).firstOrNull;
+    if (conversation == null) return;
+    setState(() {
+      _activeConversationId = id;
+      _messages
+        ..clear()
+        ..addAll(_messagesFromConversation(conversation));
+      _attachment = null;
+      _controller.clear();
+    });
+    _scrollToBottom();
+  }
+
+  void _createConversation({bool save = true}) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final id = now.toString() + '-' + DateTime.now().microsecondsSinceEpoch.toString();
+    final conversation = <String, dynamic>{
+      'id': id,
+      'title': 'Yeni sohbet',
+      'messages': [
+        {
+          'role': 'assistant',
+          'content': 'Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?',
+        }
+      ],
+      'createdAt': now,
+      'updatedAt': now,
+    };
+    _conversations.insert(0, conversation);
+    if (_conversations.length > 500) _conversations.removeRange(500, _conversations.length);
+    _activeConversationId = id;
+    _messages
+      ..clear()
+      ..addAll(_messagesFromConversation(conversation));
+    if (mounted) setState(() {});
+    if (save) _queueWorkspaceSave();
+  }
+
+  void _persistCurrentConversation() {
+    final id = _activeConversationId;
+    if (id == null) return;
+    final index = _conversations.indexWhere((item) => item['id'] == id);
+    if (index < 0) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final messages = _messages
+        .where((message) => message.role == 'user' || message.role == 'assistant')
+        .toList();
+    final firstUser = messages.where((message) => message.role == 'user').firstOrNull;
+    final title = firstUser == null
+        ? 'Yeni sohbet'
+        : firstUser.content.length > 42
+            ? firstUser.content.substring(0, 42)
+            : firstUser.content;
+    _conversations[index] = {
+      ..._conversations[index],
+      'title': title,
+      'messages': messages.length > 500
+          ? messages.sublist(messages.length - 500).map((message) => {'role': message.role, 'content': message.content}).toList()
+          : messages.map((message) => {'role': message.role, 'content': message.content}).toList(),
+      'updatedAt': now,
+    };
+    _workspaceData['conversations'] = _conversations;
+    _queueWorkspaceSave();
+  }
+
+  void _queueWorkspaceSave() {
+    if (!_workspaceReady || _workspaceConflict) return;
+    _workspaceSaveQueue = _workspaceSaveQueue.then((_) async {
+      if (!_workspaceReady || _workspaceConflict) return;
+      final snapshot = <String, dynamic>{
+        'conversations': _conversations.map((item) => Map<String, dynamic>.from(item)).toList(),
+        'projects': _workspaceData['projects'] ?? <dynamic>[],
+        'pinnedIds': _workspaceData['pinnedIds'] ?? <dynamic>[],
+        'libraryItems': _workspaceData['libraryItems'] ?? <dynamic>[],
+      };
+      try {
+        final result = await widget.apiClient.putWorkspace(
+          version: _workspaceVersion,
+          data: snapshot,
+        );
+        _workspaceVersion = result['version'] as int;
+        _workspaceData = snapshot;
+      } on MinaApiException catch (error) {
+        if (error.statusCode == 409) _workspaceConflict = true;
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(error.statusCode == 409
+                ? 'Sohbet geçmişi başka bir cihazda değişti. Veri kaybını önlemek için eşitlemeyi durdurdum.'
+                : 'Sohbet geçmişi buluta kaydedilemedi: ' + error.message)),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Sohbet geçmişi buluta kaydedilemedi.')),
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> _showConversationHistory() async {
+    await _workspaceSaveQueue;
+    if (!mounted) return;
+    final items = List<Map<String, dynamic>>.from(_conversations)
+      ..sort((a, b) => ((b['updatedAt'] as num?)?.toInt() ?? 0)
+          .compareTo((a['updatedAt'] as num?)?.toInt() ?? 0));
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(sheetContext).size.height * 0.65,
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Sohbet geçmişi', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    final id = item['id']?.toString() ?? '';
+                    final title = item['title']?.toString() ?? 'Yeni sohbet';
+                    return ListTile(
+                      leading: const Icon(Icons.chat_bubble_outline),
+                      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      selected: id == _activeConversationId,
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        _activateConversation(id);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
 
   Future<void> _openVoice() async {
     final contextMessages = _messages
