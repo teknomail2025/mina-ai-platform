@@ -14,6 +14,20 @@ const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 const deploymentDocs = fs.readFileSync(path.join(root, "worker/DEPLOYMENT.md"), "utf8");
 
+test("GitHub App OAuth migration and least-privilege deployment guidance are present", () => {
+  const githubMigration = fs.readFileSync(path.join(root, "worker/migrations/0005_github_app_oauth.sql"), "utf8");
+  assert.match(githubMigration, /mina_github_oauth_states/);
+  assert.match(githubMigration, /mina_github_connection/);
+  assert.match(githubMigration, /token_ciphertext/);
+  assert.match(githubMigration, /refresh_token_expires_at/);
+  assert.match(deploymentDocs, /GITHUB_APP_CLIENT_ID/);
+  assert.match(deploymentDocs, /GITHUB_APP_CLIENT_SECRET/);
+  assert.match(deploymentDocs, /GITHUB_TOKEN_ENCRYPTION_KEY/);
+  assert.match(deploymentDocs, /Contents: Read and write/);
+  assert.match(deploymentDocs, /Pull requests: Read and write/);
+  assert.match(deploymentDocs, /not exposed by this integration/);
+});
+
 test("Hugging Face deployment docs require a server-side Inference Providers token", () => {
   assert.match(deploymentDocs, /HF_TOKEN.*Make calls to Inference Providers/);
   assert.match(deploymentDocs, /HF_MODEL/);
