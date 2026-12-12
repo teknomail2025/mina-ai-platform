@@ -1,0 +1,76 @@
+# Mina AI deployment readiness
+
+This runbook describes the existing Cloudflare Worker and GitHub Pages deployment. It does not authorize a production deployment. Do not run the production workflow until the project owner explicitly approves the release.
+
+## GitHub Actions secrets
+
+Configure these repository or deployment-environment secrets before the first approved release:
+
+- `CLOUDFLARE_API_TOKEN`: Cloudflare API token with the minimum permissions required to deploy Workers and apply D1 migrations.
+- `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account identifier for the target account.
+
+The Worker must receive these secrets through Cloudflare Worker Secrets (never commit them or put them in Wrangler `[vars]`):
+
+- `ADMIN_USERNAME`
+- `ADMIN_PASSWORD` (use a unique, strong password; at least 12 characters)
+- `SESSION_SECRET` (random secret, at least 32 characters)
+- `GEMINI_API_KEY` (required for Gemini chat, image and Live voice features)
+
+Optional provider integrations, only when intentionally enabled:
+
+- `OPENAI_API_KEY`
+- `ANTHROPIC_API_KEY`
+- `HF_TOKEN`
+- `GITHUB_TOKEN`
+
+## Self-healing safeguards
+
+Self-healing patch generation and isolated runner dispatch must remain disabled until the dedicated sandbox repository and its runner workflow have been independently created, secured, and tested.
+
+The code recognizes these optional Worker secrets/settings:
+
+- `GITHUB_ACTIONS_TOKEN`
+- `SELF_HEALING_APPROVAL_SECRET` (at least 32 characters)
+- `SELF_HEALING_SANDBOX_REPOSITORY` (must exactly match `teknomail2025/mina-ai-platform-sandbox`)
+- `SELF_HEALING_RUNNER_ENABLED` (keep unset or `false` until explicit security review and owner approval)
+
+Do not enable the runner as part of initial deployment. Patch execution is separately hard-disabled.
+
+## Cloudflare resources
+
+Production configuration: `worker/wrangler.production.toml`
+
+- D1 binding: `MINA_DB`, database `mina-ai-db`
+- R2 binding: `MINA_FILES`, bucket `mina-temporary-files`
+- Scheduled cleanup: every 15 minutes
+- Gemini Live model: `gemini-4-live`
+
+Preview configuration uses separate resources:
+
+- D1 database: `mina-ai-db-preview`
+- R2 bucket: `mina-temporary-files-preview`
+
+Never point Preview bindings at production D1 or R2 resources. Keep the root Wrangler config, Preview config and production config aligned for model settings.
+
+## Release sequence
+
+The approved Worker deployment workflow validates JavaScript, runs Worker tests and Wrangler dry-runs, applies pending production D1 migrations, and then deploys the Worker. The migration step must complete before the new Worker code is deployed.
+
+The Pages workflow validates frontend and Worker code, runs a local Worker/browser smoke test, then publishes the site. GitHub Pages must be configured to publish using GitHub Actions.
+
+The frontend origin currently allowed by Wrangler is `https://teknomail2025.github.io`. Update `ALLOWED_ORIGINS` in all three Wrangler configurations together if the frontend origin changes.
+
+## Pre-release checklist
+
+- [ ] Owner has explicitly approved the release and target environment.
+- [ ] Cloudflare GitHub Actions secrets are configured.
+- [ ] Worker secrets are configured in Cloudflare; no secret values are committed.
+- [ ] Production D1 and R2 resources exist and match the production Wrangler bindings.
+- [ ] Pending D1 migrations have been reviewed.
+- [ ] Preview D1/R2 remain isolated from production.
+- [ ] Gemini model names and provider access have been confirmed against the live Google project.
+- [ ] Self-healing runner remains disabled.
+- [ ] Worker and Pages CI, including Preview smoke tests, pass on the exact release commit.
+- [ ] Post-deployment health, authentication, memory, file storage and Live voice checks are planned.
+
+A CI dry-run or Preview smoke test does not prove that production secrets, provider access, browser microphone permissions, or real user sessions work.
