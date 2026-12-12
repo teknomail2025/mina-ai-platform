@@ -93,6 +93,10 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         token_type: "bearer"
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
+    if (target.startsWith("https://api.github.com/applications/") && target.endsWith("/grant")) {
+      githubRequests.push({ url: target, options });
+      return new Response(null, { status: 204 });
+    }
     if (target === "https://api.github.com/user") {
       githubRequests.push({ url: target, options });
       return new Response(JSON.stringify({ id: 12345, login: "mina-test-user" }), {
@@ -454,6 +458,15 @@ test("connected GitHub account can list accessible repositories and read UTF-8 t
   const unsafe = await call(worker, "/api/github/repo/contents?owner=mina-test-user&repo=mina-demo&path=..%2Fsecrets.txt", { token: login.data.token, env: githubEnv });
   assert.equal(unsafe.status, 400);
   assert.equal(githubConnectionStore.row.github_user, "mina-test-user");
+  const disconnected = await call(worker, "/api/github/disconnect", { method: "POST", token: login.data.token, env: githubEnv });
+  assert.equal(disconnected.status, 200);
+  assert.equal(disconnected.data.disconnected, true);
+  assert.equal(disconnected.data.revoked, true);
+  const revoke = githubRequests.find(item => item.url.endsWith("/grant"));
+  assert.ok(revoke);
+  assert.match(revoke.options.headers.Authorization, /^Basic /);
+  assert.equal(JSON.parse(revoke.options.body).access_token, "ghu_test_access_token");
+  assert.equal(githubConnectionStore.row, null);
 });
 
 test("GitHub connection can be disconnected and private repository APIs reject guests", async () => {
