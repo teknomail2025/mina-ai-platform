@@ -196,6 +196,9 @@ class MinaNotificationService {
         _serverRegistrationCompleter!.complete();
       }
     } catch (error, stackTrace) {
+      _enabled = false;
+      await _preferences?.writeEnabled(false);
+      await _messaging?.setAutoInitEnabled(false);
       if (_serverRegistrationCompleter != null &&
           !_serverRegistrationCompleter!.isCompleted) {
         _serverRegistrationCompleter!.completeError(error, stackTrace);
@@ -212,15 +215,25 @@ class MinaNotificationService {
     await _preferences!.writeEnabled(true);
     _registrationCompleter = Completer<String>();
     _serverRegistrationCompleter = Completer<void>();
-    await _messaging.setAutoInitEnabled(true);
-    await _messaging.register();
-    await _registrationCompleter!.future.timeout(
-      const Duration(seconds: 20),
-    );
-    await _serverRegistrationCompleter!.future.timeout(
-      const Duration(seconds: 20),
-    );
-    return true;
+    try {
+      await _messaging.setAutoInitEnabled(true);
+      await _messaging.register();
+      await _registrationCompleter!.future.timeout(
+        const Duration(seconds: 20),
+      );
+      await _serverRegistrationCompleter!.future.timeout(
+        const Duration(seconds: 20),
+      );
+      return true;
+    } catch (_) {
+      _enabled = false;
+      await _preferences!.writeEnabled(false);
+      await _messaging.setAutoInitEnabled(false);
+      try {
+        await _messaging.unregister();
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   Future<void> disable() async {
