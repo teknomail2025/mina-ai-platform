@@ -104,6 +104,22 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         bind(...values) {
           return {
             first: async () => {
+              if (sql.startsWith("INSERT INTO mina_discipline_state")) {
+                const userId = values[0];
+                const now = values[1];
+                const nextCount = (Number(disciplineStore.row?.violation_count) || 0) + 1;
+                const restrictionIndex = Math.min(nextCount, 8);
+                const restrictedUntil = nextCount <= 1 ? null : values[restrictionIndex];
+                disciplineStore.row = {
+                  user_id: userId,
+                  violation_count: nextCount,
+                  restricted_until: restrictedUntil,
+                  appeal_status: "none",
+                  appeal_text: null,
+                  updated_at: now
+                };
+                return { violation_count: nextCount, restricted_until: restrictedUntil };
+              }
               if (sql.startsWith("SELECT memory_text FROM mina_admin_memory") && !memorySchemaCreated) throw new Error("no such table: mina_admin_memory");
               if (sql.startsWith("INSERT INTO mina_daily_usage") && sql.includes("'file_bytes'")) {
                 const key=usageKey(values[0],"file_bytes",values[1]);
