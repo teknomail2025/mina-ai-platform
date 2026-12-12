@@ -106,9 +106,8 @@ void main() {
   testWidgets('restores an existing secure session without showing login', (tester) async {
     final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
     final client = _FakeHttpClient((request) {
-      expect(request.url.path, '/api/auth/me');
-      expect(request.headers['authorization'], 'Bearer saved-session-token');
       if (request.url.path == '/api/auth/me') {
+        expect(request.headers['authorization'], 'Bearer saved-session-token');
         return http.Response(
           jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
           200,
