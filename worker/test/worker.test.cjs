@@ -104,6 +104,22 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         bind(...values) {
           return {
             first: async () => {
+              if (sql.startsWith("INSERT INTO mina_discipline_state")) {
+                const userId = values[0];
+                const now = values[1];
+                const nextCount = (Number(disciplineStore.row?.violation_count) || 0) + 1;
+                const restrictionIndex = Math.min(nextCount, 8);
+                const restrictedUntil = nextCount <= 1 ? null : values[restrictionIndex];
+                disciplineStore.row = {
+                  user_id: userId,
+                  violation_count: nextCount,
+                  restricted_until: restrictedUntil,
+                  appeal_status: "none",
+                  appeal_text: null,
+                  updated_at: now
+                };
+                return { violation_count: nextCount, restricted_until: restrictedUntil };
+              }
               if (sql.startsWith("SELECT memory_text FROM mina_admin_memory") && !memorySchemaCreated) throw new Error("no such table: mina_admin_memory");
               if (sql.startsWith("INSERT INTO mina_daily_usage") && sql.includes("'file_bytes'")) {
                 const key=usageKey(values[0],"file_bytes",values[1]);
@@ -1281,6 +1297,19 @@ test("Mina discipline warns first and applies a 15-minute second-offense restric
   const blocked = await call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Merhaba." }] } });
   assert.equal(blocked.status, 429);
   assert.equal(blocked.data.restricted, true);
+});
+
+test("concurrent Mina discipline violations increment atomically without losing escalation", async () => {
+  const { worker, disciplineStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const results = await Promise.all([
+    call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Aptal!" }] } }),
+    call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Sen aptalsın." }] } })
+  ]);
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 429]);
+  assert.equal(disciplineStore.row.violation_count, 2);
+  assert.deepEqual(disciplineStore.events.map(event => event.violation_count).sort(), [1, 2]);
+  assert.equal(disciplineStore.row.restricted_until > Date.now(), true);
 });
 
 test("Mina discipline escalates the seventh and eighth violations to 6 and 10 hours", async () => {
