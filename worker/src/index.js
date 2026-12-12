@@ -628,8 +628,14 @@ async function sendMinaPushNotifications(env, userId) {
     if (!devices.length) return;
     const auth = await getFcmAccessToken(env);
     await Promise.all(devices.map(async row => {
+      let fid;
       try {
-        const fid = await decryptPushFid(row.fid_cipher, env.SESSION_SECRET);
+        fid = await decryptPushFid(row.fid_cipher, env.SESSION_SECRET);
+      } catch {
+        await env.MINA_DB.prepare("DELETE FROM mina_push_devices WHERE user_id = ? AND fid_hash = ?").bind(userId, row.fid_hash).run();
+        return;
+      }
+      try {
         const response = await fetch("https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(auth.projectId) + "/messages:send", {
           method: "POST",
           headers: {
