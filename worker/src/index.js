@@ -308,12 +308,6 @@ async function callOpenAI(env,model,payload){
   const messages=[{role:"system",content:systemInstruction},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}))];
   return fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"gpt-4.1":"gpt-4.1-mini",messages,temperature:0.7,max_tokens:1800})});
 }
-async function callHuggingFace(env,model,payload){
-  const systemInstruction=getSystemInstruction(payload);
-  const messages=[{role:"system",content:systemInstruction},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}))];
-  const selectedModel=model==="advanced"?(env.HF_ADVANCED_MODEL||env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash"):(env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash");
-  return fetch("https://router.huggingface.co/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.HF_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({model:selectedModel,messages,temperature:0.7,max_tokens:1800})});
-}
 async function callAnthropic(env,model,payload){
   const systemInstruction=getSystemInstruction(payload);
   const messages=payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}));
@@ -793,7 +787,7 @@ export default {
     else await env.MINA_DB.prepare("UPDATE mina_discipline_state SET appeal_status = 'rejected', updated_at = ? WHERE user_id = ?").bind(now,userId).run();
     return json({reviewed:true,decision:action,restrictionCleared:action==="approve",note},200,{...cors,"Cache-Control":"no-store"});
   }
-  if(url.pathname==="/api/providers"&&request.method==="GET") return json({providers:{gemini:!!env.GEMINI_API_KEY,openai:!!env.OPENAI_API_KEY,anthropic:!!env.ANTHROPIC_API_KEY,huggingface:!!env.HF_TOKEN},configured:{gemini:!!env.GEMINI_API_KEY,openai:!!env.OPENAI_API_KEY,anthropic:!!env.ANTHROPIC_API_KEY,huggingface:!!env.HF_TOKEN},supported:{gemini:true,openai:true,anthropic:true,huggingface:true}},200,cors);
+  if(url.pathname==="/api/providers"&&request.method==="GET") return json({providers:{gemini:!!env.GEMINI_API_KEY,openai:!!env.OPENAI_API_KEY,anthropic:!!env.ANTHROPIC_API_KEY},configured:{gemini:!!env.GEMINI_API_KEY,openai:!!env.OPENAI_API_KEY,anthropic:!!env.ANTHROPIC_API_KEY},supported:{gemini:true,openai:true,anthropic:true}},200,cors);
   if(url.pathname==="/api/models"&&request.method==="GET") {
     const models=getGeminiModels(env);
     return json({provider:"Google Gemini",mode:"automatic",models:[{id:models.fast,role:"fast"},{id:models.advanced,role:"advanced"},{id:models.image,role:"image"},{id:models.imageFallback,role:"image_fallback"},{id:models.imageSecondaryFallback,role:"image_secondary_fallback"},{id:models.live,role:"live"}]},200,cors);
@@ -1144,10 +1138,10 @@ export default {
     }
   }
   if(body.image&&!imageDataIsValid(body.image)) return json({error:"Resim biçimi desteklenmiyor veya dosya çok büyük. JPG, PNG ya da WEBP ve en fazla yaklaşık 8 MB kullan."},400,cors);
-  const provider=["gemini","openai","anthropic","huggingface"].includes(body.provider)?body.provider:"gemini";
+  const provider=["gemini","openai","anthropic"].includes(body.provider)?body.provider:"gemini";
   if(body.document&&provider!=="gemini")return json({error:"PDF belge analizi şu anda yalnızca Gemini sağlayıcısında destekleniyor."},400,cors);
   if(body.video&&provider!=="gemini")return json({error:"Video analizi şu anda yalnızca Gemini sağlayıcısında etkin."},400,cors);
-  const apiKey={gemini:env.GEMINI_API_KEY,openai:env.OPENAI_API_KEY,anthropic:env.ANTHROPIC_API_KEY,huggingface:env.HF_TOKEN}[provider];
+  const apiKey={gemini:env.GEMINI_API_KEY,openai:env.OPENAI_API_KEY,anthropic:env.ANTHROPIC_API_KEY}[provider];
   if(!apiKey) return json({error:provider+" sağlayıcısı sunucuda yapılandırılmamış. Cloudflare Worker Secrets bölümüne API anahtarını ekleyin."},503,cors);
   if(body.image&&provider!=="gemini") return json({error:"Görsel anlama şu anda yalnızca Gemini sağlayıcısında etkin."},400,cors);
   const models=getGeminiModels(env);
@@ -1199,17 +1193,16 @@ export default {
     }
     else if(provider==="openai") upstream=await callOpenAI(env,body.model==="advanced"?"advanced":"fast",payload);
     else if(provider==="anthropic") upstream=await callAnthropic(env,body.model==="advanced"?"advanced":"fast",payload);
-    else if(provider==="huggingface") upstream=await callHuggingFace(env,body.model==="advanced"?"advanced":"fast",payload);
     const raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
     if(!upstream.ok){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,new Error("AI provider request failed: "+provider+" HTTP "+upstream.status+"; model="+model));return json({error:provider==="gemini"?geminiProviderFailure(upstream.status,body.video?"Video analizi":"Sohbet"):"Yapay zekâ sağlayıcısı isteği reddetti.",provider_status:upstream.status,requested_model:requestedModel,last_model:model},upstream.status===429?429:502,cors);}
     const parts=parsed?.candidates?.[0]?.content?.parts||[];
-    const answer=(body.video&&provider==="gemini"?(typeof parsed.output_text==="string"?parsed.output_text:""):provider==="gemini"?parts.map(p=>p.text||"").join(""):provider==="openai"||provider==="huggingface"?(parsed.choices?.[0]?.message?.content||""):(parsed.content||[]).map(p=>p.text||"").join("")).trim();
+    const answer=(body.video&&provider==="gemini"?(typeof parsed.output_text==="string"?parsed.output_text:""):provider==="gemini"?parts.map(p=>p.text||"").join(""):provider==="openai"?(parsed.choices?.[0]?.message?.content||""):(parsed.content||[]).map(p=>p.text||"").join("")).trim();
     if(!answer){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,new Error("AI provider returned an empty answer: "+provider+"; model="+model));return json({error:"Yapay zekâ sağlayıcısı boş yanıt döndürdü. Lütfen tekrar dene."},502,cors);}
     const sources=(parsed?.candidates?.[0]?.groundingMetadata?.groundingChunks||[]).map(x=>x.web).filter(x=>x?.uri).slice(0,8).map(x=>({title:x.title||x.uri,url:x.uri}));
     const candidate=parsed?.candidates?.[0];
     const usage=parsed?.usageMetadata||{};
     const generation={duration_ms:Date.now()-generationStartedAt,finish_reason:candidate?.finishReason||null,prompt_tokens:usage.promptTokenCount??null,output_tokens:usage.candidatesTokenCount??null,thinking_tokens:usage.thoughtsTokenCount??null};
-    return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":provider==="anthropic"?"Anthropic Claude":"Hugging Face",model:provider==="gemini"?model:provider==="huggingface"?(body.model==="advanced"?(env.HF_ADVANCED_MODEL||env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash"):(env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash")):body.model,requested_model:provider==="gemini"?requestedModel:undefined,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.video?"video":body.image?"vision":routing.task,selection_reason:body.video?"Video analizi":body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
+    return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":"Anthropic Claude",model:provider==="gemini"?model:body.model,requested_model:provider==="gemini"?requestedModel:undefined,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.video?"video":body.image?"vision":routing.task,selection_reason:body.video?"Video analizi":body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
   }catch(e){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,e);return json({error:"Yapay zekâ servisine şu anda bağlanılamadı. Lütfen daha sonra tekrar dene."},502,cors);}
   } catch(error) {
    await recordSelfHealingIncident(env,url.pathname,error);
