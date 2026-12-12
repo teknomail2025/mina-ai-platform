@@ -138,6 +138,103 @@ void main() {
       client.close();
     });
 
+    test('uploads file bytes as base64 using the authenticated file API', () async {
+      final bytes = [0x25, 0x50, 0x44, 0x46, 0x2d];
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/files');
+        expect(request.method, 'POST');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['name'], 'guide.pdf');
+        expect(body['data'], base64Encode(bytes));
+        return http.Response(
+          jsonEncode({
+            'saved': true,
+            'id': '550e8400-e29b-41d4-a716-446655440000',
+            'name': 'guide.pdf',
+          }),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+        platform: 'android',
+      );
+      final result = await client.uploadFile(name: 'guide.pdf', bytes: bytes);
+      expect(result['id'], '550e8400-e29b-41d4-a716-446655440000');
+      client.close();
+    });
+
+    test('includes stored PDF metadata and file id in the Turkish chat request', () async {
+      const fileId = '550e8400-e29b-41d4-a716-446655440000';
+      final httpClient = _FakeHttpClient((request) {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['language'], 'tr');
+        expect(body['document'], {'mimeType': 'application/pdf'});
+        expect(body['storedFileId'], fileId);
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'PDF belgesini inceledim.'}}
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      final result = await client.sendChat(
+        messages: [{'role': 'user', 'content': 'PDF dosyasını özetle.'}],
+        attachment: {'document': {'mimeType': 'application/pdf'}},
+        storedFileId: fileId,
+      );
+      expect((result['choices'] as List).first['message']['content'],
+          'PDF belgesini inceledim.');
+      client.close();
+    });
+
+    test('deletes an uploaded file after a failed chat attempt', () async {
+      const fileId = '550e8400-e29b-41d4-a716-446655440000';
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.method, 'DELETE');
+        expect(request.url.path, '/api/files/$fileId');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        return http.Response(jsonEncode({'deleted': true}), 200);
+      });
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await client.deleteStoredFile(fileId);
+      client.close();
+    });
+
+    test('rejects unsafe file names, oversized files, and invalid file ids', () async {
+      final httpClient = _FakeHttpClient(
+        (_) => throw StateError('No request should be sent.'),
+      );
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(
+        client.uploadFile(name: '../secret.txt', bytes: [1]),
+        throwsArgumentError,
+      );
+      await expectLater(
+        client.uploadFile(name: 'large.txt', bytes: List.filled(10 * 1024 * 1024 + 1, 0)),
+        throwsArgumentError,
+      );
+      await expectLater(client.deleteStoredFile('not-a-file-id'), throwsArgumentError);
+      expect(httpClient.requests, isEmpty);
+      client.close();
+    });
+
     test('rejects empty or oversized chat history before network access', () async {
       final httpClient = _FakeHttpClient(
         (_) => throw StateError('No request should be sent.'),
