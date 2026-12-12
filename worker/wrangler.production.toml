@@ -5,6 +5,7 @@ preview_urls = true
 
 [vars]
 ALLOWED_ORIGINS = "https://teknomail2025.github.io,http://localhost:8000,http://127.0.0.1:8000"
+GITHUB_APP_CALLBACK_URL = "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback"
 GEMINI_MODEL = "gemini-3.8-flash"
 GEMINI_COMPLEX_MODEL = "gemini-3.8-flash"
 GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
@@ -35,6 +36,7 @@ crons = ["*/15 * * * *"]
 
 [previews.vars]
 ALLOWED_ORIGINS = "https://teknomail2025.github.io,http://localhost:8000,http://127.0.0.1:8000"
+GITHUB_APP_CALLBACK_URL = ""
 GEMINI_MODEL = "gemini-3.8-flash"
 GEMINI_COMPLEX_MODEL = "gemini-3.8-flash"
 GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
