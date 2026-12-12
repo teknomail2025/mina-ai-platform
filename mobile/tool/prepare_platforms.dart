@@ -44,6 +44,8 @@ Future<void> _prepareAndroidPermissions() async {
   const permissions = [
     'android.permission.INTERNET',
     'android.permission.CAMERA',
+    'android.permission.POST_NOTIFICATIONS',
+    'android.permission.VIBRATE',
     'android.permission.RECORD_AUDIO',
     'android.permission.BLUETOOTH',
     'android.permission.BLUETOOTH_ADMIN',
@@ -57,8 +59,16 @@ Future<void> _prepareAndroidPermissions() async {
       (match) => '${match.group(0)}\n    <uses-permission android:name="$permission" />',
     );
   }
+  const firebaseMetadata = '''
+        <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+''';
+  if (!xml.contains('firebase_messaging_installation_id_enabled')) {
+    xml = xml.replaceFirst('</application>', '$firebaseMetadata    </application>');
+  }
   await manifest.writeAsString(xml);
-  stdout.writeln('Prepared Android network, camera, microphone and Bluetooth permissions.');
+  stdout.writeln('Prepared Android network, camera, microphone, Bluetooth and notification permissions.');
 }
 
 Future<void> _prepareMacOSPermissions() async {
