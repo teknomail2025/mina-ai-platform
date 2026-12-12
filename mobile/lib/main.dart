@@ -568,20 +568,24 @@ unawaited(_scrollController.animateTo(
   Future<void> _pickDocument() async {
     setState(() => _pickingAttachment = true);
     try {
-      final file = await FilePicker.pickFile(
+      final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: [
           'pdf', 'txt', 'rpy', 'md', 'csv', 'json', 'html', 'css', 'js',
           'py', 'log', 'ts', 'tsx', 'jsx', 'java', 'cs', 'cpp', 'h', 'xml',
           'yaml', 'yml', 'toml', 'ini', 'sql', 'mp4', 'webm'
         ],
+        withData: true,
       );
-      if (file == null) return;
-      final size = await file.length();
-      if (size == null || size < 1 || size > 10 * 1024 * 1024) {
+      if (result == null || result.files.isEmpty) return;
+      final file = result.files.single;
+      if (file.size < 1 || file.size > 10 * 1024 * 1024) {
         throw Exception('Dosya 1 bayt ile 10 MB arasında olmalı.');
       }
-      final bytes = await file.readAsBytes();
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception('Seçilen dosyanın içeriği okunamadı.');
+      }
       final extension = file.extension?.toLowerCase() ?? file.name.split('.').last.toLowerCase();
       final mimeType = switch (extension) {
         'pdf' => 'application/pdf',
