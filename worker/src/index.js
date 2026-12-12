@@ -388,7 +388,7 @@ function githubApiError(status){
  return "GitHub isteği tamamlanamadı (HTTP "+status+").";
 }
 function validGithubRepoPart(value){return typeof value==="string"&&/^[A-Za-z0-9_.-]{1,100}$/.test(value)&&value!=="."&&value!=="..";}
-function validGithubBranch(value){return typeof value==="string"&&value.length<=240&&!value.startsWith("-")&&!value.endsWith("/")&&!value.includes("..")&&!value.includes("//")&&!/[ ~^:?*\\[\\]\\\\]/.test(value);}
+function validGithubBranch(value){return typeof value==="string"&&value.length<=200&&/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(value)&&!value.endsWith("/")&&!value.endsWith(".")&&!value.includes("..")&&!value.includes("//")&&!value.includes("@{")&&!value.toLowerCase().endsWith(".lock");}
 async function callAnthropic(env,model,payload){
   const systemInstruction=getSystemInstruction(payload);
   const messages=payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}));
@@ -895,7 +895,7 @@ export default {
       if(data.type!=="file"||typeof data.content!=="string")return json({error:"GitHub dosya içeriği okunamadı."},502,cors);
       let content="";try{content=atob(data.content.replace(/\\s/g,""));}catch{return json({error:"GitHub dosya içeriği çözülemedi."},502,cors);}
       const bytes=Uint8Array.from(content,char=>char.charCodeAt(0));
-      return json({file:{name:data.name,path:data.path,sha:data.sha,encoding:"base64",content:base64UrlEncode(bytes)}},200,{...cors,"Cache-Control":"no-store"});
+      return json({file:{name:data.name,path:data.path,sha:data.sha,encoding:"utf-8",content:new TextDecoder("utf-8").decode(bytes)}},200,{...cors,"Cache-Control":"no-store"});
     }
     if(githubRepoRoute[3]==="branches"&&request.method==="POST"){
       const parsed=await readJsonLimited(request,8192);const body=parsed.value;
