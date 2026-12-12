@@ -1486,7 +1486,7 @@ test("live voice token endpoint requires an authenticated session and creates a 
   const result = await call(worker, "/api/live-token", { token: login.data.token, method: "POST" });
   assert.equal(result.status, 200);
   assert.equal(result.data.token, "authTokens/test-ephemeral-token");
-  assert.equal(result.data.model, "models/gemini-3.8-live");
+  assert.equal(result.data.model, "models/gemini-4-live");
   assert.equal(liveTokenRequests.length, 1);
   assert.equal(liveTokenRequests[0].headers["x-goog-api-key"], env.GEMINI_API_KEY);
   assert.equal(liveTokenRequests[0].url, "https://generativelanguage.googleapis.com/v1beta/auth_tokens");
@@ -1494,7 +1494,7 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.ok(liveTokenRequests[0].payload.expireTime);
   assert.ok(liveTokenRequests[0].payload.newSessionExpireTime);
   const constraints = liveTokenRequests[0].payload.liveConnectConstraints;
-  assert.equal(constraints.model, "models/gemini-3.8-live");
+  assert.equal(constraints.model, "models/gemini-4-live");
   const setup = constraints.config;
   assert.deepEqual(setup.generationConfig.responseModalities, ["AUDIO"]);
   assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Aoede");
@@ -2019,11 +2019,11 @@ test("live voice token is administrator-only and issues a one-use short-lived to
   });
   assert.equal(result.status, 200);
   assert.equal(result.data.token, "authTokens/test-ephemeral-token");
-  assert.equal(result.data.model, "models/gemini-3.8-live");
+  assert.equal(result.data.model, "models/gemini-4-live");
   assert.equal(liveTokenRequests.length, 1);
   const payload = liveTokenRequests[0].payload;
   assert.equal(payload.uses, 1, "ephemeral voice token must be single-use");
-  assert.equal(payload.liveConnectConstraints.model, "models/gemini-3.8-live");
+  assert.equal(payload.liveConnectConstraints.model, "models/gemini-4-live");
   assert.deepEqual(payload.liveConnectConstraints.config.generationConfig.responseModalities, ["AUDIO"]);
   assert.ok(payload.liveConnectConstraints.config.sessionResumption);
   assert.ok(Date.parse(payload.expireTime) > Date.now());
