@@ -1324,6 +1324,23 @@
   if (!activeId) createConversation();
   render(); checkHealth(); setupVoiceInput();
   window.addEventListener("mina:authenticated",()=>{memorySyncPromise=syncCloudMemory();preferencesSyncPromise=syncCloudPreferences();syncCloudWorkspace();});
+  window.MINA_GET_LIVE_CONTEXT = () => {
+    const conversation=current();
+    if(!conversation||!Array.isArray(conversation.messages))return [];
+    return conversation.messages.filter(message=>message&&["user","assistant"].includes(message.role)&&typeof message.content==="string").slice(-8).map(message=>({role:message.role,content:message.content.slice(-1200)}));
+  };
+  window.MINA_ADD_VOICE_TURN = (userText,assistantText) => {
+    const conversation=current();
+    if(!conversation)return;
+    const user=typeof userText==="string"?userText.trim():"";
+    const assistant=typeof assistantText==="string"?assistantText.trim():"";
+    if(!user&&!assistant)return;
+    if(user)conversation.messages.push({role:"user",content:user});
+    if(assistant)conversation.messages.push({role:"assistant",content:assistant});
+    if(user&&conversation.messages.filter(message=>message.role==="user").length===1)conversation.title=user.slice(0,42)||"Sesli sohbet";
+    persist();
+    render();
+  };
   if(window.MINA_AUTHENTICATED===true||document.body.classList.contains("mina-authenticated")){memorySyncPromise=syncCloudMemory();preferencesSyncPromise=syncCloudPreferences();syncCloudWorkspace();}
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&window.MINA_AUTHENTICATED===true)syncCloudWorkspace();});
 })();

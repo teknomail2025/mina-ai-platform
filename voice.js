@@ -7,7 +7,7 @@
   const status = $("liveVoiceStatus"), transcript = $("liveVoiceTranscript"), orb = $("liveVoiceOrb");
   const closeBtn = $("liveVoiceClose"), endBtn = $("liveVoiceEnd"), muteBtn = $("liveVoiceMute");
   const API_BASE = (window.MINA_API_BASE || "https://mina-ai-api.teknomail2025.workers.dev").replace(/\/$/, "");
-  let socket=null, stream=null, audioContext=null, processor=null, source=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", moderationBusy=false, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, sessionId=0, lastUnexpectedCloseCode=0;
+  let socket=null, stream=null, audioContext=null, processor=null, source=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", pendingOutputText="", moderationBusy=false, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, sessionId=0, lastUnexpectedCloseCode=0;
   const ui = value => window.MinaI18n?.t(value) || value;
   let lastVoiceIncidentAt = 0;
   function reportVoiceIncident(message, error) {
@@ -103,7 +103,7 @@
     if(active)return;
     lastUnexpectedCloseCode=0;
     const currentSessionId=++sessionId;
-    panel.hidden=false;openBtn.disabled=true;intentionalClose=false;pendingInputText="";moderationQueue.length=0;setStatus("Güvenli ses bağlantısı kuruluyor…");
+    panel.hidden=false;openBtn.disabled=true;intentionalClose=false;pendingInputText="";pendingOutputText="";moderationQueue.length=0;setStatus("Güvenli ses bağlantısı kuruluyor…");
     try{
       if(!navigator.mediaDevices?.getUserMedia||!(window.AudioContext||window.webkitAudioContext)||!window.WebSocket) throw new Error("Bu tarayıcı canlı ses veya mikrofon erişimini desteklemiyor. Güncel Chrome ya da Edge kullan.");
       const microphoneStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
@@ -112,7 +112,8 @@
       stream=microphoneStream;
       // Request the short-lived Live token only after microphone permission is granted.
       // This prevents a slow permission prompt from expiring the token's new-session window.
-      const tokenResponse=await fetch(API_BASE+"/api/live-token",{method:"POST"});
+      const liveContext=typeof window.MINA_GET_LIVE_CONTEXT==="function"?window.MINA_GET_LIVE_CONTEXT():[];
+      const tokenResponse=await fetch(API_BASE+"/api/live-token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:liveContext})});
       if(currentSessionId!==sessionId)return;
       const tokenData=await tokenResponse.json().catch(()=>({}));
       if(currentSessionId!==sessionId)return;
@@ -144,11 +145,15 @@
         const inputText=msg.serverContent?.inputTranscription?.text;
         const outputText=msg.serverContent?.outputTranscription?.text;
         if(inputText){pendingInputText+=inputText;transcript.textContent=ui("Sen: ")+pendingInputText;}
-        if(outputText) transcript.textContent=ui("Mina: ")+outputText;
+        if(outputText){pendingOutputText+=outputText;transcript.textContent=ui("Mina: ")+pendingOutputText;}
         const parts=msg.serverContent?.modelTurn?.parts||[];
         for(const part of parts){const data=part.inlineData?.data||part.inline_data?.data;if(data)playPcm(data);}
         if(msg.serverContent?.turnComplete){
-          if(pendingInputText.trim()){const completed=pendingInputText.trim();pendingInputText="";void moderateVoiceText(completed);}
+          const completedInput=pendingInputText.trim();
+          const completedOutput=pendingOutputText.trim();
+          pendingInputText="";pendingOutputText="";
+          if(completedInput||completedOutput)window.MINA_ADD_VOICE_TURN?.(completedInput,completedOutput);
+          if(completedInput)void moderateVoiceText(completedInput);
           if(!playing.length)setStatus("Seni dinliyorum…","listening");
         }
         if(msg.error){reportVoiceIncident("Live voice provider error: "+(msg.error.message||"unknown error"));void failVoice(ui("Ses bağlantısı hatası: ")+(msg.error.message||ui("bilinmeyen hata")));}
@@ -186,7 +191,7 @@
     intentionalClose=true;
     if(setupTimer)clearTimeout(setupTimer);setupTimer=null;
     if(liveQuotaTimer)clearInterval(liveQuotaTimer);liveQuotaTimer=null;
-    active=false;muted=false;pendingInputText="";moderationQueue.length=0;stopPlayback();
+    active=false;muted=false;pendingInputText="";pendingOutputText="";moderationQueue.length=0;stopPlayback();
     try{processor?.disconnect();source?.disconnect();}catch{}
     processor=null;source=null;
     stream?.getTracks().forEach(t=>t.stop());stream=null;
