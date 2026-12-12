@@ -27,7 +27,6 @@ Hugging Face chat uses the OpenAI-compatible Inference Providers endpoint. The d
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
 - `HF_TOKEN` (Hugging Face fine-grained User Access Token with the `Make calls to Inference Providers` permission; stored only as a Cloudflare Worker Secret)
-- `GITHUB_APP_CLIENT_ID` (GitHub App Client ID; non-secret value, but keep it in Worker variables)
 - `GITHUB_APP_CLIENT_SECRET` (GitHub App Client Secret; Cloudflare Worker Secret)
 - `GITHUB_TOKEN_ENCRYPTION_KEY` (random secret of at least 32 characters; Cloudflare Worker Secret used to encrypt GitHub user and refresh tokens at rest)
 
@@ -42,6 +41,8 @@ Mina uses a GitHub App user-authorization flow, not a personal access token. Cre
 - Install the app only on the repositories Mina should access. For organization repositories, install it on the organization and complete any required organization approval.
 - Set Worker variable `GITHUB_APP_CALLBACK_URL` to the exact callback above and `GITHUB_APP_SLUG` to the app's URL slug.
 - Set `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and `GITHUB_TOKEN_ENCRYPTION_KEY` as Worker variables/secrets as indicated above.
+
+Non-secret Worker variables: `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CALLBACK_URL`, and `GITHUB_APP_SLUG`. The production callback URL is already set in `wrangler.production.toml`; keep the Preview callback empty.
 
 Mina stores OAuth state and encrypted access/refresh tokens in D1. The encryption key never leaves the Worker. Access tokens are refreshed server-side before expiry. The web UI never receives either token. Repository file writes are allowed only on non-default branches; branch creation and draft pull-request creation are supported. Merging and production deployment are not exposed by this integration.
 
