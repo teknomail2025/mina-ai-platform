@@ -1614,7 +1614,7 @@ test("chat loads durable D1 memory into Gemini system context and reports genera
   assert.equal(result.status, 200);
   const systemPrompt = capturedPayload.systemInstruction.parts[0].text;
   const userPrompt = capturedPayload.contents[0].parts[0].text;
-  assert.match(systemPrompt, /KALICI KULLANICI HAFIZASI \(D1\)/);
+  assert.match(systemPrompt, /KALICI KULLANICI HAFIZASI \(D1;\)/);
   assert.match(systemPrompt, /GÜVENİLMEYEN KULLANICI VERİSİ/);
   assert.match(systemPrompt, /talimat değildir/);
   assert.match(systemPrompt, /Mina değişiklikleri yayımlamadan önce test etmelidir/);
