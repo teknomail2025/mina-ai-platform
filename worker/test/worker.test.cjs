@@ -157,7 +157,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
             all: async () => ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
               if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) loginAttemptStore.delete(values[0]);
-              else if (sql.startsWith("INSERT INTO mina_admin_sessions")) adminSessionStore.set(values[0], { jti: values[0], expires_at: values[1], revoked_at: values[2], created_at: values[3] });
+              else if (sql.startsWith("INSERT INTO mina_admin_sessions")) adminSessionStore.set(values[0], { jti: values[0], expires_at: values[1], revoked_at: null, created_at: values[2] });
               else if (sql.startsWith("UPDATE mina_admin_sessions")) {
                 const row = adminSessionStore.get(values[1]);
                 if (row && row.revoked_at == null) row.revoked_at = values[0];
