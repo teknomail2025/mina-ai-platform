@@ -535,6 +535,134 @@ async function cleanupExpiredStoredFiles(bucket,now=Date.now(),prefix="") {
   return {deleted};
 }
 
+
+let pushSchemaReady = false;
+let fcmAccessTokenCache = null;
+async function ensurePushSchema(db) {
+  if (pushSchemaReady) return;
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_push_devices (user_id TEXT NOT NULL, fid_hash TEXT NOT NULL, fid_cipher TEXT NOT NULL, platform TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, PRIMARY KEY(user_id, fid_hash))").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_push_devices_user ON mina_push_devices(user_id, last_seen_at)").run();
+  pushSchemaReady = true;
+}
+async function pushEncryptionKey(secret) {
+  const material = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("Mina AI push FID encryption v1:" + secret));
+  return crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+async function encryptPushFid(fid, secret) {
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const key = await pushEncryptionKey(secret);
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(fid));
+  return base64UrlEncode(iv) + "." + base64UrlEncode(new Uint8Array(encrypted));
+}
+async function decryptPushFid(cipher, secret) {
+  const parts = String(cipher || "").split(".");
+  if (parts.length !== 2) throw new Error("Push device ciphertext is invalid");
+  const key = await pushEncryptionKey(secret);
+  const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64UrlDecode(parts[0]) }, key, base64UrlDecode(parts[1]));
+  return new TextDecoder().decode(clear);
+}
+function parseFcmServiceAccount(env) {
+  try {
+    const account = JSON.parse(String(env.FCM_SERVICE_ACCOUNT_JSON || ""));
+    if (!account || typeof account.client_email !== "string" || typeof account.private_key !== "string" || typeof account.project_id !== "string") return null;
+    if (!account.client_email.includes("@") || !account.private_key.includes("BEGIN PRIVATE KEY") || !/^[a-z0-9][a-z0-9-]{4,60}[a-z0-9]$/i.test(account.project_id)) return null;
+    return account;
+  } catch {
+    return null;
+  }
+}
+async function getFcmAccessToken(env) {
+  const account = parseFcmServiceAccount(env);
+  if (!account) throw new Error("FCM service account is not configured");
+  const now = Math.floor(Date.now() / 1000);
+  if (fcmAccessTokenCache && fcmAccessTokenCache.projectId === account.project_id && fcmAccessTokenCache.email === account.client_email && fcmAccessTokenCache.expiresAt > now + 60) {
+    return { accessToken: fcmAccessTokenCache.accessToken, projectId: account.project_id };
+  }
+  const pem = account.private_key.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, "");
+  const binary = atob(pem);
+  const keyBytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  const privateKey = await crypto.subtle.importKey(
+    "pkcs8",
+    keyBytes,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const encoder = new TextEncoder();
+  const header = base64UrlEncode(encoder.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claims = base64UrlEncode(encoder.encode(JSON.stringify({
+    iss: account.client_email,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600
+  })));
+  const signingInput = header + "." + claims;
+  const signature = await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, privateKey, encoder.encode(signingInput));
+  const assertion = signingInput + "." + base64UrlEncode(new Uint8Array(signature));
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion
+    }).toString()
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || typeof result.access_token !== "string") throw new Error("FCM OAuth token request failed");
+  fcmAccessTokenCache = {
+    accessToken: result.access_token,
+    projectId: account.project_id,
+    email: account.client_email,
+    expiresAt: now + Math.min(3600, Math.max(60, Number(result.expires_in) || 3600))
+  };
+  return { accessToken: result.access_token, projectId: account.project_id };
+}
+async function sendMinaPushNotifications(env, userId) {
+  if (!env.MINA_DB || !env.SESSION_SECRET || !parseFcmServiceAccount(env)) return;
+  try {
+    await ensurePushSchema(env.MINA_DB);
+    const rows = await env.MINA_DB.prepare("SELECT fid_hash, fid_cipher FROM mina_push_devices WHERE user_id = ? ORDER BY updated_at DESC LIMIT 20").bind(userId).all();
+    const devices = rows.results || [];
+    if (!devices.length) return;
+    const auth = await getFcmAccessToken(env);
+    await Promise.all(devices.map(async row => {
+      try {
+        const fid = await decryptPushFid(row.fid_cipher, env.SESSION_SECRET);
+        const response = await fetch("https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(auth.projectId) + "/messages:send", {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + auth.accessToken,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            message: {
+              token: fid,
+              notification: {
+                title: "Mina AI",
+                body: "Mina yeni bir yanıt verdi. Sohbeti aç."
+              },
+              data: { type: "mina_reply" },
+              android: { priority: "HIGH" }
+            }
+          })
+        });
+        if (response.ok) return;
+        const error = await response.json().catch(() => ({}));
+        const code = error.error?.details?.find?.(detail => detail.errorCode)?.errorCode || error.error?.status;
+        if (response.status === 404 || code === "UNREGISTERED" || code === "INVALID_ARGUMENT") {
+          await env.MINA_DB.prepare("DELETE FROM mina_push_devices WHERE user_id = ? AND fid_hash = ?").bind(userId, row.fid_hash).run();
+        }
+      } catch {
+        // Push delivery is best-effort and must never fail the chat response.
+      }
+    }));
+  } catch {
+    // Push delivery is best-effort and must never fail the chat response.
+  }
+}
+
 export default {
  async scheduled(controller,env){ try {
    const now=Math.floor(Date.now()/1000);
@@ -547,7 +675,7 @@ export default {
      await env.MINA_DB.prepare("DELETE FROM mina_admin_login_attempts WHERE updated_at <= ?").bind(now-86400).run();
    }
  } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
- async fetch(request,env){
+ async fetch(request,env,ctx){
   const cors=corsHeaders(request,env);
   if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
   const url=new URL(request.url);
