@@ -39,9 +39,11 @@ jobs:
         working-directory: worker
         run: npm install --ignore-scripts --no-audit --no-fund
 
-      - name: Check Worker syntax
+      - name: Check Worker and frontend syntax
         working-directory: worker
-        run: npm run check
+        run: |
+          npm run check
+          node --check ../app.js
 
       - name: Run all Worker tests (CJS and ESM)
         working-directory: worker
