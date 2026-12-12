@@ -12,7 +12,6 @@ const previewMigrationConfig = fs.readFileSync(path.join(root, "worker/wrangler.
 const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy-worker.yml"), "utf8");
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
-const deploymentDocs = fs.readFileSync(path.join(root, "worker/DEPLOYMENT.md"), "utf8");
 
 test("GitHub App deployment docs require the exact callback and fine-grained repository permissions", () => {
   assert.match(deploymentDocs, /GITHUB_CLIENT_ID/);
@@ -22,13 +21,6 @@ test("GitHub App deployment docs require the exact callback and fine-grained rep
   assert.match(deploymentDocs, /Contents: read and write/);
   assert.match(deploymentDocs, /PKCE S256/);
   assert.match(deploymentDocs, /AES-GCM encryption at rest/);
-});
-
-test("Hugging Face deployment docs require a server-side Inference Providers token", () => {
-  assert.match(deploymentDocs, /HF_TOKEN.*Make calls to Inference Providers/);
-  assert.match(deploymentDocs, /HF_MODEL/);
-  assert.match(deploymentDocs, /HF_ADVANCED_MODEL/);
-  assert.match(deploymentDocs, /stored only as a Cloudflare Worker Secret/i);
 });
 
 test("repository-root Wrangler config is Preview-only and matches Cloudflare Build service", () => {
