@@ -35,7 +35,8 @@ class _MinaLiveVoicePanelState extends State<MinaLiveVoicePanel> with WidgetsBin
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _controller.isActive) {
+    if (state != AppLifecycleState.resumed &&
+        (_controller.isActive || _controller.isConnecting)) {
       unawaited(_controller.stop());
     }
   }
