@@ -334,7 +334,7 @@ class MinaApiClient {
   }) async {
     final response = await _http.put(
       endpoint('/api/workspace'),
-      headers: await _headersWithToken(),
+      headers: await _headersWithToken(json: true),
       body: jsonEncode({'version': version, 'data': data}),
     );
     final result = _decode(response);
@@ -377,8 +377,8 @@ class MinaApiClient {
     }
   }
 
-  Future<Map<String, String>> _headersWithToken() async {
-    final headers = _headers();
+  Future<Map<String, String>> _headersWithToken({bool json = false}) async {
+    final headers = _headers(json: json);
     final token = await _tokenStore.read();
     if (token != null && token.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';
