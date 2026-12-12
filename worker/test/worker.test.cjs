@@ -1283,6 +1283,19 @@ test("Mina discipline warns first and applies a 15-minute second-offense restric
   assert.equal(blocked.data.restricted, true);
 });
 
+test("concurrent Mina discipline violations increment atomically without losing escalation", async () => {
+  const { worker, disciplineStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const results = await Promise.all([
+    call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Aptal!" }] } }),
+    call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Sen aptalsın." }] } })
+  ]);
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 429]);
+  assert.equal(disciplineStore.row.violation_count, 2);
+  assert.deepEqual(disciplineStore.events.map(event => event.violation_count).sort(), [1, 2]);
+  assert.equal(disciplineStore.row.restricted_until > Date.now(), true);
+});
+
 test("Mina discipline escalates the seventh and eighth violations to 6 and 10 hours", async () => {
   const { worker, disciplineStore } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
