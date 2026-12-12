@@ -252,5 +252,5 @@ class MinaApiException implements Exception {
   final String message;
 
   @override
-  String toString() => 'MinaApiException(${statusCode}): ${message}';
+  String toString() => 'MinaApiException($statusCode): $message';
 }
