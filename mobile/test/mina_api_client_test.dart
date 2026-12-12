@@ -142,6 +142,71 @@ void main() {
       client.close();
     });
 
+    test('sends a Turkish chat request with a validated image attachment payload', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      Map<String, dynamic>? sentPayload;
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/chat');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        sentPayload = jsonDecode((request as http.Request).body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'role': 'assistant', 'content': 'Görseli inceledim.'}}
+            ]
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: httpClient,
+        platform: 'android',
+      );
+      final answer = await client.sendMessage(
+        messages: const [{'role': 'user', 'content': 'Bu fotoğrafı açıkla.'}],
+        image: const {'mimeType': 'image/png', 'data': 'iVBORw0KGgo='},
+      );
+      expect(answer, 'Görseli inceledim.');
+      expect(sentPayload?['language'], 'tr');
+      expect(sentPayload?['provider'], 'gemini');
+      expect(sentPayload?['capabilities']['vision'], isTrue);
+      expect(sentPayload?['capabilities']['voice'], isFalse);
+      expect(sentPayload?['image'], {
+        'mimeType': 'image/png',
+        'data': 'iVBORw0KGgo=',
+      });
+      client.close();
+    });
+
+    test('text-only mobile chat does not advertise camera or microphone capabilities', () async {
+      Map<String, dynamic>? sentPayload;
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: _FakeHttpClient((request) {
+          sentPayload = jsonDecode((request as http.Request).body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {'message': {'role': 'assistant', 'content': 'Merhaba.'}}
+              ]
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+        platform: 'android',
+      );
+      await client.sendMessage(
+        messages: const [{'role': 'user', 'content': 'Merhaba.'}],
+      );
+      expect(sentPayload?['capabilities']['vision'], isFalse);
+      expect(sentPayload?['capabilities']['voice'], isFalse);
+      expect(sentPayload?.containsKey('image'), isFalse);
+      client.close();
+    });
+
     test('clears the local session when the network fails during logout', () async {
       final tokenStore = _FakeTokenStore()..token = 'session-token';
       final client = MinaApiClient(
@@ -161,7 +226,7 @@ void main() {
   });
 }
 
-class _FakeTokenStore implements SecureTokenStore {
+class _FakeTokenStore implements MinaTokenStore {
   String? token;
   int clearCount = 0;
 
