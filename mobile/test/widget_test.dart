@@ -4,6 +4,6 @@ import 'package:mina_companion/main.dart';
 void main() {
   testWidgets('platform foundation shell renders', (tester) async {
     await tester.pumpWidget(const MinaCompanionFoundation());
-    expect(find.text('Mina platform foundation'), findsOneWidget);
+    expect(find.text('Mina platform altyapısı'), findsOneWidget);
   });
 }
