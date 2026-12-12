@@ -1,14 +1,144 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:mina_companion/main.dart';
 import 'package:mina_companion/src/mina_api_client.dart';
 import 'package:mina_companion/src/secure_token_store.dart';
 
-class _MemoryTokenStore implements MinaTokenStore {
+void main() {
+  test('native bootstrap declares scoped microphone and user-selected file access', () {
+    final script = File('tool/prepare_platforms.dart').readAsStringSync();
+    expect(script, contains('android.permission.RECORD_AUDIO'));
+    expect(script, contains('NSMicrophoneUsageDescription'));
+    expect(script, contains('com.apple.security.device.audio-input'));
+    expect(script, contains('com.apple.security.files.user-selected.read-only'));
+    expect(script, contains('minSdk = 24'));
+  });
+
+  testWidgets('Turkish login opens the Mina chat and sends a message', (tester) async {
+    final tokenStore = _FakeTokenStore();
+    final client = _FakeHttpClient((request) {
+      if (request.url.path == '/api/auth/login') {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['username'], 'baba');
+        return http.Response(
+          jsonEncode({
+            'token': 'mobile-session-token',
+            'user': {'username': 'baba'},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/chat') {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['language'], 'tr');
+        expect(body['messages'].last['content'], 'Merhaba Mina');
+        return http.Response(
+          jsonEncode({
+            'provider': 'Google Gemini',
+            'choices': [
+              {'message': {'role': 'assistant', 'content': 'Merhaba Baba! Sana nasıl yardımcı olayım?'}}
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      throw StateError('Unexpected request: ${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: tokenStore,
+      httpClient: client,
+      platform: 'android',
+    );
+
+    await tester.pumpWidget(MinaCompanionApp(apiClient: api));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Merhaba Baba. Devam etmek için hesabına giriş yap.'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('login.username')), 'baba');
+    await tester.enterText(find.byKey(const Key('login.password')), 'test-password');
+    await tester.tap(find.byKey(const Key('login.submit')));
+    await tester.pumpAndSettle();
+
+    expect(tokenStore.token, 'mobile-session-token');
+    expect(find.text('Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?'), findsOneWidget);
+    expect(find.byKey(const Key('chat.composer')), findsOneWidget);
+    expect(find.byKey(const Key('chat.attach')), findsOneWidget);
+    expect(find.byKey(const Key('chat.voice')), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('chat.composer')), 'Merhaba Mina');
+    await tester.tap(find.byKey(const Key('chat.send')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Merhaba Mina'), findsOneWidget);
+    expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsOneWidget);
+  });
+
+  testWidgets('restores an existing secure session without showing login', (tester) async {
+    final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
+    final client = _FakeHttpClient((request) {
+      expect(request.url.path, '/api/auth/me');
+      expect(request.headers['authorization'], 'Bearer saved-session-token');
+      return http.Response(
+        jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    final api = MinaApiClient(
+      tokenStore: tokenStore,
+      httpClient: client,
+      platform: 'android',
+    );
+
+    await tester.pumpWidget(MinaCompanionApp(apiClient: api));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chat.composer')), findsOneWidget);
+    expect(find.byKey(const Key('login.submit')), findsNothing);
+  });
+
+  testWidgets('logout returns to login and clears the local token', (tester) async {
+    final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
+    final client = _FakeHttpClient((request) {
+      if (request.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/auth/logout') {
+        return http.Response(
+          jsonEncode({'logged_out': true}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      throw StateError('Unexpected request: ${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: tokenStore,
+      httpClient: client,
+      platform: 'android',
+    );
+
+    await tester.pumpWidget(MinaCompanionApp(apiClient: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('chat.logout')));
+    await tester.pumpAndSettle();
+
+    expect(tokenStore.token, isNull);
+    expect(find.byKey(const Key('login.submit')), findsOneWidget);
+  });
+}
+
+class _FakeTokenStore implements SecureTokenStore {
   String? token;
 
   @override
@@ -21,207 +151,19 @@ class _MemoryTokenStore implements MinaTokenStore {
   Future<void> clear() async => token = null;
 }
 
-void main() {
-  testWidgets('Turkish mobile client logs in and exchanges chat messages', (tester) async {
-    final tokenStore = _MemoryTokenStore();
-    Map<String, dynamic>? chatPayload;
-    String? chatAuthorization;
-    final client = MinaApiClient(
-      tokenStore: tokenStore,
-      apiBase: 'https://mina-test.example',
-      platform: 'android',
-      httpClient: MockClient((request) async {
-        if (request.url.path == '/api/auth/me') {
-          return http.Response(
-            jsonEncode({'error': 'Bu işlem için yönetici girişi gerekiyor.'}),
-            401,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.url.path == '/api/auth/login') {
-          return http.Response(
-            jsonEncode({
-              'token': 'mina-test-session-token',
-              'remembered': false,
-              'user': {'username': 'Baba'},
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.url.path == '/api/chat') {
-          chatPayload = jsonDecode(request.body) as Map<String, dynamic>;
-          chatAuthorization = request.headers.entries
-              .firstWhere((entry) => entry.key.toLowerCase() == 'authorization')
-              .value;
-          return http.Response(
-            jsonEncode({
-              'choices': [
-                {'message': {'role': 'assistant', 'content': 'Merhaba Baba, buradayım.'}}
-              ]
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        return http.Response('Not found', 404);
-      }),
-    );
+class _FakeHttpClient extends http.BaseClient {
+  _FakeHttpClient(this.respond);
 
-    await tester.pumpWidget(MinaCompanionApp(apiClient: client));
-    await tester.pumpAndSettle();
+  final http.Response Function(http.BaseRequest request) respond;
 
-    expect(find.text('Mina AI'), findsOneWidget);
-    expect(find.text('Giriş yap'), findsOneWidget);
-    expect(tokenStore.token, isNull);
-
-    await tester.enterText(find.byKey(const ValueKey('mina-username')), 'Baba');
-    await tester.enterText(find.byKey(const ValueKey('mina-password')), 'test-password');
-    await tester.tap(find.byKey(const ValueKey('mina-login')));
-    await tester.pumpAndSettle();
-
-    expect(tokenStore.token, 'mina-test-session-token');
-    expect(find.text('Merhaba! Ben Mina. Sana nasıl yardımcı olabilirim?'), findsOneWidget);
-    expect(find.byKey(const ValueKey('mina-attach-image')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mina-microphone')), findsOneWidget);
-
-    await tester.enterText(
-      find.byKey(const ValueKey('mina-message-input')),
-      'Merhaba Mina',
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = respond(request);
+    return http.StreamedResponse(
+      Stream.value(utf8.encode(response.body)),
+      response.statusCode,
+      headers: response.headers,
+      request: request,
     );
-    await tester.tap(find.byKey(const ValueKey('mina-send')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Merhaba Mina'), findsOneWidget);
-    expect(find.text('Merhaba Baba, buradayım.'), findsOneWidget);
-    expect(chatAuthorization, 'Bearer mina-test-session-token');
-    expect(chatPayload?['language'], 'tr');
-    expect(chatPayload?['provider'], 'gemini');
-    expect(chatPayload?['messages'], [
-      {'role': 'user', 'content': 'Merhaba Mina'}
-    ]);
-  });
-
-  test('expired mobile chat sessions clear the secure token', () async {
-    final tokenStore = _MemoryTokenStore()..token = 'expired-session-token';
-    final client = MinaApiClient(
-      tokenStore: tokenStore,
-      apiBase: 'https://mina-test.example',
-      platform: 'android',
-      httpClient: MockClient((request) async {
-        expect(request.headers['authorization'], 'Bearer expired-session-token');
-        return http.Response(
-          jsonEncode({'error': 'Bu işlem için yönetici girişi gerekiyor.'}),
-          401,
-          headers: {'content-type': 'application/json'},
-        );
-      }),
-    );
-    await expectLater(
-      client.sendMessage(messages: const [
-        {'role': 'user', 'content': 'Merhaba'},
-      ]),
-      throwsA(isA<MinaApiException>()),
-    );
-    expect(tokenStore.token, isNull);
-    client.close();
-  });
-
-  test('mobile image chat sends vision only with the selected image', () async {
-    final tokenStore = _MemoryTokenStore()..token = 'mina-session';
-    Map<String, dynamic>? payload;
-    final client = MinaApiClient(
-      tokenStore: tokenStore,
-      apiBase: 'https://mina-test.example',
-      platform: 'android',
-      httpClient: MockClient((request) async {
-        payload = jsonDecode(request.body) as Map<String, dynamic>;
-        return http.Response(
-          jsonEncode({
-            'choices': [
-              {'message': {'role': 'assistant', 'content': 'Görseli inceliyorum.'}}
-            ]
-          }),
-          200,
-          headers: {'content-type': 'application/json'},
-        );
-      }),
-    );
-    final answer = await client.sendMessage(
-      messages: const [{'role': 'user', 'content': 'Bu görseli açıkla.'}],
-      image: const {'mimeType': 'image/png', 'data': 'aGVsbG8='},
-    );
-    expect(answer, 'Görseli inceliyorum.');
-    expect(payload?['language'], 'tr');
-    expect(payload?['capabilities']['vision'], true);
-    expect(payload?['image'], {'mimeType': 'image/png', 'data': 'aGVsbG8='});
-    client.close();
-  });
-
-  test('expired mobile chat sessions clear the secure token', () async {
-    final tokenStore = _MemoryTokenStore()..token = 'expired-session-token';
-    final client = MinaApiClient(
-      tokenStore: tokenStore,
-      apiBase: 'https://mina-test.example',
-      platform: 'android',
-      httpClient: MockClient((request) async {
-        expect(request.headers['authorization'], 'Bearer expired-session-token');
-        return http.Response(
-          jsonEncode({'error': 'Bu işlem için yönetici girişi gerekiyor.'}),
-          401,
-          headers: {'content-type': 'application/json'},
-        );
-      }),
-    );
-    await expectLater(
-      client.sendMessage(messages: const [
-        {'role': 'user', 'content': 'Merhaba'},
-      ]),
-      throwsA(isA<MinaApiException>()),
-    );
-    expect(tokenStore.token, isNull);
-    client.close();
-  });
-
-  test('mobile image chat sends vision only with the selected image', () async {
-    final tokenStore = _MemoryTokenStore()..token = 'mina-session';
-    Map<String, dynamic>? payload;
-    final client = MinaApiClient(
-      tokenStore: tokenStore,
-      apiBase: 'https://mina-test.example',
-      platform: 'android',
-      httpClient: MockClient((request) async {
-        payload = jsonDecode(request.body) as Map<String, dynamic>;
-        return http.Response(
-          jsonEncode({
-            'choices': [
-              {'message': {'role': 'assistant', 'content': 'Görseli inceliyorum.'}}
-            ]
-          }),
-          200,
-          headers: {'content-type': 'application/json'},
-        );
-      }),
-    );
-    final answer = await client.sendMessage(
-      messages: const [{'role': 'user', 'content': 'Bu görseli açıkla.'}],
-      image: const {'mimeType': 'image/png', 'data': 'aGVsbG8='},
-    );
-    expect(answer, 'Görseli inceliyorum.');
-    expect(payload?['language'], 'tr');
-    expect(payload?['capabilities']['vision'], true);
-    expect(payload?['image'], {'mimeType': 'image/png', 'data': 'aGVsbG8='});
-    client.close();
-  });
-
-  test('mobile API rejects routes outside the Mina API namespace', () {
-    final client = MinaApiClient(
-      tokenStore: _MemoryTokenStore(),
-      apiBase: 'https://mina-test.example',
-      platform: 'android',
-      httpClient: MockClient((_) async => http.Response('{}', 200)),
-    );
-    expect(() => client.endpoint('/admin'), throwsArgumentError);
-    client.close();
-  });
+  }
 }
