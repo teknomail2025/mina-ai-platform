@@ -29,6 +29,7 @@ permissions:
 
 jobs:
   validate-and-test:
+    if: github.repository == 'teknomail2025/mina-ai-platform-sandbox'
     name: Validate patch in isolated runner
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -78,6 +79,7 @@ jobs:
           retention-days: 3
 
   create-review-pull-request:
+    if: github.repository == 'teknomail2025/mina-ai-platform-sandbox'
     name: Create review-only repair PR
     needs: validate-and-test
     runs-on: ubuntu-latest
