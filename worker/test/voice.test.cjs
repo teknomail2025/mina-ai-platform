@@ -104,13 +104,13 @@ test("voice moderation preserves every completed utterance and checks them in or
   assert.deepEqual(moderationRequests, ["İlk konuşma", "İkinci konuşma"]);
   assert.deepEqual(completedVoiceTurns, [["İlk konuşma", ""], ["İkinci konuşma", ""]]);
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yarım kalan yanıt" } } }) });
-  socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true, outputTranscription: { text: "İptal edilen parça" } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Üçüncü konuşma" }, turnComplete: true } }) });
   assert.deepEqual(completedVoiceTurns[2], ["Üçüncü konuşma", ""], "interrupted output must not be attached to the next user turn");
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yeni yanıt" } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
   assert.deepEqual(completedVoiceTurns[3], ["", "Yeni yanıt"], "the next completed assistant turn must contain only its own transcript");
-  assert.equal(completedVoiceTurns.some(turn => turn.includes("Yarım kalan yanıt")), false);
+  assert.equal(completedVoiceTurns.some(turn => turn.includes("Yarım kalan yanıt") || turn.includes("İptal edilen parça")), false);
   for (const handler of element("liveVoiceClose").handlers.click) await handler();
   assert.equal(microphoneStopped, true, "ending voice chat must stop microphone tracks");
   assert.equal(audioContext.closed, true, "ending voice chat must close the audio context");
