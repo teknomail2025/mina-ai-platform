@@ -153,6 +153,7 @@
         let msg;try{msg=JSON.parse(event.data);}catch{return;}
         if(msg.setupComplete){
           if(active)return;
+          connecting=false;openBtn.disabled=false;
           if(setupTimer)clearTimeout(setupTimer);setupTimer=null;active=true;muteBtn.disabled=false;
           setStatus("Günlük ses kotası kontrol ediliyor…");
           void consumeLiveMinute(currentSessionId).then(ok=>{
@@ -195,7 +196,7 @@
         }
       };
     }catch(error){if(currentSessionId!==sessionId)return;reportVoiceIncident("Voice startup failed: "+(error?.name||"Error")+": "+(error?.message||"unknown error"),error);setStatus(friendlyVoiceError(error),"error");await cleanup(false,currentSessionId);}
-    finally{if(currentSessionId===sessionId){connecting=false;openBtn.disabled=false;}}
+    finally{if(currentSessionId===sessionId&&!connecting)openBtn.disabled=false;}
   }
   function startMicStream(currentSessionId){
     if(currentSessionId!==sessionId||!stream||!audioContext||!socket)return;
