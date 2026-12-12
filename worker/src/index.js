@@ -900,7 +900,7 @@ export default {
     if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||typeof content!=="string"||new TextEncoder().encode(content).byteLength>500000||typeof message!=="string"||!message.trim()||message.length>200||typeof sha!=="string"||sha.length>100||typeof fileBranch!=="string"||fileBranch.length>200||/[\\x00-\\x1f\\x7f]/.test(fileBranch))return json({error:"Dosya içeriği, depo yolu veya commit bilgileri geçersiz. En fazla 500 KB metin gönderilebilir."},400,cors);
     if(!sha&&!body.createNew)return json({error:"Var olan dosyayı güncellemek için GitHub dosya SHA değeri gerekli. Yeni dosya oluştururken createNew=true gönder."},409,cors);
     try{
-      const payload={message:message.trim(),content:btoa(String.fromCharCode(...new TextEncoder().encode(content)))};
+      const payload={message:message.trim(),content:bytesToBase64(new TextEncoder().encode(content))};
       if(sha)payload.sha=sha;
       if(fileBranch)payload.branch=fileBranch;
       const result=await callGitHubApi(env,String(env.ADMIN_USERNAME||"admin"),"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo)+"/contents/"+filePath.split("/").map(encodeURIComponent).join("/"),{method:"PUT",body:payload});
