@@ -99,7 +99,6 @@ class MinaApiClient {
 
   Future<void> clearLocalSession() => _tokenStore.clear();
 
-
   Future<Map<String, dynamic>> uploadFile({
     required String name,
     required List<int> bytes,
@@ -135,7 +134,7 @@ class MinaApiClient {
       throw ArgumentError.value(id, 'id', 'A valid stored file id is required.');
     }
     final response = await _http.delete(
-      endpoint('/api/files/' + Uri.encodeComponent(id)),
+      endpoint('/api/files/${Uri.encodeComponent(id)}'),
       headers: await _headersWithToken(),
     );
     final data = _decode(response);
@@ -253,126 +252,5 @@ class MinaApiException implements Exception {
   final String message;
 
   @override
-  String toString() => 'MinaApiException($statusCode): $message';
-}
-, caseSensitive: false).hasMatch(id)) {
-      throw ArgumentError.value(id, 'id', 'A valid stored file id is required.');
-    }
-    final response = await _http.delete(
-      endpoint('/api/files/' + Uri.encodeComponent(id)),
-      headers: await _headersWithToken(),
-    );
-    final data = _decode(response);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
-    }
-  }
-
-  Future<Map<String, dynamic>> sendChat({
-    required List<Map<String, String>> messages,
-    Map<String, dynamic>? attachment,
-    String? storedFileId,
-  }) async {
-    if (messages.isEmpty || messages.length > 20) {
-      throw ArgumentError.value(messages.length, 'messages', 'Between 1 and 20 messages are required.');
-    }
-    final headers = await _headersWithToken();
-    headers['Content-Type'] = 'application/json';
-    final response = await _http.post(
-      endpoint('/api/chat'),
-      headers: headers,
-      body: jsonEncode({
-        'mode': 'auto',
-        'provider': 'gemini',
-        'model': 'auto',
-        'language': 'tr',
-        'capabilities': {'chat': true},
-        'messages': messages,
-      }),
-    );
-    final data = _decode(response);
-    final choices = data['choices'];
-    final content = choices is List && choices.isNotEmpty && choices.first is Map
-        ? (choices.first as Map)['message'] is Map
-            ? ((choices.first as Map)['message'] as Map)['content']
-            : null
-        : null;
-    if (response.statusCode < 200 ||
-        response.statusCode >= 300 ||
-        content is! String ||
-        content.isEmpty) {
-      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
-    }
-    return data;
-  }
-
-  Future<Map<String, dynamic>> currentUser() async {
-    final response = await _http.get(
-      endpoint('/api/auth/me'),
-      headers: await _headersWithToken(),
-    );
-    final data = _decode(response);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
-    }
-    return data;
-  }
-
-  Future<void> logout() async {
-    try {
-      final response = await _http.post(
-        endpoint('/api/auth/logout'),
-        headers: await _headersWithToken(),
-      );
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        final data = _decode(response);
-        throw MinaApiException(response.statusCode, _safeMessage(data['error']));
-      }
-    } finally {
-      // Clear the local credential even if the server cannot be reached.
-      await _tokenStore.clear();
-    }
-  }
-
-  Future<Map<String, String>> _headersWithToken() async {
-    final headers = _headers();
-    final token = await _tokenStore.read();
-    if (token != null && token.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $token';
-    }
-    return headers;
-  }
-
-  Map<String, String> _headers({bool json = false}) => {
-        'Accept': 'application/json',
-        'X-Mina-Client-Platform': _platform,
-        if (json) 'Content-Type': 'application/json',
-      };
-
-  Map<String, dynamic> _decode(http.Response response) {
-    try {
-      final decoded = jsonDecode(response.body);
-      if (decoded is Map<String, dynamic>) return decoded;
-    } on FormatException {
-      // Do not expose raw upstream response bodies to the UI.
-    }
-    return const {};
-  }
-
-  String _safeMessage(Object? value) {
-    if (value is String && value.length <= 240) return value;
-    return 'Mina API request failed.';
-  }
-
-  void close() => _http.close();
-}
-
-class MinaApiException implements Exception {
-  const MinaApiException(this.statusCode, this.message);
-
-  final int statusCode;
-  final String message;
-
-  @override
-  String toString() => 'MinaApiException($statusCode): $message';
+  String toString() => 'MinaApiException(${statusCode}): ${message}';
 }
