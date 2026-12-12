@@ -43,8 +43,8 @@
           if(currentSessionId!==sessionId)return;
           if(!response.ok&&!(response.status===429&&data.restricted===true)){
             moderationQueue.length=0;
-            await cleanup(false,currentSessionId);
             if(currentSessionId===sessionId)setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
+            await cleanup(false,currentSessionId);
             return;
           }
           if(data.warning){
@@ -54,14 +54,14 @@
           if(response.status===429||data.restricted){
             transcript.textContent=ui("Mina: ")+(data.error||"Sesli sohbet geçici olarak kısıtlandı.");
             moderationQueue.length=0;
-            await cleanup(false,currentSessionId);
             if(currentSessionId===sessionId)setStatus(data.error||"Sesli sohbet geçici olarak kısıtlandı.","error");
+            await cleanup(false,currentSessionId);
           }
         }catch(error){
           if(active&&currentSessionId===sessionId){
             moderationQueue=moderationQueue.filter(item=>item.sessionId!==currentSessionId);
-            await cleanup(false,currentSessionId);
             if(currentSessionId===sessionId)setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
+            await cleanup(false,currentSessionId);
           }
         }
       }
@@ -81,13 +81,13 @@
       if(currentSessionId!==sessionId)return false;
       if(!response.ok){
         transcript.textContent=ui("Mina: ")+(data.error||"Günlük canlı ses kotası doldu.");
-        await cleanup(false,currentSessionId);
         if(currentSessionId===sessionId)setStatus(data.error||"Günlük canlı ses kotası doldu.","error");
+        await cleanup(false,currentSessionId);
         return false;
       }
       return true;
     }catch(error){
-      if(currentSessionId===sessionId){await cleanup(false,currentSessionId);if(currentSessionId===sessionId)setStatus("Canlı ses kullanım kotası doğrulanamadı. Güvenlik için oturum kapatıldı.","error");}
+      if(currentSessionId===sessionId){setStatus("Canlı ses kullanım kotası doğrulanamadı. Güvenlik için oturum kapatıldı.","error");await cleanup(false,currentSessionId);}
       return false;
     }
   }
@@ -113,8 +113,8 @@
   }
   async function failVoice(message,currentSessionId) {
     if(currentSessionId!==sessionId)return;
+    setStatus(message,"error");
     await cleanup(false,currentSessionId);
-    if(currentSessionId===sessionId)setStatus(message,"error");
   }
   async function start() {
     if(active||connecting)return;
