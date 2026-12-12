@@ -527,6 +527,28 @@ test("GitHub connection can be disconnected and private repository APIs reject g
   assert.equal(status.data.connected, false);
 });
 
+test("GitHub App access tokens refresh server-side before repository requests", async () => {
+  const { worker, githubConnectionStore, githubRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const githubEnv = {
+    ...env,
+    GITHUB_CLIENT_ID: "Iv1.test-client-id",
+    GITHUB_CLIENT_SECRET: "test-client-secret",
+    GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback"
+  };
+  await connectGitHubForTest(worker, login.data.token, githubEnv);
+  githubConnectionStore.row.token_expires_at = Math.floor(Date.now() / 1000) - 5;
+  const result = await call(worker, "/api/github/repos", { token: login.data.token, env: githubEnv });
+  assert.equal(result.status, 200);
+  const refresh = githubRequests.find(item => item.url.includes("login/oauth/access_token"));
+  assert.ok(refresh);
+  const refreshBody = new URLSearchParams(refresh.options.body);
+  assert.equal(refreshBody.get("grant_type"), "refresh_token");
+  assert.equal(refreshBody.get("refresh_token"), "ghr_test_refresh_token");
+  assert.ok(githubConnectionStore.row.token_expires_at > Math.floor(Date.now() / 1000));
+  assert.doesNotMatch(githubConnectionStore.row.access_token_enc, /ghu_test_access_token/);
+});
+
 test("GitHub repository writes are restricted to mina/* branches and require explicit authenticated API calls", async () => {
   const { worker, githubRequests } = createWorker();
   const guest = await call(worker, "/api/github/repo/branch", { method: "POST", body: { owner: "mina-test-user", repo: "mina-demo", branch: "mina/work" } });
