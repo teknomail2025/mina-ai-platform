@@ -38,7 +38,7 @@
         try{
           const response=await fetch(API_BASE+"/api/discipline/voice-check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:spoken})});
           const data=await response.json().catch(()=>({}));
-          if(!response.ok&&response.status!==429&&!data.restricted){
+          if(!response.ok&&!(response.status===429&&data.restricted===true)){
             moderationQueue.length=0;
             await cleanup(false);
             setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
