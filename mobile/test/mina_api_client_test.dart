@@ -183,7 +183,7 @@ void main() {
       );
       await expectLater(client.generateImage(prompt: '  '), throwsArgumentError);
       await expectLater(
-        client.generateImage(prompt: 'x' * 4001),
+        client.generateImage(prompt: List.filled(4001, 'x').join()),
         throwsArgumentError,
       );
       expect(httpClient.requests, isEmpty);
