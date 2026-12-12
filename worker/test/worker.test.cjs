@@ -256,6 +256,21 @@ test("CORS preflight allows MinaData PUT with authorization", async () => {
   assert.match(response.headers.get("Access-Control-Allow-Headers") || "", /Authorization/i);
 });
 
+test("production deployment workflows require explicit main-branch dispatch", () => {
+  const deployWorkflow = fs.readFileSync(path.resolve(workerDir, "../.github/workflows/deploy-worker.yml"), "utf8");
+  const pagesWorkflow = fs.readFileSync(path.resolve(workerDir, "../.github/workflows/pages.yml"), "utf8");
+
+  assert.match(deployWorkflow, /^on:\s*\n\s+workflow_dispatch:\s*$/m);
+  assert.doesNotMatch(deployWorkflow, /^\s+push:/m);
+  assert.match(deployWorkflow, /if:\s*github\.ref == 'refs\/heads\/main'/);
+  assert.match(deployWorkflow, /environment:\s*production/);
+  assert.match(deployWorkflow, /cancel-in-progress:\s*false/);
+
+  assert.match(pagesWorkflow, /^on:\s*\n\s+workflow_dispatch:\s*$/m);
+  assert.doesNotMatch(pagesWorkflow, /^\s+push:/m);
+  assert.match(pagesWorkflow, /if:\s*github\.ref == 'refs\/heads\/main'/);
+});
+
 test("health endpoint is public and reports service status", async () => {
   const { worker } = createWorker();
   const result = await call(worker, "/api/health");
