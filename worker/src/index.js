@@ -308,6 +308,12 @@ async function callOpenAI(env,model,payload){
   const messages=[{role:"system",content:systemInstruction},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}))];
   return fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"gpt-4.1":"gpt-4.1-mini",messages,temperature:0.7,max_tokens:1800})});
 }
+async function callHuggingFace(env,model,payload){
+  const systemInstruction=getSystemInstruction(payload);
+  const messages=[{role:"system",content:systemInstruction},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\\n")}))];
+  const selectedModel=model==="advanced"?(env.HF_ADVANCED_MODEL||env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash"):(env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash");
+  return fetch("https://router.huggingface.co/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.HF_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({model:selectedModel,messages,temperature:0.7,max_tokens:1800})});
+}
 async function callAnthropic(env,model,payload){
   const systemInstruction=getSystemInstruction(payload);
   const messages=payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}));
@@ -949,13 +955,13 @@ export default {
     const raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
     if(!upstream.ok){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,new Error("AI provider request failed: "+provider+" HTTP "+upstream.status+"; model="+model));return json({error:provider==="gemini"?geminiProviderFailure(upstream.status,body.video?"Video analizi":"Sohbet"):"Yapay zekâ sağlayıcısı isteği reddetti.",provider_status:upstream.status,requested_model:requestedModel,last_model:model},upstream.status===429?429:502,cors);}
     const parts=parsed?.candidates?.[0]?.content?.parts||[];
-    const answer=(body.video&&provider==="gemini"?(typeof parsed.output_text==="string"?parsed.output_text:""):provider==="gemini"?parts.map(p=>p.text||"").join(""):provider==="openai"?(parsed.choices?.[0]?.message?.content||""):(parsed.content||[]).map(p=>p.text||"").join("")).trim();
+    const answer=(body.video&&provider==="gemini"?(typeof parsed.output_text==="string"?parsed.output_text:""):provider==="gemini"?parts.map(p=>p.text||"").join(""):provider==="openai"||provider==="huggingface"?(parsed.choices?.[0]?.message?.content||""):(parsed.content||[]).map(p=>p.text||"").join("")).trim();
     if(!answer){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,new Error("AI provider returned an empty answer: "+provider+"; model="+model));return json({error:"Yapay zekâ sağlayıcısı boş yanıt döndürdü. Lütfen tekrar dene."},502,cors);}
     const sources=(parsed?.candidates?.[0]?.groundingMetadata?.groundingChunks||[]).map(x=>x.web).filter(x=>x?.uri).slice(0,8).map(x=>({title:x.title||x.uri,url:x.uri}));
     const candidate=parsed?.candidates?.[0];
     const usage=parsed?.usageMetadata||{};
     const generation={duration_ms:Date.now()-generationStartedAt,finish_reason:candidate?.finishReason||null,prompt_tokens:usage.promptTokenCount??null,output_tokens:usage.candidatesTokenCount??null,thinking_tokens:usage.thoughtsTokenCount??null};
-    return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":"Anthropic Claude",model:provider==="gemini"?model:body.model,requested_model:provider==="gemini"?requestedModel:undefined,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.video?"video":body.image?"vision":routing.task,selection_reason:body.video?"Video analizi":body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
+    return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":provider==="anthropic"?"Anthropic Claude":"Hugging Face",model:provider==="gemini"?model:provider==="huggingface"?(body.model==="advanced"?(env.HF_ADVANCED_MODEL||env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash"):(env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash")):body.model,requested_model:provider==="gemini"?requestedModel:undefined,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.video?"video":body.image?"vision":routing.task,selection_reason:body.video?"Video analizi":body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
   }catch(e){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,e);return json({error:"Yapay zekâ servisine şu anda bağlanılamadı. Lütfen daha sonra tekrar dene."},502,cors);}
   } catch(error) {
    await recordSelfHealingIncident(env,url.pathname,error);
