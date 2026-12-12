@@ -765,7 +765,6 @@ unawaited(_scrollController.animateTo(
                         ],
                       ),
                     ],
-                  )
                   ),
                 ),
               ],
