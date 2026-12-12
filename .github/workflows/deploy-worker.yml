@@ -49,4 +49,4 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
           command: deploy --config wrangler.production.toml
-          wranglerVersion: "4"
+          wranglerVersion: "4.167.0"
