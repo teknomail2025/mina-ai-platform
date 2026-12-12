@@ -333,9 +333,13 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
       const form=new URLSearchParams(options.body||"");
       assert.equal(form.get("client_id"),githubTestEnv.GITHUB_APP_CLIENT_ID);
       assert.equal(form.get("client_secret"),githubTestEnv.GITHUB_APP_CLIENT_SECRET);
+      if(form.get("grant_type")==="refresh_token"){
+        assert.equal(form.get("refresh_token"),"ghr_test_refresh_token");
+        return new Response(JSON.stringify({access_token:"ghu_refreshed_access_token",refresh_token:"ghr_rotated_refresh_token",expires_in:28800,refresh_token_expires_in:15897600}),{status:200,headers:{"Content-Type":"application/json"}});
+      }
       assert.equal(form.get("redirect_uri"),githubTestEnv.GITHUB_APP_CALLBACK_URL);
       assert.ok(form.get("code_verifier"));
-      return new Response(JSON.stringify({access_token:"ghu_test_access_token",refresh_token:"ghr_test_refresh_token",expires_in:28800,refresh_token_expires_in:15897600}),{status:200,headers:{"Content-Type":"application/json"}});
+      return new Response(JSON.stringify({access_token:"ghu_test_access_token",refresh_token:"ghr_test_refresh_token",expires_in:60,refresh_token_expires_in:15897600}),{status:200,headers:{"Content-Type":"application/json"}});
     }
     if(target==="https://api.github.com/user")return new Response(JSON.stringify({login:"mina-test-user",id:12345}),{status:200,headers:{"Content-Type":"application/json"}});
     if(target.includes("/user/repos"))return new Response(JSON.stringify([{id:1,full_name:"mina-test-user/demo",private:true,default_branch:"main",html_url:"https://github.com/mina-test-user/demo",permissions:{push:true,pull:true}}]),{status:200,headers:{"Content-Type":"application/json"}});
@@ -352,6 +356,7 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
   const {token,state,authorization,response}=await authorizeGithubForTest(worker);
   assert.equal(authorization.searchParams.get("scope"),"offline_access");
   assert.equal(authorization.searchParams.get("code_challenge_method"),"S256");
+  assert.match(authorization.searchParams.get("code_challenge")||"",/^[A-Za-z0-9_-]{43}$/);
   assert.equal(authorization.searchParams.get("redirect_uri"),githubTestEnv.GITHUB_APP_CALLBACK_URL);
   assert.match(await response.text(),/GitHub bağlantısı tamamlandı/);
   assert.equal(githubOAuthStateStore.size,0);
@@ -394,6 +399,9 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
   const replayResponse=await worker.fetch(replay,{...env,...githubTestEnv});
   assert.match(await replayResponse.text(),/süresi doldu veya daha önce kullanıldı/);
   assert.ok(githubCalls.some(call=>call.options.headers?.Authorization==="Bearer ghu_test_access_token"));
+  assert.ok(githubCalls.some(call=>call.options.headers?.Authorization==="Bearer ghu_refreshed_access_token"));
+  assert.ok(githubCalls.some(call=>call.url==="https://github.com/login/oauth/access_token"&&new URLSearchParams(call.options.body).get("grant_type")==="refresh_token"));
+  assert.doesNotMatch(context.githubConnectionRow.token_ciphertext,/ghu_refreshed_access_token|ghr_rotated_refresh_token/);
 });
 
 test("CORS preflight allows MinaData PUT with authorization", async () => {
