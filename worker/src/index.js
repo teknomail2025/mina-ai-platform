@@ -398,7 +398,7 @@ async function githubSha256(value) {
 function githubRedirectUriIsSafe(value) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && url.pathname.endsWith("/api/github/callback") && !url.search && !url.hash && !url.username && !url.password;
+    return url.protocol === "https:" && url.pathname === "/api/github/callback" && !url.search && !url.hash && !url.username && !url.password;
   } catch { return false; }
 }
 async function getGitHubConnection(db) {
@@ -778,7 +778,7 @@ export default {
     const models=getGeminiModels(env);
     return json({provider:"Google Gemini",mode:"automatic",models:[{id:models.fast,role:"fast"},{id:models.advanced,role:"advanced"},{id:models.image,role:"image"},{id:models.imageFallback,role:"image_fallback"},{id:models.imageSecondaryFallback,role:"image_secondary_fallback"},{id:models.live,role:"live"}]},200,cors);
   }
-  if(url.pathname==="/api/tools/status"&&request.method==="GET") return json({imageUnderstanding:!!env.GEMINI_API_KEY,imageGeneration:!!env.GEMINI_API_KEY,webSearch:!!env.GEMINI_API_KEY,steamSearch:true,github:!!env.GITHUB_TOKEN,codeWorkspace:true},200,cors);
+  if(url.pathname==="/api/tools/status"&&request.method==="GET") return json({imageUnderstanding:!!env.GEMINI_API_KEY,imageGeneration:!!env.GEMINI_API_KEY,webSearch:!!env.GEMINI_API_KEY,steamSearch:true,github:!!(env.GITHUB_CLIENT_ID&&env.GITHUB_CLIENT_SECRET),codeWorkspace:true},200,cors);
   if(url.pathname==="/api/steam/search"&&request.method==="GET"){
     const q=(url.searchParams.get("q")||"").trim().slice(0,100);
     if(!q) return json({error:"Steam'de aranacak oyun adını yaz."},400,cors);
@@ -843,14 +843,29 @@ export default {
     if(!env.MINA_DB)return json({connected:false,configured:false,message:"GitHub bağlantı deposu yapılandırılmamış."},200,{...cors,"Cache-Control":"no-store"});
     try{
       const row=await getGitHubConnection(env.MINA_DB);
-      const configured=!!(env.GITHUB_CLIENT_ID&&env.GITHUB_CLIENT_SECRET&&env.GITHUB_REDIRECT_URI&&env.SESSION_SECRET);
-      return json({connected:!!row,configured,username:row?.github_user||null,expiresAt:row?.token_expires_at?Number(row.token_expires_at):null,refreshAvailable:!!row?.refresh_token_enc,message:row?"GitHub hesabı güvenli biçimde bağlandı.":configured?"GitHub App hazır; hesap bağlantısı bekleniyor.":"GitHub App ayarları henüz tamamlanmadı."},200,{...cors,"Cache-Control":"no-store"});
+      const configured=!!(env.GITHUB_CLIENT_ID&&env.GITHUB_CLIENT_SECRET&&env.GITHUB_REDIRECT_URI&&env.SESSION_SECRET&&githubRedirectUriIsSafe(env.GITHUB_REDIRECT_URI));
+      const auth=row&&configured?await getGitHubAccessToken(env,env.MINA_DB):null;
+      const connected=!!auth;
+      return json({connected,configured,username:connected?row.github_user:null,expiresAt:connected&&row.token_expires_at?Number(row.token_expires_at):null,refreshAvailable:connected&&!!row.refresh_token_enc,message:connected?"GitHub hesabı güvenli biçimde bağlandı.":configured?"GitHub App hazır; hesap bağlantısı bekleniyor.":"GitHub App ayarları henüz tamamlanmadı."},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({connected:false,configured:false,message:"GitHub bağlantı durumu okunamadı."},503,cors);}
   }
   if(url.pathname==="/api/github/disconnect"&&request.method==="POST"){
     if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
-    try{await ensureGitHubSchema(env.MINA_DB);await env.MINA_DB.prepare("DELETE FROM mina_github_connection WHERE id = 1").run();return json({disconnected:true},200,{...cors,"Cache-Control":"no-store"});}
-    catch(error){return json({error:"GitHub bağlantısı kaldırılamadı."},503,cors);}
+    try{
+      const row=await getGitHubConnection(env.MINA_DB);
+      let revoked=false;
+      if(row?.access_token_enc&&env.GITHUB_CLIENT_ID&&env.GITHUB_CLIENT_SECRET&&env.SESSION_SECRET){
+        try{
+          const token=await decryptGitHubSecret(row.access_token_enc,env.SESSION_SECRET);
+          const credentials=btoa(env.GITHUB_CLIENT_ID+":"+env.GITHUB_CLIENT_SECRET);
+          const response=await fetch("https://api.github.com/applications/"+encodeURIComponent(env.GITHUB_CLIENT_ID)+"/grant",{method:"DELETE",headers:{"Accept":"application/vnd.github+json","Authorization":"Basic "+credentials,"Content-Type":"application/json","X-GitHub-Api-Version":"2026-03-10"},body:JSON.stringify({access_token:token})});
+          revoked=response.status===204;
+        }catch(error){revoked=false;}
+      }
+      await ensureGitHubSchema(env.MINA_DB);
+      await env.MINA_DB.prepare("DELETE FROM mina_github_connection WHERE id = 1").run();
+      return json({disconnected:true,revoked},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub bağlantısı kaldırılamadı."},503,cors);}
   }
   if(url.pathname==="/api/github/repos"&&request.method==="GET"){
     if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
