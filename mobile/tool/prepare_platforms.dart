@@ -25,6 +25,9 @@ Future<void> _prepareAndroidPermissions() async {
     'android.permission.INTERNET',
     'android.permission.CAMERA',
     'android.permission.RECORD_AUDIO',
+    'android.permission.BLUETOOTH',
+    'android.permission.BLUETOOTH_ADMIN',
+    'android.permission.BLUETOOTH_CONNECT',
   ];
   for (final permission in permissions) {
     final escaped = RegExp.escape(permission);
@@ -34,8 +37,19 @@ Future<void> _prepareAndroidPermissions() async {
       (match) => '${match.group(0)}\n    <uses-permission android:name="$permission" />',
     );
   }
+  if (!xml.contains('<queries>') &&
+      !xml.contains('android.speech.RecognitionService')) {
+    const queries = '''
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+''';
+    xml = xml.replaceFirst('<application', '$queries    <application');
+  }
   await manifest.writeAsString(xml);
-  stdout.writeln('Prepared Android network, camera and microphone permissions.');
+  stdout.writeln('Prepared Android network, camera, microphone and speech-recognition permissions.');
 }
 
 Future<void> _prepareMacOSPermissions() async {
