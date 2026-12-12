@@ -52,6 +52,13 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         status: 200, headers: { "Content-Type": "application/json" }
       });
     }
+    if (target.includes("router.huggingface.co/v1/chat/completions")) {
+      const payload = JSON.parse(options.body || "{}");
+      providerRequests.push({ provider: "huggingface", url: target, headers: options.headers, payload });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Hugging Face test yanıtı" } }] }), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
     if (target.includes("api.anthropic.com/v1/messages")) {
       const payload = JSON.parse(options.body || "{}");
       providerRequests.push({ provider: "anthropic", url: target, headers: options.headers, payload });
