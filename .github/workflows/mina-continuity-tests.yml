@@ -1,0 +1,39 @@
+name: Mina Continuity Windows tests
+
+on:
+  push:
+    branches:
+      - test/mina-continuity-hardening-20261212
+  pull_request:
+    branches:
+      - test/mina-self-healing-integration-20261126
+    paths:
+      - "tools/mina-continuity/**"
+      - ".github/workflows/mina-continuity-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/mina-continuity
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: false
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile application and core
+        run: python -m py_compile mina_continuity.py continuity_core.py
+      - name: Run continuity unit tests
+        run: python -m unittest discover -s tests -v
