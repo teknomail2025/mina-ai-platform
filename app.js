@@ -30,6 +30,7 @@
   const STORAGE_KEY = "mina-ai-conversations-v1";
   const MEMORY_KEY = "mina-ai-user-memory-v1";
   const LANGUAGE_KEY = "mina-ai-language-v1";
+  const PROVIDER_KEY = "mina-ai-provider-v1";
   const PROJECTS_KEY = "mina-ai-projects-v1";
   const PINNED_KEY = "mina-ai-pinned-v1";
   const LIBRARY_KEY = "mina-ai-library-v1";
@@ -92,6 +93,8 @@
   }
   let minaLanguage = "tr"; try { minaLanguage = localStorage.getItem(LANGUAGE_KEY) || "tr"; } catch {}
   if (!["tr","en"].includes(minaLanguage)) minaLanguage = "tr";
+  let minaProvider = "auto"; try { minaProvider = localStorage.getItem(PROVIDER_KEY) || "auto"; } catch {}
+  if (!["auto","gemini","openai","anthropic","huggingface"].includes(minaProvider)) minaProvider = "auto";
   let uiLanguage = window.MinaI18n?.language || "tr";
   let preferencesSyncReady = false;
   let preferencesSyncMessage = "Henüz eşitlenmedi.";
@@ -618,7 +621,7 @@
       }
       const response = await fetch(API_BASE + "/api/chat", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({mode:"auto", provider:"auto", model:"auto", language:minaLanguage, capabilities:MINA_CAPABILITIES, image:imageAttachment ? {mimeType:imageAttachment.mimeType,data:imageAttachment.data.split(",")[1]} : undefined, video:videoAttachment?{name:videoAttachment.name,mimeType:videoAttachment.mimeType}:undefined, document:file?.kind==="pdf"?{mimeType:"application/pdf"}:undefined, fileAttachment:file?.kind==="text"?{name:file.name,...(/\\.docx$/i.test(file.name)?{content:file.content}:{})}:undefined, storedFileId:storedFile?.id, messages:options.existingUser ? [...c.messages.slice(-16, -1), {role:"user",content:requestPrompt}] : [...c.messages.filter(m=>m.role==="user" || m.role==="assistant").slice(-16, -1), {role:"user",content:requestPrompt}]})
+        body:JSON.stringify({mode:"auto", provider:minaProvider==="auto"?"gemini":minaProvider, model:"auto", language:minaLanguage, capabilities:MINA_CAPABILITIES, image:imageAttachment ? {mimeType:imageAttachment.mimeType,data:imageAttachment.data.split(",")[1]} : undefined, video:videoAttachment?{name:videoAttachment.name,mimeType:videoAttachment.mimeType}:undefined, document:file?.kind==="pdf"?{mimeType:"application/pdf"}:undefined, fileAttachment:file?.kind==="text"?{name:file.name,...(/\\.docx$/i.test(file.name)?{content:file.content}:{})}:undefined, storedFileId:storedFile?.id, messages:options.existingUser ? [...c.messages.slice(-16, -1), {role:"user",content:requestPrompt}] : [...c.messages.filter(m=>m.role==="user" || m.role==="assistant").slice(-16, -1), {role:"user",content:requestPrompt}]})
       });
       const data = await response.json().catch(()=>({}));
       failedResponseData=data;
@@ -822,6 +825,7 @@
         <div class="settings-info-row"><strong>Çalışma modu<small class="settings-row-caption">Mina tercihleri kendi yönetir</small></strong><span>Mina otomatik yönetim</span></div>
         <div class="settings-info-row"><strong>Mina'nın iletişim dili<small class="settings-row-caption">Arayüz ve iletişim dili</small></strong><span>Türkçe ana dil · Diğer diller ikincil</span></div>
         <div class="settings-info-row"><strong>Karakter<small class="settings-row-caption">Mina'nın temel yaklaşımı</small></strong><span>Samimi · Zeki · Yardımsever</span></div>
+        <label class="settings-control-label" for="minaProviderSelect">Yapay zekâ sağlayıcısı</label><select id="minaProviderSelect" class="settings-select"><option value="auto">Otomatik (Google Gemini)</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option><option value="huggingface">Hugging Face</option></select><small class="settings-status" id="minaProviderHelp">Yalnızca sunucuda anahtarı yapılandırılmış sağlayıcılar kullanılabilir. API anahtarları tarayıcıya kaydedilmez.</small>
       </section>
       <section class="settings-section" data-settings-key="language">
         <h3>Dil ve iletişim</h3><p>Mina’nın ana dili Türkçedir. Başka bir dilde yanıt vermesini açıkça istemediğin sürece Türkçe konuşur. Bu tercih hesabınla eşitlenir.</p>
@@ -941,6 +945,9 @@
       if(window.MINA_AUTHENTICATED===true)refreshSelfHealing();
     });
     $("minaLanguageSelect").value=minaLanguage;
+    const providerSelect=$("minaProviderSelect");providerSelect.value=minaProvider;
+    providerSelect.addEventListener("change",e=>{minaProvider=["auto","gemini","openai","anthropic","huggingface"].includes(e.target.value)?e.target.value:"auto";try{localStorage.setItem(PROVIDER_KEY,minaProvider);}catch{}});
+    fetch(API_BASE+"/api/providers",{cache:"no-store"}).then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Sağlayıcı durumu okunamadı.");const labels={gemini:"Google Gemini",openai:"OpenAI",anthropic:"Anthropic Claude",huggingface:"Hugging Face"};for(const [key,label] of Object.entries(labels)){const option=providerSelect.querySelector('option[value="'+key+'"]');if(option){option.disabled=!data.configured?.[key];option.textContent=label+(data.configured?.[key]?" · Hazır":" · Sunucuda yapılandırılmadı");}}if(minaProvider!=="auto"&&!data.configured?.[minaProvider]){minaProvider="auto";providerSelect.value="auto";try{localStorage.setItem(PROVIDER_KEY,"auto");}catch{}}}).catch(()=>{$("minaProviderHelp").textContent="Sağlayıcı durumu kontrol edilemedi; sunucu ayarlarını doğrula.";});
     $("minaLanguageSelect").addEventListener("change",e=>{
       minaLanguage=["tr","en"].includes(e.target.value)?e.target.value:"tr";
       try{localStorage.setItem(LANGUAGE_KEY,minaLanguage);}catch{}
