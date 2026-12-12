@@ -9,24 +9,36 @@ Future<void> main() async {
   }
 
   var xml = await manifest.readAsString();
-  if (!xml.contains('android.permission.INTERNET')) {
+  const permissions = ['INTERNET', 'RECORD_AUDIO'];
+  final missingPermissions = permissions
+      .where((permission) =>
+          !xml.contains('android.permission.' + permission))
+      .toList();
+  if (missingPermissions.isNotEmpty) {
     final openingTag = RegExp(r'<manifest\b[^>]*>');
     if (!openingTag.hasMatch(xml)) {
       stderr.writeln('Android manifest root element could not be located.');
       exitCode = 1;
       return;
     }
+    final permissionTags = missingPermissions
+        .map((permission) =>
+            '    <uses-permission android:name="android.permission.$permission" />')
+        .join('\n');
     xml = xml.replaceFirstMapped(
       openingTag,
-      (match) => '${match.group(0)}\n    <uses-permission android:name="android.permission.INTERNET" />',
+      (match) => '${match.group(0)}\n$permissionTags',
     );
     await manifest.writeAsString(xml);
-    stdout.writeln('Prepared Android internet permission.');
+    stdout.writeln('Prepared Android internet and microphone permissions.');
   } else {
-    stdout.writeln('Android internet permission already present.');
+    stdout.writeln('Android internet and microphone permissions already present.');
   }
 
-  const entitlement = 'com.apple.security.files.user-selected.read-only';
+  const entitlements = [
+    'com.apple.security.files.user-selected.read-only',
+    'com.apple.security.device.audio-input',
+  ];
   for (final name in ['DebugProfile.entitlements', 'Release.entitlements']) {
     final file = File('macos/Runner/$name');
     if (!await file.exists()) {
@@ -34,20 +46,41 @@ Future<void> main() async {
       continue;
     }
     var plist = await file.readAsString();
-    if (plist.contains('<key>$entitlement</key>')) {
-      stdout.writeln('$name already allows user-selected read-only files.');
-      continue;
+    var changed = false;
+    for (final entitlement in entitlements) {
+      if (plist.contains('<key>$entitlement</key>')) continue;
+      final closingDict = plist.lastIndexOf('</dict>');
+      if (closingDict < 0) {
+        stderr.writeln('Could not locate the plist dictionary in $name.');
+        exitCode = 1;
+        return;
+      }
+      final entry = '  <key>$entitlement</key>\n  <true/>\n';
+      plist = plist.replaceRange(closingDict, closingDict, entry);
+      changed = true;
     }
-    final closingDict = plist.lastIndexOf('</dict>');
-    if (closingDict < 0) {
-      stderr.writeln('Could not locate the plist dictionary in $name.');
-      exitCode = 1;
-      return;
+    if (changed) {
+      await file.writeAsString(plist);
+      stdout.writeln('Prepared macOS file and microphone entitlements in $name.');
     }
-    const entry = '  <key>com.apple.security.files.user-selected.read-only</key>\n'
-        '  <true/>\n';
-    plist = plist.replaceRange(closingDict, closingDict, entry);
-    await file.writeAsString(plist);
-    stdout.writeln('Prepared macOS user-selected read-only file access in $name.');
+  }
+
+  final macInfo = File('macos/Runner/Info.plist');
+  if (await macInfo.exists()) {
+    var plist = await macInfo.readAsString();
+    const usageKey = 'NSMicrophoneUsageDescription';
+    if (!plist.contains('<key>$usageKey</key>')) {
+      final closingDict = plist.lastIndexOf('</dict>');
+      if (closingDict < 0) {
+        stderr.writeln('Could not locate the plist dictionary in Info.plist.');
+        exitCode = 1;
+        return;
+      }
+      const entry = '  <key>NSMicrophoneUsageDescription</key>\n'
+          '  <string>Mina uses the microphone only when you start a live voice conversation.</string>\n';
+      plist = plist.replaceRange(closingDict, closingDict, entry);
+      await macInfo.writeAsString(plist);
+      stdout.writeln('Prepared macOS microphone usage description.');
+    }
   }
 }
