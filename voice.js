@@ -38,6 +38,12 @@
         try{
           const response=await fetch(API_BASE+"/api/discipline/voice-check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:spoken})});
           const data=await response.json().catch(()=>({}));
+          if(!response.ok&&response.status!==429&&!data.restricted){
+            moderationQueue.length=0;
+            await cleanup(false);
+            setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
+            return;
+          }
           if(data.warning){
             transcript.textContent=ui("Mina: ")+(data.message||"Baba, lütfen saygılı konuşalım.");
             setStatus("Mina sana bir uyarı verdi.","listening");
@@ -48,7 +54,13 @@
             await cleanup(false);
             setStatus(data.error||"Sesli sohbet geçici olarak kısıtlandı.","error");
           }
-        }catch(error){console.warn("Sesli iletişim denetimi yapılamadı:",error);}
+        }catch(error){
+          if(active){
+            moderationQueue.length=0;
+            await cleanup(false);
+            setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
+          }
+        }
       }
     }finally{moderationBusy=false;}
   }
