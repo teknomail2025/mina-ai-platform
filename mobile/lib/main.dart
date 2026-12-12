@@ -10,6 +10,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'src/mina_api_client.dart';
+import 'src/mina_live_voice.dart' show MinaVoiceTurn;
+import 'src/mina_live_voice_panel.dart';
 import 'src/secure_token_store.dart';
 
 void main() {
@@ -164,6 +166,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
           : _authenticated
               ? MinaChatScreen(
                   username: (_user['username'] ?? 'Baba').toString(),
+                  apiClient: _api,
                   onLogout: _logout,
                   onSend: _sendChat,
                 )
@@ -372,11 +375,13 @@ class MinaChatScreen extends StatefulWidget {
   const MinaChatScreen({
     super.key,
     required this.username,
+    required this.apiClient,
     required this.onLogout,
     required this.onSend,
   });
 
   final String username;
+  final MinaApiClient apiClient;
   final Future<void> Function() onLogout;
   final Future<String> Function(List<Map<String, String>> messages, MinaChatAttachment? attachment) onSend;
 
@@ -419,6 +424,46 @@ unawaited(_scrollController.animateTo(
         curve: Curves.easeOut,
       ));
     });
+  }
+
+  Future<void> _openVoice() async {
+    final contextMessages = _messages
+        .where((message) => message.role == 'user' || message.role == 'assistant')
+        .toList()
+        .reversed
+        .take(8)
+        .toList()
+        .reversed
+        .map((message) => {
+              'role': message.role,
+              'content': message.content.length > 1200
+                  ? message.content.substring(message.content.length - 1200)
+                  : message.content,
+            })
+        .toList();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => MinaLiveVoicePanel(
+        apiClient: widget.apiClient,
+        contextMessages: contextMessages,
+        onTurn: _appendVoiceTurn,
+      ),
+    );
+  }
+
+  void _appendVoiceTurn(MinaVoiceTurn turn) {
+    if (!mounted) return;
+    setState(() {
+      if (turn.input.isNotEmpty) {
+        _messages.add(_ChatMessage(role: 'user', content: turn.input));
+      }
+      if (turn.output.isNotEmpty) {
+        _messages.add(_ChatMessage(role: 'assistant', content: turn.output));
+      }
+    });
+    _scrollToBottom();
   }
 
   Future<void> _send() async {
@@ -713,6 +758,12 @@ unawaited(_scrollController.animateTo(
                       Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
+                      IconButton(
+                        key: const Key('chat.voice'),
+                        tooltip: 'Mina ile sesli sohbet',
+                        onPressed: _sending || _pickingAttachment ? null : _openVoice,
+                        icon: const Icon(Icons.mic_none_rounded),
+                      ),
                       IconButton(
                         key: const Key('chat.attach'),
                         tooltip: 'Fotoğraf veya dosya ekle',
