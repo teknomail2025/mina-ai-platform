@@ -187,7 +187,7 @@ class MinaApiClient {
 
   String _safeMessage(Object? value) {
     if (value is String && value.length <= 240) return value;
-    return 'Mina API request failed.';
+    return 'Mina API isteği başarısız oldu.';
   }
 
   void close() => _http.close();
