@@ -62,7 +62,9 @@ class MinaLiveVoiceController extends ChangeNotifier {
   final ValueChanged<MinaVoiceTurn>? onTurn;
 
   MinaVoiceSocket? _socket;
+  // ignore: cancel_subscriptions
   StreamSubscription<dynamic>? _socketSub;
+  // ignore: cancel_subscriptions
   StreamSubscription<Uint8List>? _micSub;
   Timer? _setupTimer;
   Timer? _quotaTimer;
@@ -138,7 +140,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
       }
       final socket = _socket!;
       // Stored for cancellation by _cleanupResources when this session ends.
-      // ignore: cancel_subscriptions
       _socketSub = socket.stream.listen(
         (event) {
           _eventQueue = _eventQueue.then((_) => _handleEvent(event, session)).catchError(
@@ -332,7 +333,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
       _active = true;
       _status = 'Seni dinliyorum…';
       // Stored for cancellation by _cleanupResources when this session ends.
-    // ignore: cancel_subscriptions
     _micSub = stream.listen(
         (chunk) {
           if (session != _session || !_active || _muted || chunk.isEmpty) return;
