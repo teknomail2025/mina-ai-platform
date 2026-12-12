@@ -429,6 +429,33 @@ async function getGitHubAccessToken(env, db) {
   await db.prepare("UPDATE mina_github_connection SET access_token_enc = ?, refresh_token_enc = ?, token_expires_at = ?, refresh_expires_at = ?, updated_at = ? WHERE id = 1").bind(accessEnc, refreshEnc, expiresAt, refreshExpiresAt, now).run();
   return { token: data.access_token, row: { ...row, access_token_enc: accessEnc, refresh_token_enc: refreshEnc, token_expires_at: expiresAt, refresh_expires_at: refreshExpiresAt } };
 }
+function validMinaBranchName(value) {
+  return typeof value === "string" && value.length <= 100 && /^mina\/[a-z0-9][a-z0-9._/-]*$/i.test(value) && !value.includes("..") && !value.includes("//") && !value.endsWith("/") && !value.endsWith(".");
+}
+function validGitHubRepositoryCoordinates(owner, name) {
+  return /^[A-Za-z0-9-]{1,39}$/.test(owner) && /^[A-Za-z0-9._-]{1,100}$/.test(name);
+}
+function validGitHubFilePath(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 500 && !value.startsWith("/") && !value.includes("\\") && !value.split("/").some(part => !part || part === "." || part === "..");
+}
+function utf8ToBase64(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + 0x8000, bytes.length)));
+  return btoa(binary);
+}
+async function githubApiRequest(token, path, options = {}) {
+  return fetch("https://api.github.com" + path, {
+    ...options,
+    headers: {
+      "Accept": "application/vnd.github+json",
+      "Authorization": "Bearer " + token,
+      "X-GitHub-Api-Version": "2026-03-10",
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {})
+    }
+  });
+}
 async function githubApiFetch(token, path) {
   return fetch("https://api.github.com" + path, {
     headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2026-03-10" }
