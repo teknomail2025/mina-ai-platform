@@ -159,6 +159,7 @@ void main() {
     socket.emit({'setupComplete': {}});
     await pumpEventQueue();
     capture.emit(Uint8List.fromList([1, 2, 3, 4]));
+    await pumpEventQueue();
     socket.emit({'serverContent': {'turnComplete': true, 'outputTranscription': {'text': 'Merhaba'}}});
     await pumpEventQueue();
 
