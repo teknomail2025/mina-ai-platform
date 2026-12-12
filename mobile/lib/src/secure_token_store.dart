@@ -5,7 +5,13 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// Windows uses the plugin's supported Windows secure-storage backend.
 class SecureTokenStore {
   SecureTokenStore({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+      : _storage = storage ??
+            FlutterSecureStorage(
+              aOptions: const AndroidOptions(
+                migrateOnAlgorithmChange: true,
+                migrateWithBackup: true,
+              ),
+            );
 
   static const _key = 'mina.session.token.v1';
   final FlutterSecureStorage _storage;
