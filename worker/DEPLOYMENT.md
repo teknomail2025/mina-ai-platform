@@ -27,7 +27,25 @@ Hugging Face chat uses the OpenAI-compatible Inference Providers endpoint. The d
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
 - `HF_TOKEN` (Hugging Face fine-grained User Access Token with the `Make calls to Inference Providers` permission; stored only as a Cloudflare Worker Secret)
-- `GITHUB_TOKEN`
+- `GITHUB_APP_CLIENT_ID` (GitHub App Client ID; non-secret value, but keep it in Worker variables)
+- `GITHUB_APP_CLIENT_SECRET` (GitHub App Client Secret; Cloudflare Worker Secret)
+- `GITHUB_TOKEN_ENCRYPTION_KEY` (random secret of at least 32 characters; Cloudflare Worker Secret used to encrypt GitHub user and refresh tokens at rest)
+
+
+## GitHub App connection
+
+Mina uses a GitHub App user-authorization flow, not a personal access token. Create a GitHub App and configure:
+
+- User authorization callback URL: `https://mina-ai-api.teknomail2025.workers.dev/api/github/callback` (must match `GITHUB_APP_CALLBACK_URL` exactly).
+- Enable expiring user access tokens; Mina requests `offline_access` and uses PKCE S256 plus a one-time, ten-minute state.
+- Repository permissions: **Contents: Read and write** and **Pull requests: Read and write**. Metadata read access is implicit. Do not grant administration, workflows, secrets, or organization permissions.
+- Install the app only on the repositories Mina should access. For organization repositories, install it on the organization and complete any required organization approval.
+- Set Worker variable `GITHUB_APP_CALLBACK_URL` to the exact callback above and `GITHUB_APP_SLUG` to the app's URL slug.
+- Set `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and `GITHUB_TOKEN_ENCRYPTION_KEY` as Worker variables/secrets as indicated above.
+
+Mina stores OAuth state and encrypted access/refresh tokens in D1. The encryption key never leaves the Worker. Access tokens are refreshed server-side before expiry. The web UI never receives either token. Repository file writes are allowed only on non-default branches; branch creation and draft pull-request creation are supported. Merging and production deployment are not exposed by this integration.
+
+GitHub's current guidance prefers GitHub Apps over broad OAuth Apps because repository permissions are granular and user tokens expire. See the official [GitHub App user-token flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app), [permission guidance](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app), and [token refresh guidance](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
 ## Self-healing safeguards
 
