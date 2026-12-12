@@ -848,6 +848,24 @@ unawaited(_scrollController.animateTo(
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
+                          if (widget.cameraSupported)
+                            IconButton(
+                              key: const Key('chat.camera'),
+                              tooltip: 'Kamerayla fotoğraf çek',
+                              onPressed: _sending
+                                  ? null
+                                  : () => unawaited(_pickCamera()),
+                              icon: const Icon(Icons.camera_alt_outlined),
+                            ),
+                          IconButton(
+                            key: const Key('chat.imageMode'),
+                            tooltip: _imageMode ? 'Sohbet moduna dön' : 'Görsel üret',
+                            onPressed: _sending
+                                ? null
+                                : () => setState(() => _imageMode = !_imageMode),
+                            color: _imageMode ? colors.primary : null,
+                            icon: const Icon(Icons.image_search_outlined),
+                          ),
                           IconButton(
                             key: const Key('chat.attach'),
                             tooltip: 'Dosya ekle',
@@ -866,7 +884,7 @@ unawaited(_scrollController.animateTo(
                               textInputAction: TextInputAction.send,
                               onSubmitted: (_) => unawaited(_send()),
                               decoration: const InputDecoration(
-                                hintText: 'Mina’ya mesaj yaz…',
+                                hintText: _imageMode ? 'Üretilecek görseli tarif et…' : 'Mina’ya mesaj yaz…',
                                 contentPadding: EdgeInsets.symmetric(
                                   horizontal: 18,
                                   vertical: 14,
@@ -895,7 +913,7 @@ unawaited(_scrollController.animateTo(
                                         strokeWidth: 2,
                                       ),
                                     )
-                                  : const Icon(Icons.send_rounded),
+                                  : Icon(_imageMode ? Icons.auto_awesome : Icons.send_rounded),
                             ),
                           ),
                         ],
