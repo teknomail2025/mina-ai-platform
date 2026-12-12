@@ -411,6 +411,8 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
   assert.equal(pull.status,201);
   assert.equal(pull.data.draft,true);
   assert.equal(pull.data.number,7);
+  assert.ok(context.githubConnectionRow);
+  assert.doesNotMatch(context.githubConnectionRow.token_ciphertext,/ghu_refreshed_access_token|ghr_rotated_refresh_token/);
   const disconnect=await call(worker,"/api/github/disconnect",{method:"POST",token,env:githubTestEnv,body:{}});
   assert.equal(disconnect.status,200);
   assert.equal(disconnect.data.revoked,true);
@@ -422,7 +424,7 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
   assert.ok(githubCalls.some(call=>call.options.headers?.Authorization==="Bearer ghu_test_access_token"));
   assert.ok(githubCalls.some(call=>call.options.headers?.Authorization==="Bearer ghu_refreshed_access_token"));
   assert.ok(githubCalls.some(call=>call.url==="https://github.com/login/oauth/access_token"&&new URLSearchParams(call.options.body).get("grant_type")==="refresh_token"));
-  assert.doesNotMatch(context.githubConnectionRow.token_ciphertext,/ghu_refreshed_access_token|ghr_rotated_refresh_token/);
+  assert.equal(context.githubConnectionRow,null);
 });
 
 test("CORS preflight allows MinaData PUT with authorization", async () => {
