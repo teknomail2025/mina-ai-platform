@@ -2679,6 +2679,11 @@ test("web GitHub workspace uses server-side OAuth and repository browsing withou
   assert.match(appSource, /\/api\/github\/repos/);
   assert.match(appSource, /\/api\/github\/repo\/contents/);
   assert.match(appSource, /\/api\/github\/disconnect/);
+  assert.match(appSource, /\/api\/github\/repo\/branch/);
+  assert.match(appSource, /\/api\/github\/repo\/pull-request/);
+  assert.match(appSource, /Mina çalışma dalı oluştur/);
+  assert.match(appSource, /Mina dalına kaydet/);
+  assert.match(appSource, /Mina dalından pull request oluştur/);
   assert.match(appSource, /pre\.textContent=data\.file\.content/);
   assert.doesNotMatch(appSource, /GITHUB_CLIENT_SECRET|ghu_test_access_token|access_token_enc/);
 });
