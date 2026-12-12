@@ -364,6 +364,76 @@ async function recordFailedLogin(db, ipHash, now) {
   ).bind(ipHash, now, now, now - 900, now - 900).first();
   return Math.max(0, Number(row?.attempts) || 1);
 }
+async function ensureGitHubSchema(db) {
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_github_oauth_states (state_hash TEXT PRIMARY KEY, verifier_enc TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_github_oauth_states_expiry ON mina_github_oauth_states(expires_at)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_github_connection (id INTEGER PRIMARY KEY CHECK (id = 1), access_token_enc TEXT NOT NULL, refresh_token_enc TEXT, token_expires_at INTEGER, refresh_expires_at INTEGER, github_user TEXT NOT NULL, github_user_id INTEGER NOT NULL, scopes TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)").run();
+}
+async function githubEncryptionKey(secret) {
+  const material = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("mina-github-token-encryption-v1:" + secret));
+  return crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+async function encryptGitHubSecret(value, secret) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await githubEncryptionKey(secret);
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(value)));
+  const combined = new Uint8Array(iv.length + encrypted.length);
+  combined.set(iv); combined.set(encrypted, iv.length);
+  return base64UrlEncode(combined);
+}
+async function decryptGitHubSecret(value, secret) {
+  const combined = base64UrlDecode(value);
+  if (combined.length < 29) throw new Error("GitHub credential ciphertext is invalid.");
+  const key = await githubEncryptionKey(secret);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: combined.slice(0, 12) }, key, combined.slice(12));
+  return new TextDecoder().decode(plain);
+}
+function githubRandomToken(size = 32) {
+  return base64UrlEncode(crypto.getRandomValues(new Uint8Array(size)));
+}
+async function githubSha256(value) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return base64UrlEncode(digest);
+}
+function githubRedirectUriIsSafe(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.pathname.endsWith("/api/github/callback") && !url.search && !url.hash && !url.username && !url.password;
+  } catch { return false; }
+}
+async function getGitHubConnection(db) {
+  await ensureGitHubSchema(db);
+  return db.prepare("SELECT access_token_enc, refresh_token_enc, token_expires_at, refresh_expires_at, github_user, github_user_id, scopes, updated_at FROM mina_github_connection WHERE id = 1").first();
+}
+async function getGitHubAccessToken(env, db) {
+  const row = await getGitHubConnection(db);
+  if (!row || !row.access_token_enc) return null;
+  if (!env.SESSION_SECRET || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) throw new Error("GitHub OAuth configuration is incomplete.");
+  const now = Math.floor(Date.now() / 1000);
+  if (!row.token_expires_at || Number(row.token_expires_at) > now + 60) {
+    return { token: await decryptGitHubSecret(row.access_token_enc, env.SESSION_SECRET), row };
+  }
+  if (!row.refresh_token_enc || (row.refresh_expires_at && Number(row.refresh_expires_at) <= now)) return null;
+  const refreshToken = await decryptGitHubSecret(row.refresh_token_enc, env.SESSION_SECRET);
+  const response = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { "Accept": "application/json", "Content-Type": "application/json" },
+    body: new URLSearchParams({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, grant_type: "refresh_token", refresh_token: refreshToken })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) return null;
+  const accessEnc = await encryptGitHubSecret(data.access_token, env.SESSION_SECRET);
+  const refreshEnc = data.refresh_token ? await encryptGitHubSecret(data.refresh_token, env.SESSION_SECRET) : row.refresh_token_enc;
+  const expiresAt = data.expires_in ? now + Number(data.expires_in) : null;
+  const refreshExpiresAt = data.refresh_token_expires_in ? now + Number(data.refresh_token_expires_in) : row.refresh_expires_at;
+  await db.prepare("UPDATE mina_github_connection SET access_token_enc = ?, refresh_token_enc = ?, token_expires_at = ?, refresh_expires_at = ?, updated_at = ? WHERE id = 1").bind(accessEnc, refreshEnc, expiresAt, refreshExpiresAt, now).run();
+  return { token: data.access_token, row: { ...row, access_token_enc: accessEnc, refresh_token_enc: refreshEnc, token_expires_at: expiresAt, refresh_expires_at: refreshExpiresAt } };
+}
+async function githubApiFetch(token, path) {
+  return fetch("https://api.github.com" + path, {
+    headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2026-03-10" }
+  });
+}
 async function verifySession(request, env) {
   try {
     if (!env.SESSION_SECRET || !env.MINA_DB) return false;
