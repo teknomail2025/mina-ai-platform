@@ -138,6 +138,98 @@ void main() {
       client.close();
     });
 
+    test('creates a Live voice token with recent Turkish conversation context', () async {
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/live-token');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['messages'], [
+          {'role': 'user', 'content': 'Merhaba Mina'},
+        ]);
+        return http.Response(
+          jsonEncode({
+            'token': 'ephemeral-live-token',
+            'model': 'models/gemini-3.8-live',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      final result = await client.createLiveToken(messages: [
+        {'role': 'user', 'content': 'Merhaba Mina'},
+      ]);
+      expect(result['token'], 'ephemeral-live-token');
+      client.close();
+    });
+
+    test('consumes Live voice minutes and preserves restricted moderation results', () async {
+      var moderationCalls = 0;
+      final httpClient = _FakeHttpClient((request) {
+        if (request.url.path == '/api/live-minute') {
+          expect(request.method, 'POST');
+          return http.Response(jsonEncode({'consumed': true}), 200,
+              headers: {'content-type': 'application/json'});
+        }
+        if (request.url.path == '/api/discipline/voice-check') {
+          moderationCalls++;
+          return http.Response(
+            jsonEncode({'restricted': true, 'error': 'Sesli erişim kısıtlandı.'}),
+            429,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        throw StateError('Unexpected route: \${request.url.path}');
+      });
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      final quota = await client.consumeLiveMinute();
+      final moderation = await client.checkVoiceText('Kullanıcının sesli mesajı');
+      expect(quota['consumed'], isTrue);
+      expect(moderation['restricted'], isTrue);
+      expect(moderationCalls, 1);
+      client.close();
+    });
+
+    test('fails closed when voice moderation is unavailable', () async {
+      final httpClient = _FakeHttpClient(
+        (_) => http.Response(jsonEncode({'error': 'unavailable'}), 503,
+            headers: {'content-type': 'application/json'}),
+      );
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(
+        client.checkVoiceText('Bu sesli mesajdır.'),
+        throwsA(isA<MinaApiException>()),
+      );
+      client.close();
+    });
+
+    test('rejects oversized Live voice context before requesting a token', () async {
+      final httpClient = _FakeHttpClient(
+        (_) => throw StateError('No request should be sent.'),
+      );
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(
+        client.createLiveToken(
+          messages: List.generate(9, (_) => {'role': 'user', 'content': 'x'}),
+        ),
+        throwsArgumentError,
+      );
+      expect(httpClient.requests, isEmpty);
+      client.close();
+    });
+
     test('requests image generation through the authenticated Turkish Mina API', () async {
       final imageBytes = [1, 2, 3, 4, 5];
       final httpClient = _FakeHttpClient((request) {
