@@ -379,6 +379,99 @@ void main() {
       client.close();
     });
 
+    test('creates a short-lived Live Voice token with authenticated chat context', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/live-token');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['messages'], [{'role': 'user', 'content': 'Önceki mesaj'}]);
+        return http.Response(
+          jsonEncode({'token': 'temporary-live-token', 'model': 'models/gemini-live'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      final result = await client.createLiveToken(
+        messages: [{'role': 'user', 'content': 'Önceki mesaj'}],
+      );
+      expect(result['token'], 'temporary-live-token');
+      expect(result['model'], 'models/gemini-live');
+      client.close();
+    });
+
+    test('rejects oversized Live Voice context before network access', () async {
+      final httpClient = _FakeHttpClient((_) => throw StateError('Unexpected request.'));
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(
+        client.createLiveToken(
+          messages: [{'role': 'user', 'content': 'x' * 1201}],
+        ),
+        throwsArgumentError,
+      );
+      await expectLater(
+        client.createLiveToken(
+          messages: List.generate(9, (index) => {'role': 'user', 'content': '$index'}),
+        ),
+        throwsArgumentError,
+      );
+      expect(httpClient.requests, isEmpty);
+      client.close();
+    });
+
+    test('consumes a Live Voice minute and fails closed on unverified moderation limits', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      var moderationCalls = 0;
+      final httpClient = _FakeHttpClient((request) {
+        if (request.url.path == '/api/live-minute') {
+          expect(request.method, 'POST');
+          expect(request.headers['authorization'], 'Bearer session-token');
+          return http.Response(
+            jsonEncode({'consumed': true}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/api/discipline/voice-check') {
+          moderationCalls++;
+          return http.Response(
+            jsonEncode({'error': 'Rate limit could not be verified.'}),
+            429,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        throw StateError('Unexpected route: ${request.url.path}');
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      final quota = await client.consumeLiveMinute();
+      expect(quota['consumed'], true);
+      await expectLater(
+        client.checkVoiceText('Merhaba Mina'),
+        throwsA(isA<MinaApiException>()),
+      );
+      expect(moderationCalls, 1);
+      client.close();
+    });
+
+    test('trusts only explicitly restricted moderation 429 responses', () async {
+      final httpClient = _FakeHttpClient((request) => http.Response(
+            jsonEncode({'restricted': true, 'error': 'Sesli iletişim kısıtlandı.'}),
+            429,
+            headers: {'content-type': 'application/json'},
+          ));
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      final result = await client.checkVoiceText('Kural ihlali içeren test');
+      expect(result['restricted'], true);
+      client.close();
+    });
+
     test('rejects empty or oversized chat history before network access', () async {
       final httpClient = _FakeHttpClient(
         (_) => throw StateError('No request should be sent.'),
