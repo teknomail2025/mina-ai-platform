@@ -12,6 +12,7 @@ import 'package:image_picker/image_picker.dart';
 import 'src/mina_api_client.dart';
 import 'src/mina_live_voice.dart' show MinaVoiceTurn;
 import 'src/mina_live_voice_panel.dart';
+import 'src/mina_notification_service.dart';
 import 'src/secure_token_store.dart';
 
 void main() {
@@ -414,16 +415,23 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
   bool _workspaceReady = false;
   bool _workspaceConflict = false;
   Future<void> _workspaceSaveQueue = Future<void>.value();
+  MinaNotificationService? _notificationService;
+  bool _notificationConfigured = false;
+  bool _notificationEnabled = false;
+  bool _notificationReady = false;
+  bool _notificationBusy = false;
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadWorkspace());
+    unawaited(_initializeNotifications());
     if (Platform.isAndroid) unawaited(_recoverLostImage());
   }
 
   @override
   void dispose() {
+    unawaited(_notificationService?.dispose() ?? Future<void>.value());
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -439,6 +447,75 @@ unawaited(_scrollController.animateTo(
       ));
     });
   }
+  Future<void> _initializeNotifications() async {
+    final service = await MinaNotificationService.create(
+      apiClient: widget.apiClient,
+    );
+    if (!mounted) {
+      await service.dispose();
+      return;
+    }
+    setState(() {
+      _notificationService = service;
+      _notificationConfigured = service.isConfigured;
+      _notificationEnabled = service.isEnabled;
+      _notificationReady = true;
+    });
+  }
+
+  Future<void> _toggleNotifications() async {
+    if (_notificationBusy) return;
+    final service = _notificationService;
+    if (!_notificationReady || service == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bildirim hizmeti hazırlanıyor.')),
+      );
+      return;
+    }
+    if (!_notificationConfigured) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Anlık bildirimler şu anda Android için kullanılabilir. Firebase uygulama ayarları henüz yapılandırılmamış.')),
+      );
+      return;
+    }
+    setState(() => _notificationBusy = true);
+    try {
+      if (_notificationEnabled) {
+        await service.disable();
+        if (mounted) {
+          setState(() => _notificationEnabled = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Mina bildirimleri kapatıldı.')),
+          );
+        }
+      } else {
+        final enabled = await service.enable();
+        if (mounted) {
+          setState(() => _notificationEnabled = enabled);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(enabled
+                ? 'Mina bildirimleri açıldı.'
+                : 'Bildirim izni verilmedi. Android ayarlarından izin verebilirsin.')),
+          );
+        }
+      }
+    } on MinaApiException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message)),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bildirim ayarı tamamlanamadı. Daha sonra tekrar dene.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _notificationBusy = false);
+    }
+  }
+
   Future<void> _loadWorkspace() async {
     if (mounted && !_workspaceLoading) setState(() => _workspaceLoading = true);
     try {
@@ -985,6 +1062,14 @@ unawaited(_scrollController.animateTo(
             tooltip: 'Yeni sohbet',
             onPressed: _sending || _workspaceLoading ? null : () => _createConversation(),
             icon: const Icon(Icons.add_comment_outlined),
+          ),
+          IconButton(
+            key: const Key('chat.notifications'),
+            tooltip: _notificationEnabled ? 'Bildirimleri kapat' : 'Bildirimleri aç',
+            onPressed: _notificationBusy ? null : _toggleNotifications,
+            icon: Icon(_notificationEnabled
+                ? Icons.notifications_active_outlined
+                : Icons.notifications_none_outlined),
           ),
           IconButton(
             key: const Key('chat.logout'),
