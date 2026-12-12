@@ -24,6 +24,13 @@ test("GitHub App deployment docs require the exact callback and fine-grained rep
   assert.match(deploymentDocs, /AES-GCM encryption at rest/);
 });
 
+test("Firebase push deployment requires a server-side service account secret", () => {
+  assert.match(deploymentDocs, /FCM_SERVICE_ACCOUNT_JSON/);
+  assert.match(deploymentDocs, /Firebase Cloud Messaging API Admin/);
+  assert.match(deploymentDocs, /generic.*notice|generic.*notice/i);
+  assert.match(deploymentDocs, /encrypted at rest/i);
+});
+
 test("Hugging Face deployment docs require a server-side Inference Providers token", () => {
   assert.match(deploymentDocs, /HF_TOKEN.*Make calls to Inference Providers/);
   assert.match(deploymentDocs, /HF_MODEL/);
