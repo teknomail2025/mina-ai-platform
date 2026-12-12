@@ -633,8 +633,8 @@ unawaited(_scrollController.animateTo(
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Mina AI', style: TextStyle(fontWeight: FontWeight.w700)),
-                Text('@' + widget.username + ' · Türkçe sohbet', style: TextStyle(fontSize: 11)),
+                const Text('Mina AI', style: TextStyle(fontWeight: FontWeight.w700)),
+                Text('@' + widget.username + ' · Türkçe sohbet', style: const TextStyle(fontSize: 11)),
               ],
             ),
           ],
