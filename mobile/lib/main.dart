@@ -890,9 +890,9 @@ unawaited(_scrollController.animateTo(
                               textCapitalization: TextCapitalization.sentences,
                               textInputAction: TextInputAction.send,
                               onSubmitted: (_) => unawaited(_send()),
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 hintText: _imageMode ? 'Üretilecek görseli tarif et…' : 'Mina’ya mesaj yaz…',
-                                contentPadding: EdgeInsets.symmetric(
+                                contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 18,
                                   vertical: 14,
                                 ),
