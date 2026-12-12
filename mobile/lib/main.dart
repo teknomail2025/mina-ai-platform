@@ -609,6 +609,10 @@ unawaited(_scrollController.animateTo(
         _workspaceVersion = result['version'] as int;
         _workspaceData = snapshot;
       } on MinaApiException catch (error) {
+        if (error.statusCode == 401) {
+          await widget.onLogout();
+          return;
+        }
         if (error.statusCode == 409 && mounted) {
           setState(() => _workspaceConflict = true);
         }
