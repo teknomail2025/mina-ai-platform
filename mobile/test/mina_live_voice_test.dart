@@ -137,6 +137,39 @@ void main() {
     await pumpEventQueue();
   });
 
+  test('Live Voice stops if captured speech cannot be transcribed for moderation', () async {
+    final httpClient = _FakeHttpClient((request) {
+      if (request.url.path == '/api/live-token') return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      if (request.url.path == '/api/live-minute') return _json({'consumed': true});
+      throw StateError('Unexpected route: ${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: _FakeTokenStore()..token = 'session-token',
+      httpClient: httpClient,
+    );
+    final socket = _FakeVoiceSocket();
+    final capture = _FakeVoiceCapture();
+    final controller = MinaLiveVoiceController(
+      apiClient: api,
+      socketConnector: _FakeVoiceConnector(socket),
+      capture: capture,
+      output: _FakeVoiceOutput(),
+    );
+    await controller.start();
+    socket.emit({'setupComplete': {}});
+    await pumpEventQueue();
+    capture.emit(Uint8List.fromList([1, 2, 3, 4]));
+    socket.emit({'serverContent': {'turnComplete': true, 'outputTranscription': {'text': 'Merhaba'}}});
+    await pumpEventQueue();
+
+    expect(controller.isActive, isFalse);
+    expect(controller.status, contains('güvenlik kontrolü'));
+    expect(capture.stopCount, greaterThan(0));
+    controller.dispose();
+    api.close();
+    await pumpEventQueue();
+  });
+
   test('Live voice fails closed when transcript moderation is unavailable', () async {
     final httpClient = _FakeHttpClient((request) {
       if (request.url.path == '/api/live-token') {
@@ -341,6 +374,9 @@ class _FakeVoiceCapture implements MinaVoiceCapture {
     streamController = StreamController<Uint8List>.broadcast();
     return streamController!.stream;
   }
+
+  @override
+  void emit(Uint8List bytes) => streamController?.add(bytes);
 
   @override
   Future<void> pause() async => pauseCount++;
