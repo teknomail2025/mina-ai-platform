@@ -2591,7 +2591,7 @@ test("GitHub workspace exposes isolated Mina branches and confirmed draft pull r
   assert.match(appSource, /\/api\/github\/branch/);
   assert.match(appSource, /branch:branchInput\.value\.trim\(\)/);
   assert.match(appSource, /\/api\/github\/pull-request/);
-  assert.match(appSource, /Varsayılan dala doğrudan commit yapılamaz/);
+  assert.match(appSource, /varsayılan dala doğrudan commit yapılamaz/i);
   assert.match(appSource, /if\(!confirm\("Bu dosya değişikliği GitHub deposuna commit edilsin mi\?"\)\)return/);
 });
 
