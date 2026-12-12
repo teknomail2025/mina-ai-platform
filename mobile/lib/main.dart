@@ -395,7 +395,7 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
   final List<_ChatMessage> _messages = [
     const _ChatMessage(
       role: 'assistant',
-      content: 'Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?',
+      content: 'Merhaba Baba! Sana nasıl yardımcı olayım?',
     ),
   ];
   bool _sending = false;
@@ -512,7 +512,7 @@ unawaited(_scrollController.animateTo(
     if (result.isEmpty) {
       result.add(const _ChatMessage(
         role: 'assistant',
-        content: 'Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?',
+        content: 'Merhaba Baba! Sana nasıl yardımcı olayım?',
       ));
     }
     return result;
@@ -542,7 +542,7 @@ unawaited(_scrollController.animateTo(
       'messages': [
         {
           'role': 'assistant',
-          'content': 'Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?',
+          'content': 'Merhaba Baba! Sana nasıl yardımcı olayım?',
         }
       ],
       'createdAt': now,
