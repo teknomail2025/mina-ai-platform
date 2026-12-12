@@ -126,6 +126,10 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
   Future<void> _logout() async {
     if (_busy) return;
     setState(() => _busy = true);
+    if (_speechInitialized) {
+      await _speech.stop();
+      _listening = false;
+    }
     try {
       await _api.logout();
     } catch (_) {
