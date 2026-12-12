@@ -1948,6 +1948,73 @@ test("every self-healing route requires a valid administrator session", async ()
 });
 
 
+test("Hugging Face chat uses the Inference Providers router with Mina system and conversation context", async () => {
+  const { worker, providerRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    method: "POST",
+    token: login.data.token,
+    env: { ...env, HF_TOKEN: "test-huggingface-token", HF_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash" },
+    body: {
+      provider: "huggingface",
+      language: "tr",
+      messages: [
+        { role: "user", content: "Önceki soru" },
+        { role: "assistant", content: "Önceki yanıt" },
+        { role: "user", content: "Bana Türkçe cevap ver." }
+      ]
+    }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.provider, "Hugging Face");
+  assert.equal(result.data.choices[0].message.content, "Hugging Face test yanıtı");
+  assert.equal(providerRequests.length, 1);
+  const request = providerRequests[0];
+  assert.equal(request.url, "https://router.huggingface.co/v1/chat/completions");
+  assert.equal(request.headers.Authorization, "Bearer test-huggingface-token");
+  assert.equal(request.payload.model, "deepseek-ai/DeepSeek-V4.1-Flash");
+  assert.equal(request.payload.messages[0].role, "system");
+  assert.match(request.payload.messages[0].content, /Ana dilin Türkçedir/);
+  assert.deepEqual(request.payload.messages.slice(1).map(message => message.role), ["user", "assistant", "user"]);
+  assert.match(request.payload.messages[2].content, /Önceki yanıt/);
+});
+
+test("Hugging Face advanced model can be configured independently", async () => {
+  const { worker, providerRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    method: "POST",
+    token: login.data.token,
+    env: { ...env, HF_TOKEN: "test-huggingface-token", HF_MODEL: "default/model", HF_ADVANCED_MODEL: "advanced/model" },
+    body: { provider: "huggingface", model: "advanced", messages: [{ role: "user", content: "Zor bir konuyu çöz." }] }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(providerRequests[0].payload.model, "advanced/model");
+});
+
+test("Hugging Face provider readiness reflects token configuration and support", async () => {
+  const { worker } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const missing = await call(worker, "/api/providers", { token: login.data.token });
+  assert.equal(missing.status, 200);
+  assert.equal(missing.data.supported.huggingface, true);
+  assert.equal(missing.data.configured.huggingface, false);
+  const configured = await call(worker, "/api/providers", {
+    token: login.data.token,
+    env: { ...env, HF_TOKEN: "test-huggingface-token" }
+  });
+  assert.equal(configured.data.configured.huggingface, true);
+});
+
 test("chat provider errors never expose raw upstream diagnostics", async () => {
   const secret = "private-upstream-key-should-never-leak";
   const { worker } = createWorker(
