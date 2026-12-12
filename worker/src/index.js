@@ -580,7 +580,7 @@ export default {
   }
   if(url.pathname==="/api/health"&&request.method==="GET"){let databaseReady=false;if(env.MINA_DB){try{const probe=await env.MINA_DB.prepare("SELECT 1 AS ok").first();databaseReady=Number(probe?.ok)===1;}catch{databaseReady=false;}}return json({ok:databaseReady,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET&&databaseReady),memoryConfigured:databaseReady,databaseReady,fileStorageConfigured:!!env.MINA_FILES},databaseReady?200:503,cors);}
   if(url.pathname==="/api/github/oauth/callback"&&request.method==="GET"){
-    if(!env.MINA_DB||!env.SESSION_SECRET||!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET)return githubFrontendRedirect(env,"not-configured");
+    if(!env.MINA_DB||!env.SESSION_SECRET||!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET||!env.GITHUB_REDIRECT_URI)return githubFrontendRedirect(env,"not-configured");
     const state=url.searchParams.get("state")||"",code=url.searchParams.get("code")||"";
     if(url.searchParams.has("error"))return githubFrontendRedirect(env,"cancelled");
     if(!/^[A-Za-z0-9_-]{40,100}$/.test(state)||!/^[A-Za-z0-9_-]{10,200}$/.test(code))return githubFrontendRedirect(env,"invalid");
@@ -590,7 +590,7 @@ export default {
       const stateRow=await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE state_hash = ? RETURNING user_id, verifier_cipher, expires_at").bind(stateHash).first();
       if(!stateRow||Number(stateRow.expires_at)<=Math.floor(Date.now()/1000))return githubFrontendRedirect(env,"expired");
       const verifierData=await decryptGitHubCredentials(stateRow.verifier_cipher,env.SESSION_SECRET);
-      const redirectUri=env.GITHUB_REDIRECT_URI||new URL("/api/github/oauth/callback",request.url).toString();
+      const redirectUri=env.GITHUB_REDIRECT_URI;
       const tokenResponse=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:redirectUri,code_verifier:verifierData.verifier})});
       const tokenData=await tokenResponse.json().catch(()=>({}));
       if(!tokenResponse.ok||!tokenData.access_token)return githubFrontendRedirect(env,"token-error");
@@ -835,7 +835,7 @@ export default {
   }
   if(url.pathname==="/api/github/status"&&request.method==="GET") return json({connected:!!env.GITHUB_TOKEN,message:env.GITHUB_TOKEN?"GitHub sunucu anahtarı tanımlı.":"GitHub OAuth/anahtar bağlantısı henüz kurulmadı."},200,cors);
   if(url.pathname==="/api/github/oauth/start"&&request.method==="POST"){
-    if(!env.MINA_DB||!env.SESSION_SECRET||!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET)return json({error:"GitHub App bağlantısı henüz yapılandırılmadı. Client ID, Client Secret ve callback URL sunucuya eklenmeli."},503,cors);
+    if(!env.MINA_DB||!env.SESSION_SECRET||!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET||!env.GITHUB_REDIRECT_URI)return json({error:"GitHub App bağlantısı henüz yapılandırılmadı. Client ID, Client Secret ve callback URL sunucuya eklenmeli."},503,cors);
     const redirectUri=env.GITHUB_REDIRECT_URI||new URL("/api/github/oauth/callback",request.url).toString();
     let callback;
     try{callback=new URL(redirectUri);if(callback.protocol!=="https:"||callback.pathname!=="/api/github/oauth/callback"||callback.search||callback.hash)throw new Error("invalid");}
@@ -863,7 +863,7 @@ export default {
     try{
       await ensureGitHubOAuthSchema(env.MINA_DB);
       const connection=await getGitHubConnection(env.MINA_DB,String(env.ADMIN_USERNAME||"admin"),env.SESSION_SECRET);
-      return json({connected:!!connection,configured:!!(env.GITHUB_CLIENT_ID&&env.GITHUB_CLIENT_SECRET),account:connection?.row.github_login||null,expiresAt:connection?.row.expires_at?Number(connection.row.expires_at):null},200,{...cors,"Cache-Control":"no-store"});
+      return json({connected:!!connection,configured:!!(env.GITHUB_CLIENT_ID&&env.GITHUB_CLIENT_SECRET&&env.GITHUB_REDIRECT_URI),account:connection?.row.github_login||null,expiresAt:connection?.row.expires_at?Number(connection.row.expires_at):null},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({connected:false,configured:false,error:"GitHub bağlantı durumu okunamadı."},503,cors);}
   }
   if(url.pathname==="/api/github/repos"&&request.method==="GET"){
