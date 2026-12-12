@@ -184,6 +184,69 @@ class MinaApiClient {
     return data;
   }
 
+  Future<Map<String, dynamic>> createLiveToken({
+    required List<Map<String, String>> messages,
+  }) async {
+    if (messages.length > 8 ||
+        messages.any((message) =>
+            !['user', 'assistant'].contains(message['role']) ||
+            (message['content'] ?? '').length > 1200)) {
+      throw ArgumentError.value(messages, 'messages', 'Live voice context must contain up to 8 short turns.');
+    }
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/live-token'),
+      headers: headers,
+      body: jsonEncode({'messages': messages}),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        data['token'] is! String ||
+        (data['token'] as String).isEmpty) {
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> consumeLiveMinute() async {
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/live-minute'),
+      headers: headers,
+      body: jsonEncode({}),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> checkVoiceText(String text) async {
+    final value = text.trim();
+    if (value.isEmpty || value.length > 2000) {
+      throw ArgumentError.value(text, 'text', 'Voice text must be 1 to 2000 characters.');
+    }
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/discipline/voice-check'),
+      headers: headers,
+      body: jsonEncode({'text': value}),
+    );
+    final data = _decode(response);
+    if (response.statusCode == 429 && data['restricted'] == true) {
+      return data;
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
   Future<Map<String, dynamic>> generateImage({
     required String prompt,
   }) async {
