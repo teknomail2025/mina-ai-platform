@@ -398,6 +398,12 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
   MinaChatAttachment? _attachment;
 
   @override
+  void initState() {
+    super.initState();
+    if (Platform.isAndroid) unawaited(_recoverLostImage());
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     _scrollController.dispose();
@@ -505,6 +511,39 @@ unawaited(_scrollController.animateTo(
     }
   }
 
+  Future<void> _recoverLostImage() async {
+    try {
+      final lost = await ImagePicker().retrieveLostData();
+      if (lost.isEmpty || lost.files == null || lost.files!.isEmpty) return;
+      await _acceptImage(lost.files!.first);
+    } catch (_) {
+      // A picker recovery failure must not block the chat screen.
+    }
+  }
+
+  Future<void> _acceptImage(XFile file) async {
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
+      throw Exception('Resim boş veya 8 MB sınırını aşıyor.');
+    }
+    final extension = file.name.split('.').last.toLowerCase();
+    final mimeType = switch (extension) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      _ => '',
+    };
+    if (mimeType.isEmpty) {
+      throw Exception('Yalnızca JPG, PNG veya WEBP resimleri destekleniyor.');
+    }
+    if (!mounted) return;
+    setState(() => _attachment = MinaChatAttachment(
+          name: file.name,
+          mimeType: mimeType,
+          bytes: bytes,
+        ));
+  }
+
   Future<void> _pickImage(ImageSource source) async {
     setState(() => _pickingAttachment = true);
     try {
@@ -514,26 +553,7 @@ unawaited(_scrollController.animateTo(
         imageQuality: 85,
       );
       if (file == null) return;
-      final bytes = await file.readAsBytes();
-      if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
-        throw Exception('Resim boş veya 8 MB sınırını aşıyor.');
-      }
-      final extension = file.name.split('.').last.toLowerCase();
-      final mimeType = switch (extension) {
-        'jpg' || 'jpeg' => 'image/jpeg',
-        'png' => 'image/png',
-        'webp' => 'image/webp',
-        _ => '',
-      };
-      if (mimeType.isEmpty) {
-        throw Exception('Yalnızca JPG, PNG veya WEBP resimleri destekleniyor.');
-      }
-      if (!mounted) return;
-      setState(() => _attachment = MinaChatAttachment(
-            name: file.name,
-            mimeType: mimeType,
-            bytes: bytes,
-          ));
+      await _acceptImage(file);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
