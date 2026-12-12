@@ -32,9 +32,9 @@ test("voice moderation preserves every completed utterance and checks them in or
       const payload = JSON.parse(options.body);
       moderationRequests.push(payload.text);
       if (moderationRequests.length === 1) {
-        return new Promise(resolve => { firstModerationResolve = () => resolve({ status: 200, json: async () => ({ ok: true }) }); });
+        return new Promise(resolve => { firstModerationResolve = () => resolve({ ok: true, status: 200, json: async () => ({ ok: true }) }); });
       }
-      return { status: 200, json: async () => ({ ok: true }) };
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
     }
     throw new Error("Unexpected fetch: " + url);
   };
