@@ -1486,7 +1486,7 @@ test("live voice token endpoint requires an authenticated session and creates a 
   const result = await call(worker, "/api/live-token", { token: login.data.token, method: "POST" });
   assert.equal(result.status, 200);
   assert.equal(result.data.token, "authTokens/test-ephemeral-token");
-  assert.equal(result.data.model, "models/gemini-4-live");
+  assert.equal(result.data.model, "models/gemini-3.8-live");
   assert.equal(liveTokenRequests.length, 1);
   assert.equal(liveTokenRequests[0].headers["x-goog-api-key"], env.GEMINI_API_KEY);
   assert.equal(liveTokenRequests[0].url, "https://generativelanguage.googleapis.com/v1beta/auth_tokens");
@@ -1494,7 +1494,7 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.ok(liveTokenRequests[0].payload.expireTime);
   assert.ok(liveTokenRequests[0].payload.newSessionExpireTime);
   const constraints = liveTokenRequests[0].payload.bidiGenerateContentSetup;
-  assert.equal(constraints.model, "models/gemini-4-live");
+  assert.equal(constraints.model, "models/gemini-3.8-live");
   const setup = constraints;
   assert.deepEqual(setup.generationConfig.responseModalities, ["AUDIO"]);
   assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Aoede");
@@ -1611,9 +1611,9 @@ test("Preview and production Wrangler configs use the tested Gemini Live model",
   const preview = fs.readFileSync(path.join(workerDir, "wrangler.toml"), "utf8");
   const production = fs.readFileSync(path.join(workerDir, "wrangler.production.toml"), "utf8");
   const root = fs.readFileSync(path.join(workerDir, "..", "wrangler.toml"), "utf8");
-  assert.match(preview, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
-  assert.match(production, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
-  assert.match(root, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
+  assert.match(preview, /^GEMINI_LIVE_MODEL = "gemini-3.8-live"$/m);
+  assert.match(production, /^GEMINI_LIVE_MODEL = "gemini-3.8-live"$/m);
+  assert.match(root, /^GEMINI_LIVE_MODEL = "gemini-3.8-live"$/m);
 });
 
 test("Wrangler declares isolated Worker Preview settings", () => {
@@ -2029,11 +2029,11 @@ test("live voice token is administrator-only and issues a one-use short-lived to
   });
   assert.equal(result.status, 200);
   assert.equal(result.data.token, "authTokens/test-ephemeral-token");
-  assert.equal(result.data.model, "models/gemini-4-live");
+  assert.equal(result.data.model, "models/gemini-3.8-live");
   assert.equal(liveTokenRequests.length, 1);
   const payload = liveTokenRequests[0].payload;
   assert.equal(payload.uses, 1, "ephemeral voice token must be single-use");
-  assert.equal(payload.bidiGenerateContentSetup.model, "models/gemini-4-live");
+  assert.equal(payload.bidiGenerateContentSetup.model, "models/gemini-3.8-live");
   assert.deepEqual(payload.bidiGenerateContentSetup.generationConfig.responseModalities, ["AUDIO"]);
   assert.ok(payload.bidiGenerateContentSetup.sessionResumption);
   assert.ok(Date.parse(payload.expireTime) > Date.now());
