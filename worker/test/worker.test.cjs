@@ -269,6 +269,7 @@ test("production deployment workflows require explicit main-branch dispatch", ()
   assert.match(pagesWorkflow, /^on:\s*\n\s+workflow_dispatch:\s*$/m);
   assert.doesNotMatch(pagesWorkflow, /^\s+push:/m);
   assert.match(pagesWorkflow, /if:\s*github\.ref == 'refs\/heads\/main'/);
+  assert.match(pagesWorkflow, /cancel-in-progress:\s*false/);
 });
 
 test("health endpoint fails closed when the D1 database is unavailable", async () => {
