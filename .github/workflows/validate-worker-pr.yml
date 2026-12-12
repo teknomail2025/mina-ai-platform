@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "worker/**"
+      - "wrangler.toml"
       - "mobile/**"
       - ".github/workflows/validate-worker-pr.yml"
       - ".github/workflows/deploy-worker.yml"
@@ -46,6 +47,7 @@ jobs:
         run: |
           npx wrangler deploy --dry-run --config wrangler.production.toml
           npx wrangler deploy --dry-run --config wrangler.toml
+          npx wrangler deploy --dry-run --config ../wrangler.toml
 
   mobile-validation:
     name: Flutter authentication client tests
