@@ -128,6 +128,7 @@ class MinaApiClient {
     );
     final data = _decode(response);
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
       throw MinaApiException(response.statusCode, _safeMessage(data['error']));
     }
     final choices = data['choices'];
