@@ -45,7 +45,6 @@ Worker üzerinde aşağıdaki gizli değişkenler gerekir:
 
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
-- `HF_TOKEN` (Hugging Face sohbet yolu henüz etkin değildir)
 - `GITHUB_TOKEN` (OAuth ve depo işlemleri henüz tamamlanmamıştır)
 
 Anahtarları HTML/JS dosyalarına, GitHub deposuna veya tarayıcı localStorage alanına koymayın. Anahtarları sohbet mesajı olarak da göndermeyin.
