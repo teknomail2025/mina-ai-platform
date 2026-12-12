@@ -12,6 +12,14 @@ const previewMigrationConfig = fs.readFileSync(path.join(root, "worker/wrangler.
 const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy-worker.yml"), "utf8");
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
+const deploymentDocs = fs.readFileSync(path.join(root, "worker/DEPLOYMENT.md"), "utf8");
+
+test("Hugging Face deployment docs require a server-side Inference Providers token", () => {
+  assert.match(deploymentDocs, /HF_TOKEN.*Make calls to Inference Providers/);
+  assert.match(deploymentDocs, /HF_MODEL/);
+  assert.match(deploymentDocs, /HF_ADVANCED_MODEL/);
+  assert.match(deploymentDocs, /stored only as a Cloudflare Worker Secret/i);
+});
 
 test("repository-root Wrangler config is Preview-only and matches Cloudflare Build service", () => {
   assert.match(rootPreview, /^name = "mina-ai-platform"$/m);
