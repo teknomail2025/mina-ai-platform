@@ -2101,7 +2101,7 @@ test("GitHub writes are restricted to Mina branches and require explicit create 
   assert.equal(created.data.commit.sha, "commit-test-sha");
   const update = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/test-branch", path: "src/new.txt", content: "Güncellendi", sha: "current-sha", message: "Update file" } });
   assert.equal(update.status, 200);
-  assert.equal(githubFileStore.size, 2);
+  assert.equal(githubFileStore.size, 1);
 });
 
 test("GitHub creates only Mina-namespaced branches and draft pull requests to the default branch", async () => {
