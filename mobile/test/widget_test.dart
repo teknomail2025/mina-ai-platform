@@ -20,6 +20,7 @@ void main() {
 
   testWidgets('Turkish login opens the Mina chat and sends a message', (tester) async {
     final tokenStore = _FakeTokenStore();
+    final workspaceWrites = <Map<String, dynamic>>[];
     final client = _FakeHttpClient((request) {
       if (request.url.path == '/api/auth/login') {
         final body = jsonDecode((request as http.Request).body) as Map;
@@ -50,7 +51,8 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
-        final body = jsonDecode((request as http.Request).body) as Map;
+        final body = jsonDecode((request as http.Request).body) as Map<String, dynamic>;
+        workspaceWrites.add(body);
         return http.Response(
           jsonEncode({'saved': true, 'version': (body['version'] as int) + 1}),
           200,
@@ -101,6 +103,12 @@ void main() {
 
     expect(find.text('Merhaba Mina'), findsOneWidget);
     expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsOneWidget);
+    expect(workspaceWrites, isNotEmpty);
+    final savedMessages = (workspaceWrites.last['data']['conversations'] as List)
+        .cast<Map>()
+        .first['messages'] as List;
+    expect(savedMessages.any((message) => message['content'] == 'Merhaba Mina'), isTrue);
+    expect(savedMessages.any((message) => message['content'] == 'Merhaba Baba! Sana nasıl yardımcı olayım?'), isTrue);
   });
 
   testWidgets('restores an existing secure session without showing login', (tester) async {
