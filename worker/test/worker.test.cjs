@@ -2261,3 +2261,27 @@ test("failed image generation refunds its daily quota and records a self-healing
   assert.match(incidents[0].message, /HTTP 503/);
   assert.doesNotMatch(incidents[0].message, /private image provider diagnostic|test-gemini-key/);
 });
+
+
+test("Mina uses Turkish as her native and default response language", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  const i18nSource = fs.readFileSync(path.join(workerDir, "..", "i18n.js"), "utf8");
+  assert.match(workerSource, /DİL VE ANADİL: Ana dilin Türkçedir/);
+  assert.doesNotMatch(workerSource, /Dil tercihi otomatikse son kullanıcı mesajının dilinde yanıt ver/);
+  assert.match(workerSource, /const language=\["tr","en"\]\.includes\(body\.language\)\?body\.language:"tr"/);
+  assert.match(workerSource, /Varsayılan ve ana yanıt dilin Türkçedir/);
+  assert.match(workerSource, /Kullanıcı yalnızca başka bir dilde yazdı diye dil değiştirme/);
+  assert.match(workerSource, /Kullanıcı açıkça başka bir dilde yanıt vermeni veya konuşmanı isterse/);
+  assert.match(appSource, /let minaLanguage = "tr"/);
+  assert.match(appSource, /minaLanguage=prefs\.language==="en"\?"en":"tr"/);
+  assert.match(appSource, /option value="tr">Türkçe \(ana dil\)/);
+  assert.doesNotMatch(appSource, /option value="auto">Otomatik algıla/);
+  assert.match(appSource, /minaLanguage=\["tr","en"\]\.includes\(e\.target\.value\)\?e\.target\.value:"tr"/);
+  assert.match(i18nSource, /Turkish is Mina’s native language/);
+});
+
+test("legacy automatic language preference is migrated to Turkish", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  assert.match(appSource, /prefs\.language==="auto"/);
+  assert.match(appSource, /minaLanguage=prefs\.language==="en"\?"en":"tr"/);
+});
