@@ -253,3 +253,76 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   assert.equal(element("liveVoiceStatus").textContent, "Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.");
   assert.equal(element("liveVoice").hidden, false, "keep the panel visible so the user can read the safety error");
 });
+
+
+test("a stale moderation response from a closed voice session cannot close its replacement", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "..", "voice.js"), "utf8");
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      id, hidden: true, disabled: false, textContent: "", text: "", dataset: {},
+      handlers: {}, addEventListener(name, callback) { (this.handlers[name] ||= []).push(callback); }
+    });
+    return elements.get(id);
+  };
+  const sockets = [];
+  const tracks = [];
+  let moderationCalls = 0;
+  let resolveOldModeration;
+  const fetch = async url => {
+    if (String(url).endsWith("/api/live-token")) return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-live" }) };
+    if (String(url).endsWith("/api/live-minute")) return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    if (String(url).endsWith("/api/discipline/voice-check")) {
+      moderationCalls++;
+      if (moderationCalls === 1) return new Promise(resolve => { resolveOldModeration = () => resolve({ ok: false, status: 429, json: async () => ({ restricted: true, error: "old-session restriction" }) }); });
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    throw new Error("Unexpected fetch: " + url);
+  };
+  class FakeWebSocket {
+    static OPEN = 1;
+    constructor() { this.readyState = 1; this.sent = []; sockets.push(this); }
+    send(value) { this.sent.push(value); }
+    close() { this.readyState = 3; this.onclose?.({ code: 1000 }); }
+  }
+  class FakeAudioContext {
+    constructor() { this.sampleRate = 48000; this.currentTime = 0; this.destination = {}; }
+    async resume() {}
+    async close() {}
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
+    createGain() { return { gain: { value: 0 }, connect() {}, disconnect() {} }; }
+  }
+  const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
+  const document = { getElementById: element };
+  const navigator = { mediaDevices: { getUserMedia: async () => {
+    const track = { enabled: true, stopped: false, stop() { this.stopped = true; } };
+    tracks.push(track);
+    return { getTracks: () => [track], getAudioTracks: () => [track] };
+  } } };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  vm.runInNewContext(source, context, { filename: "voice.js" });
+  const click = id => element(id).handlers.click.forEach(handler => handler());
+  click("voiceModeBtn");
+  for (let i = 0; i < 30 && sockets.length < 1; i++) await new Promise(resolve => setImmediate(resolve));
+  sockets[0].onopen();
+  sockets[0].onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+  sockets[0].onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "İlk oturum" }, turnComplete: true } }) });
+  for (let i = 0; i < 30 && moderationCalls < 1; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(moderationCalls, 1, "the first session must have a pending moderation request");
+  await Promise.all(element("liveVoiceClose").handlers.click.map(handler => handler()));
+  click("voiceModeBtn");
+  for (let i = 0; i < 30 && sockets.length < 2; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2, "a replacement session must connect");
+  sockets[1].onopen();
+  sockets[1].onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+  sockets[1].onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Yeni oturum" }, turnComplete: true } }) });
+  for (let i = 0; i < 30 && moderationCalls < 2; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(moderationCalls, 2, "the replacement session must run its own moderation request");
+  resolveOldModeration();
+  for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets[1].readyState, 1, "a late restriction response from the old session must not close the replacement socket");
+  assert.equal(tracks[1].stopped, false, "the replacement microphone must remain active");
+  assert.equal(element("liveVoiceStatus").textContent, "Seni dinliyorum…", "the old restriction must not overwrite the replacement session status");
+  await Promise.all(element("liveVoiceClose").handlers.click.map(handler => handler()));
+});
