@@ -364,10 +364,13 @@ async function recordFailedLogin(db, ipHash, now) {
   ).bind(ipHash, now, now, now - 900, now - 900).first();
   return Math.max(0, Number(row?.attempts) || 1);
 }
+let githubSchemaReady = false;
 async function ensureGitHubSchema(db) {
+  if (githubSchemaReady) return;
   await db.prepare("CREATE TABLE IF NOT EXISTS mina_github_oauth_states (state_hash TEXT PRIMARY KEY, verifier_enc TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_github_oauth_states_expiry ON mina_github_oauth_states(expires_at)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS mina_github_connection (id INTEGER PRIMARY KEY CHECK (id = 1), access_token_enc TEXT NOT NULL, refresh_token_enc TEXT, token_expires_at INTEGER, refresh_expires_at INTEGER, github_user TEXT NOT NULL, github_user_id INTEGER NOT NULL, scopes TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)").run();
+  githubSchemaReady = true;
 }
 async function githubEncryptionKey(secret) {
   const material = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("mina-github-token-encryption-v1:" + secret));
@@ -421,7 +424,13 @@ async function getGitHubAccessToken(env, db) {
     body: new URLSearchParams({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, grant_type: "refresh_token", refresh_token: refreshToken })
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.access_token) return null;
+  if (!response.ok || !data.access_token) {
+    const latest = await getGitHubConnection(db);
+    if (latest?.access_token_enc && Number(latest.token_expires_at) > now + 60 && latest.access_token_enc !== row.access_token_enc) {
+      return { token: await decryptGitHubSecret(latest.access_token_enc, env.SESSION_SECRET), row: latest };
+    }
+    return null;
+  }
   const accessEnc = await encryptGitHubSecret(data.access_token, env.SESSION_SECRET);
   const refreshEnc = data.refresh_token ? await encryptGitHubSecret(data.refresh_token, env.SESSION_SECRET) : row.refresh_token_enc;
   const expiresAt = data.expires_in ? now + Number(data.expires_in) : null;
@@ -883,7 +892,8 @@ export default {
       let revoked=false;
       if(row?.access_token_enc&&env.GITHUB_CLIENT_ID&&env.GITHUB_CLIENT_SECRET&&env.SESSION_SECRET){
         try{
-          const token=await decryptGitHubSecret(row.access_token_enc,env.SESSION_SECRET);
+          const current=await getGitHubAccessToken(env,env.MINA_DB);
+          const token=current?.token||await decryptGitHubSecret(row.access_token_enc,env.SESSION_SECRET);
           const credentials=btoa(env.GITHUB_CLIENT_ID+":"+env.GITHUB_CLIENT_SECRET);
           const response=await fetch("https://api.github.com/applications/"+encodeURIComponent(env.GITHUB_CLIENT_ID)+"/grant",{method:"DELETE",headers:{"Accept":"application/vnd.github+json","Authorization":"Basic "+credentials,"Content-Type":"application/json","X-GitHub-Api-Version":"2026-03-10"},body:JSON.stringify({access_token:token})});
           revoked=response.status===204;
