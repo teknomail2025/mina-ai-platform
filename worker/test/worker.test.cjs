@@ -540,7 +540,7 @@ test("GitHub App access tokens refresh server-side before repository requests", 
   githubConnectionStore.row.token_expires_at = Math.floor(Date.now() / 1000) - 5;
   const result = await call(worker, "/api/github/repos", { token: login.data.token, env: githubEnv });
   assert.equal(result.status, 200);
-  const refresh = githubRequests.find(item => item.url.includes("login/oauth/access_token"));
+  const refresh = githubRequests.find(item => item.url.includes("login/oauth/access_token") && new URLSearchParams(item.options.body).get("grant_type") === "refresh_token");
   assert.ok(refresh);
   const refreshBody = new URLSearchParams(refresh.options.body);
   assert.equal(refreshBody.get("grant_type"), "refresh_token");
