@@ -224,7 +224,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
       _outputTurnId++;
       _turnAudioBytes = 0;
       _pendingOutput = '';
-      _playbackStatusTimer?.cancel();
       await _output.stop();
       _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
       _notify();
