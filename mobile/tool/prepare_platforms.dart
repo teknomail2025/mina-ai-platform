@@ -54,10 +54,9 @@ Future<void> _prepareMacOSPermissions() async {
   for (final entry in entries.entries) {
     if (plist.contains('<key>${entry.key}</key>')) continue;
     final value = entry.value.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
-    plist = plist.replaceFirst(
-      '</dict>',
-      '  <key>${entry.key}</key>\n  <string>$value</string>\n</dict>',
-    );
+    final rootEnd = plist.lastIndexOf('</dict>');
+    if (rootEnd < 0) throw const FormatException('Info.plist root dictionary is invalid.');
+    plist = '${plist.substring(0, rootEnd)}  <key>${entry.key}</key>\n  <string>$value</string>\n${plist.substring(rootEnd)}';
   }
   await info.writeAsString(plist);
 
@@ -66,10 +65,9 @@ Future<void> _prepareMacOSPermissions() async {
     if (!await file.exists()) continue;
     var xml = await file.readAsString();
     if (!xml.contains('<key>com.apple.security.device.audio-input</key>')) {
-      xml = xml.replaceFirst(
-        '</dict>',
-        '  <key>com.apple.security.device.audio-input</key>\n  <true/>\n</dict>',
-      );
+      final rootEnd = xml.lastIndexOf('</dict>');
+      if (rootEnd < 0) throw FormatException('$name root dictionary is invalid.');
+      xml = '${xml.substring(0, rootEnd)}  <key>com.apple.security.device.audio-input</key>\n  <true/>\n${xml.substring(rootEnd)}';
       await file.writeAsString(xml);
     }
   }
