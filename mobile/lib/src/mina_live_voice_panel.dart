@@ -130,7 +130,7 @@ class _MinaLiveVoicePanelState extends State<MinaLiveVoicePanel> with WidgetsBin
                                     children: [
                                       if (turn.input.isNotEmpty) ...[
                                         Text(
-                                          'Baba',
+                                          'Konuşmacı',
                                           style: Theme.of(context)
                                               .textTheme
                                               .labelLarge,
