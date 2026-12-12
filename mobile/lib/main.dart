@@ -274,7 +274,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
             setState(() => _listening = false);
           }
         },
-        onError: (error) {
+        onError: (_) {
           if (mounted) {
             setState(() => _listening = false);
             ScaffoldMessenger.of(context).showSnackBar(
