@@ -332,10 +332,15 @@ class MinaApiClient {
     required int version,
     required Map<String, dynamic> data,
   }) async {
+    if (version < 0) throw ArgumentError.value(version, 'version');
+    final body = jsonEncode({'version': version, 'data': data});
+    if (utf8.encode(body).length > 5000000) {
+      throw ArgumentError('Çalışma alanı verisi 5 MB sınırını aşıyor.');
+    }
     final response = await _http.put(
       endpoint('/api/workspace'),
       headers: await _headersWithToken(json: true),
-      body: jsonEncode({'version': version, 'data': data}),
+      body: body,
     );
     final result = _decode(response);
     if (response.statusCode < 200 || response.statusCode >= 300) {
