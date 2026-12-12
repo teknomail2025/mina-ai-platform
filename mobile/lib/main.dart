@@ -507,8 +507,9 @@ unawaited(_scrollController.animateTo(
   }
 
   void _activateConversation(String id) {
-    final conversation = _conversations.where((item) => item['id'] == id).firstOrNull;
-    if (conversation == null) return;
+    final conversationIndex = _conversations.indexWhere((item) => item['id'] == id);
+    if (conversationIndex < 0) return;
+    final conversation = _conversations[conversationIndex];
     setState(() {
       _activeConversationId = id;
       _messages
@@ -554,7 +555,13 @@ unawaited(_scrollController.animateTo(
     final messages = _messages
         .where((message) => message.role == 'user' || message.role == 'assistant')
         .toList();
-    final firstUser = messages.where((message) => message.role == 'user').firstOrNull;
+    _ChatMessage? firstUser;
+    for (final message in messages) {
+      if (message.role == 'user') {
+        firstUser = message;
+        break;
+      }
+    }
     final title = firstUser == null
         ? 'Yeni sohbet'
         : firstUser.content.length > 42
@@ -691,6 +698,7 @@ unawaited(_scrollController.animateTo(
       }
     });
     _scrollToBottom();
+    _persistCurrentConversation();
   }
 
   Future<void> _send() async {
@@ -710,6 +718,7 @@ unawaited(_scrollController.animateTo(
       _controller.clear();
     });
     _scrollToBottom();
+    _persistCurrentConversation();
     try {
       final history = _messages
           .where((message) => message.role == 'user' || message.role == 'assistant')
@@ -726,6 +735,7 @@ unawaited(_scrollController.animateTo(
             _ChatMessage(role: 'assistant', content: reply),
           ));
       _scrollToBottom();
+      _persistCurrentConversation();
     } catch (error) {
       if (!mounted) return;
       if (error is MinaApiException && error.statusCode == 401) {
@@ -919,6 +929,18 @@ unawaited(_scrollController.animateTo(
         ),
         actions: [
           IconButton(
+            key: const Key('chat.history'),
+            tooltip: 'Sohbet geçmişi',
+            onPressed: _showConversationHistory,
+            icon: const Icon(Icons.history),
+          ),
+          IconButton(
+            key: const Key('chat.new'),
+            tooltip: 'Yeni sohbet',
+            onPressed: _sending || _workspaceLoading ? null : () => _createConversation(),
+            icon: const Icon(Icons.add_comment_outlined),
+          ),
+          IconButton(
             key: const Key('chat.logout'),
             tooltip: 'Oturumu kapat',
             onPressed: widget.onLogout,
@@ -934,6 +956,17 @@ unawaited(_scrollController.animateTo(
             constraints: const BoxConstraints(maxWidth: 900),
             child: Column(
               children: [
+                if (_workspaceLoading) const LinearProgressIndicator(minHeight: 2),
+                if (_workspaceConflict)
+                  MaterialBanner(
+                    content: const Text('Sohbet başka bir cihazda değişti. Bu cihazdaki veriler korundu; otomatik eşitleme durduruldu.'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => unawaited(_loadWorkspace()),
+                        child: const Text('Yeniden yükle'),
+                      ),
+                    ],
+                  ),
                 Expanded(
                   child: ListView.builder(
                     key: const Key('chat.messages'),
