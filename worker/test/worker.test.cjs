@@ -2451,18 +2451,19 @@ test("failed image generation refunds its daily quota and records a self-healing
 });
 
 
-test("web settings allow only configured AI providers and persist provider selection locally", () => {
+test("web settings expose only implemented AI providers and persist provider selection locally", () => {
   const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
-  assert.match(appSource, /const PROVIDER_KEY = "mina-ai-provider-v1"/);
+  assert.match(appSource, /localStorage.getItem\("mina-ai-provider-v1"\)/);
   assert.match(appSource, /provider:minaProvider==="auto"\?"gemini":minaProvider/);
   assert.match(appSource, /id="minaProviderSelect"/);
   assert.match(appSource, /option.disabled=!data.configured\?\.\[key\]/);
-  assert.match(appSource, /localStorage\.setItem\(PROVIDER_KEY,minaProvider\)/);
+  assert.match(appSource, /localStorage\.setItem\("mina-ai-provider-v1",minaProvider\)/);
+  assert.doesNotMatch(appSource, /huggingface|Hugging Face/i);
+  assert.match(appSource, /option value="anthropic">Anthropic Claude/);
 });
 
 test("GitHub workspace exposes isolated Mina branches and confirmed draft pull requests", () => {
   const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
-  assert.match(appSource, /id="minaProviderSelect"/);
   assert.match(appSource, /Mina çalışma dalı oluştur/);
   assert.match(appSource, /\/api\/github\/branch/);
   assert.match(appSource, /branch:branchInput\.value\.trim\(\)/);
