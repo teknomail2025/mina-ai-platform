@@ -1,3 +1,6 @@
+// The Flutter 3.47 Material API deprecation is informational; keep stable Material widgets until the app migrates.
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
