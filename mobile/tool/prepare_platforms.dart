@@ -12,7 +12,7 @@ Future<void> main() async {
   if (await gradleKts.exists()) {
     var gradle = await gradleKts.readAsString();
     final updated = gradle.replaceAll(
-      RegExp(r'minSdk\\s*=\\s*flutter\\.minSdkVersion'),
+      RegExp(r'minSdk\s*=\s*flutter\.minSdkVersion'),
       'minSdk = 24',
     );
     if (updated != gradle) {
@@ -24,7 +24,7 @@ Future<void> main() async {
   if (await gradleGroovy.exists()) {
     var gradle = await gradleGroovy.readAsString();
     final updated = gradle.replaceAll(
-      RegExp(r'minSdkVersion\\s+flutter\\.minSdkVersion'),
+      RegExp(r'minSdkVersion\s+flutter\.minSdkVersion'),
       'minSdkVersion 24',
     );
     if (updated != gradle) {
@@ -43,7 +43,7 @@ Future<void> main() async {
     }
     xml = xml.replaceFirstMapped(
       openingTag,
-      (match) => '\${match.group(0)}\n    <uses-permission android:name="android.permission.INTERNET" />',
+      (match) => '${match.group(0)}\n    <uses-permission android:name="android.permission.INTERNET" />',
     );
     await manifest.writeAsString(xml);
     stdout.writeln('Prepared Android HTTPS API network permission.');
