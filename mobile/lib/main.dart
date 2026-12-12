@@ -630,7 +630,7 @@ unawaited(_scrollController.animateTo(
               child: Icon(Icons.auto_awesome, color: colors.primary, size: 20),
             ),
             const SizedBox(width: 10),
-            const Column(
+            Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Mina AI', style: TextStyle(fontWeight: FontWeight.w700)),
