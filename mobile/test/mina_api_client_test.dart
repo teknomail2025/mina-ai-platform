@@ -556,6 +556,48 @@ void main() {
       client.close();
     });
 
+    test('reads push readiness without exposing device identifiers', () async {
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: _FakeHttpClient((request) {
+          expect(request.url.path, '/api/push/status');
+          expect(request.method, 'GET');
+          return http.Response(
+            jsonEncode({'configured': true, 'registered': true, 'deviceCount': 1}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      final status = await client.getPushStatus();
+      expect(status['configured'], true);
+      expect(status['registered'], true);
+      expect(status.containsKey('fid'), false);
+      client.close();
+    });
+
+    test('registers and unregisters Android Firebase installation IDs with the Worker', () async {
+      final calls = <http.Request>[];
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: _FakeHttpClient((request) {
+          calls.add(request as http.Request);
+          return http.Response('{}', 200);
+        }),
+      );
+      const fid = 'abcdefghijklmnopqrstuv';
+      await client.registerPushInstallation(fid: fid, platform: 'android');
+      await client.unregisterPushInstallation(fid: fid);
+      expect(calls.map((request) => request.url.path), [
+        '/api/push/register',
+        '/api/push/unregister',
+      ]);
+      expect((jsonDecode(calls[0].body) as Map)['fid'], fid);
+      expect((jsonDecode(calls[1].body) as Map)['fid'], fid);
+      expect(calls.every((request) => request.headers['authorization'] == 'Bearer session-token'), true);
+      client.close();
+    });
+
     test('reads the shared cloud workspace with authenticated version metadata', () async {
       final tokenStore = _FakeTokenStore()..token = 'session-token';
       final client = MinaApiClient(
