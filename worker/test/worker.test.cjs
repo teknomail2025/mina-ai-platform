@@ -1789,7 +1789,7 @@ test("every self-healing route requires a valid administrator session", async ()
           return { success: true, meta: { changes: 1 } };
         },
         async first() {
-          if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) return mockDb.prepare(sql).bind(...values).first();
+          if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) return { jti: values[0] };
           return null;
         },
         async all() { return { results: [] }; }
