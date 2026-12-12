@@ -12,7 +12,7 @@ void main() {
     expect(source, contains('android.permission.INTERNET'));
   });
 
-  test('macOS bootstrap declares microphone and speech privacy and audio entitlement', () {
+  test('macOS bootstrap declares microphone and user-selected file access', () {
     final source = File('tool/prepare_platforms.dart').readAsStringSync();
     expect(source, contains('NSMicrophoneUsageDescription'));
     expect(source, contains('com.apple.security.device.audio-input'));
