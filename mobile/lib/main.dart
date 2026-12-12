@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'src/mina_api_client.dart';
 import 'src/secure_token_store.dart';
@@ -24,6 +25,57 @@ class MinaFileAttachment {
   final Uint8List bytes;
   final String kind;
   final String mimeType;
+}
+
+class MinaGeneratedImage {
+  const MinaGeneratedImage({
+    required this.bytes,
+    this.caption = '',
+  });
+
+  final Uint8List bytes;
+  final String caption;
+}
+
+bool _supportsCamera() {
+  try {
+    return ImagePicker().supportsImageSource(ImageSource.camera);
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<MinaFileAttachment?> pickMinaCameraImage() async {
+  final picker = ImagePicker();
+  if (!picker.supportsImageSource(ImageSource.camera)) {
+    throw const MinaApiException(
+      501,
+      'Bu cihazda kamera yakalama desteklenmiyor. Dosya ekle ile resim seçebilirsin.',
+    );
+  }
+  final image = await picker.pickImage(
+    source: ImageSource.camera,
+    maxWidth: 2048,
+    maxHeight: 2048,
+    imageQuality: 85,
+  );
+  if (image == null) return null;
+  final bytes = await image.readAsBytes();
+  if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
+    throw const MinaApiException(413, 'Kamera görüntüsü 8 MB sınırını aşıyor.');
+  }
+  final extension = image.name.split('.').last.toLowerCase();
+  final mimeType = extension == 'png'
+      ? 'image/png'
+      : extension == 'webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+  return MinaFileAttachment(
+    name: image.name,
+    bytes: bytes,
+    kind: 'image',
+    mimeType: mimeType,
+  );
 }
 
 Future<MinaFileAttachment?> pickMinaAttachment() async {
@@ -88,10 +140,18 @@ void main() {
 }
 
 class MinaCompanionApp extends StatefulWidget {
-  const MinaCompanionApp({super.key, this.apiClient, this.attachmentPicker});
+  const MinaCompanionApp({
+    super.key,
+    this.apiClient,
+    this.attachmentPicker,
+    this.cameraPicker,
+    this.cameraSupported,
+  });
 
   final MinaApiClient? apiClient;
   final Future<MinaFileAttachment?> Function()? attachmentPicker;
+  final Future<MinaFileAttachment?> Function()? cameraPicker;
+  final bool? cameraSupported;
 
   @override
   State<MinaCompanionApp> createState() => _MinaCompanionAppState();
@@ -178,6 +238,15 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
       _user = const {};
       _loginError = message;
     });
+  }
+
+  Future<MinaGeneratedImage> _generateImage(String prompt) async {
+    final result = await _api.generateImage(prompt: prompt);
+    final image = result['image'] as Map;
+    return MinaGeneratedImage(
+      bytes: base64Decode(image['data'] as String),
+      caption: result['caption'] is String ? result['caption'] as String : '',
+    );
   }
 
   Future<String> _sendChat(
@@ -284,6 +353,10 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
                   onLogout: _logout,
                   onSend: _sendChat,
                   onPickAttachment: widget.attachmentPicker ?? pickMinaAttachment,
+                  onPickCamera: widget.cameraPicker ?? pickMinaCameraImage,
+                  cameraSupported: widget.cameraSupported ??
+                      _supportsCamera(),
+                  onGenerateImage: _generateImage,
                 )
               : MinaLoginScreen(
                   loading: _loggingIn,
@@ -493,12 +566,18 @@ class MinaChatScreen extends StatefulWidget {
     required this.onLogout,
     required this.onSend,
     required this.onPickAttachment,
+    required this.onPickCamera,
+    required this.cameraSupported,
+    required this.onGenerateImage,
   });
 
   final String username;
   final Future<void> Function() onLogout;
   final Future<String> Function(List<Map<String, String>> messages, MinaFileAttachment? file) onSend;
   final Future<MinaFileAttachment?> Function() onPickAttachment;
+  final Future<MinaFileAttachment?> Function() onPickCamera;
+  final bool cameraSupported;
+  final Future<MinaGeneratedImage> Function(String prompt) onGenerateImage;
 
   @override
   State<MinaChatScreen> createState() => _MinaChatScreenState();
@@ -515,6 +594,7 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
   ];
   bool _sending = false;
   MinaFileAttachment? _selectedAttachment;
+  bool _imageMode = false;
 
   @override
   void dispose() {
@@ -553,7 +633,67 @@ unawaited(_scrollController.animateTo(
     }
   }
 
+  Future<void> _pickCamera() async {
+    if (_sending || !widget.cameraSupported) return;
+    try {
+      final file = await widget.onPickCamera();
+      if (file != null && mounted) {
+        setState(() => _selectedAttachment = file);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error is MinaApiException
+              ? error.message
+              : 'Kamera açılamadı. İzinleri ve cihaz desteğini kontrol et.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _generateImage() async {
+    final prompt = _controller.text.trim();
+    if (prompt.isEmpty || _sending) return;
+    setState(() {
+      _messages.add(_ChatMessage(role: 'user', content: prompt));
+      _sending = true;
+      _imageMode = false;
+      _controller.clear();
+    });
+    _scrollToBottom();
+    try {
+      final generated = await widget.onGenerateImage(prompt);
+      if (!mounted) return;
+      setState(() {
+        _messages.add(_ChatMessage(
+          role: 'assistant',
+          content: generated.caption.isNotEmpty
+              ? generated.caption
+              : 'İstediğin görseli oluşturdum, Baba.',
+          imageBytes: generated.bytes,
+        ));
+      });
+      _scrollToBottom();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error is MinaApiException
+              ? error.message
+              : 'Görsel üretilemedi. Tekrar dene.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
   Future<void> _send() async {
+    if (_imageMode) {
+      await _generateImage();
+      return;
+    }
     final text = _controller.text.trim();
     final file = _selectedAttachment;
     if ((text.isEmpty && file == null) || _sending) return;
@@ -712,10 +852,31 @@ unawaited(_scrollController.animateTo(
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
+                          if (widget.cameraSupported)
+                            IconButton(
+                              key: const Key('chat.camera'),
+                              tooltip: 'Kamerayla fotoğraf çek',
+                              onPressed: _sending
+                                  ? null
+                                  : () => unawaited(_pickCamera()),
+                              icon: const Icon(Icons.camera_alt_outlined),
+                            ),
+                          IconButton(
+                            key: const Key('chat.imageMode'),
+                            tooltip: _imageMode ? 'Sohbet moduna dön' : 'Görsel üret',
+                            onPressed: _sending
+                                ? null
+                                : () => setState(() {
+                                    _imageMode = !_imageMode;
+                                    if (_imageMode) _selectedAttachment = null;
+                                  }),
+                            color: _imageMode ? colors.primary : null,
+                            icon: const Icon(Icons.image_search_outlined),
+                          ),
                           IconButton(
                             key: const Key('chat.attach'),
                             tooltip: 'Dosya ekle',
-                            onPressed: _sending
+                            onPressed: _sending || _imageMode
                                 ? null
                                 : () => unawaited(_pickAttachment()),
                             icon: const Icon(Icons.attach_file),
@@ -729,9 +890,9 @@ unawaited(_scrollController.animateTo(
                               textCapitalization: TextCapitalization.sentences,
                               textInputAction: TextInputAction.send,
                               onSubmitted: (_) => unawaited(_send()),
-                              decoration: const InputDecoration(
-                                hintText: 'Mina’ya mesaj yaz…',
-                                contentPadding: EdgeInsets.symmetric(
+                              decoration: InputDecoration(
+                                hintText: _imageMode ? 'Üretilecek görseli tarif et…' : 'Mina’ya mesaj yaz…',
+                                contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 18,
                                   vertical: 14,
                                 ),
@@ -759,7 +920,7 @@ unawaited(_scrollController.animateTo(
                                         strokeWidth: 2,
                                       ),
                                     )
-                                  : const Icon(Icons.send_rounded),
+                                  : Icon(_imageMode ? Icons.auto_awesome : Icons.send_rounded),
                             ),
                           ),
                         ],
@@ -777,11 +938,17 @@ unawaited(_scrollController.animateTo(
 }
 
 class _ChatMessage {
-  const _ChatMessage({required this.role, required this.content, this.attachmentName});
+  const _ChatMessage({
+    required this.role,
+    required this.content,
+    this.attachmentName,
+    this.imageBytes,
+  });
 
   final String role;
   final String content;
   final String? attachmentName;
+  final Uint8List? imageBytes;
 }
 
 class _MessageBubble extends StatelessWidget {
@@ -832,6 +999,23 @@ class _MessageBubble extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
+                ),
+              if (message.imageBytes != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.memory(
+                      message.imageBytes!,
+                      width: 360,
+                      height: 320,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) => const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Text('Üretilen görsel görüntülenemedi.'),
+                      ),
+                    ),
                   ),
                 ),
               SelectableText(

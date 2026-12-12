@@ -12,6 +12,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   file_picker: ^13.6.1
+  image_picker: ^1.2.4
   flutter_secure_storage: ^10.3.4
   http: ^1.2.2
 
