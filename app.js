@@ -554,6 +554,109 @@
     if(!libraryItems.length)host.append(workspaceNote(uiText("Kitaplık henüz boş.")));
     openWorkspace("Kitaplık",host);
   }
+
+  async function renderGithubWorkspace() {
+    const host=document.createElement("div");
+    const status=workspaceNote("GitHub bağlantı durumu kontrol ediliyor…");
+    host.append(status);
+    const showStatus=message=>{status.textContent=message;};
+    const api=async(path,options={})=>{
+      const response=await fetch(API_BASE+path,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(data.error||"GitHub işlemi başarısız.");
+      return data;
+    };
+    const addButton=(label,action)=>host.append(workspaceButton(label,action));
+    let githubStatus;
+    try{githubStatus=await api("/api/github/status");}
+    catch(error){showStatus(error.message);openWorkspace("GitHub",host);return;}
+    if(!githubStatus.configured){
+      showStatus("GitHub App henüz sunucuda yapılandırılmadı. Client ID, Client Secret, token şifreleme anahtarı ve callback URL ayarlanmalı.");
+      openWorkspace("GitHub",host);return;
+    }
+    if(!githubStatus.connected){
+      showStatus("GitHub hesabı henüz bağlanmadı. Bağlantı açıldığında erişim anahtarları yalnızca sunucuda şifreli saklanır.");
+      addButton("GitHub hesabını bağla",async()=>{
+        const popup=window.open("about:blank","mina-github-connect","popup,width=620,height=760");
+        if(!popup){showStatus("Açılır pencere engellendi. Tarayıcıda Mina için açılır pencerelere izin ver.");return;}
+        try{const data=await api("/api/github/connect",{method:"POST",body:"{}"});popup.location.href=data.authorizationUrl;showStatus("GitHub yetkilendirmesi bekleniyor…");}
+        catch(error){popup.close();showStatus(error.message);}
+      });
+      openWorkspace("GitHub",host);return;
+    }
+    showStatus("Bağlı hesap: @"+githubStatus.account+" · Erişim anahtarı sunucuda şifreli saklanıyor.");
+    if(githubStatus.installUrl)addButton("GitHub App'i depolara kur",()=>window.open(githubStatus.installUrl,"_blank","noopener"));
+    const repoHost=document.createElement("div");host.append(repoHost);
+    const renderRepos=async()=>{
+      repoHost.replaceChildren(workspaceNote("GitHub depoları yükleniyor…"));
+      try{
+        const data=await api("/api/github/repositories");
+        repoHost.replaceChildren();
+        if(!data.repositories?.length){repoHost.append(workspaceNote("Bu GitHub App kurulumunda erişilebilir depo bulunamadı. Önce uygulamayı erişilecek depolara kur."));return;}
+        data.repositories.forEach(repository=>{
+          const card=document.createElement("section");card.className="workspace-item";
+          const title=document.createElement("strong");title.textContent=repository.fullName;
+          const meta=document.createElement("small");meta.textContent=(repository.private?"Özel depo":"Herkese açık depo")+" · Ana dal: "+repository.defaultBranch;
+          const actions=document.createElement("div");actions.className="workspace-item-actions";
+          const note=document.createElement("p");note.className="workspace-note";
+          const list=workspaceButton("Dosyaları listele",async()=>{
+            note.textContent="Dosyalar yükleniyor…";
+            try{
+              const result=await api("/api/github/repositories/"+encodeURIComponent(repository.fullName.split("/")[0])+"/"+encodeURIComponent(repository.fullName.split("/")[1])+"/contents");
+              note.replaceChildren();
+              const items=result.items||[];
+              if(!items.length){note.textContent="Bu klasör boş.";}
+              items.forEach(item=>{
+                const row=workspaceButton((item.type==="dir"?"📁 ":"📄 ")+item.path,async()=>{
+                  try{
+                    const file=await api("/api/github/repositories/"+encodeURIComponent(repository.fullName.split("/")[0])+"/"+encodeURIComponent(repository.fullName.split("/")[1])+"/contents?path="+encodeURIComponent(item.path));
+                    const pre=document.createElement("pre");pre.className="workspace-code-preview";pre.textContent=file.file?.content||JSON.stringify(file.items||[],null,2);note.replaceChildren(pre);
+                  }catch(error){note.textContent=error.message;}
+                });
+                row.className="workspace-subitem";note.append(row);
+              });
+            }catch(error){note.textContent=error.message;}
+          });
+          const createBranch=workspaceButton("Yeni dal oluştur",async()=>{
+            const name=prompt("Yeni dal adı (ör. mina/fix-chat):");if(!name)return;
+            try{const result=await api("/api/github/repositories/"+encodeURIComponent(repository.fullName.split("/")[0])+"/"+encodeURIComponent(repository.fullName.split("/")[1])+"/branches",{method:"POST",body:JSON.stringify({branch:name})});note.textContent="Dal oluşturuldu: "+result.branch;}
+            catch(error){note.textContent=error.message;}
+          });
+          const saveFile=workspaceButton("Dal üzerinde dosya oluştur/düzenle",async()=>{
+            const branchName=prompt("Hedef dal adı (ana dal kullanılamaz):");if(!branchName)return;
+            const filePath=prompt("Dosya yolu (ör. src/example.js):");if(!filePath)return;
+            const content=prompt("Dosyanın tam metin içeriği:");if(content===null)return;
+            const message=prompt("Commit mesajı:","Mina AI dosya güncellemesi");if(!message)return;
+            try{const result=await api("/api/github/repositories/"+encodeURIComponent(repository.fullName.split("/")[0])+"/"+encodeURIComponent(repository.fullName.split("/")[1])+"/contents",{method:"PUT",body:JSON.stringify({branch:branchName,path:filePath,content,message})});note.textContent="Dosya kaydedildi. Commit: "+(result.commit||"oluşturuldu");}
+            catch(error){note.textContent=error.message;}
+          });
+          const createPr=workspaceButton("Taslak PR oluştur",async()=>{
+            const head=prompt("Kaynak dal:");if(!head)return;
+            const base=prompt("Hedef dal:",repository.defaultBranch);if(!base)return;
+            const titleText=prompt("PR başlığı:");if(!titleText)return;
+            const bodyText=prompt("PR açıklaması:")||"";
+            try{const result=await api("/api/github/repositories/"+encodeURIComponent(repository.fullName.split("/")[0])+"/"+encodeURIComponent(repository.fullName.split("/")[1])+"/pulls",{method:"POST",body:JSON.stringify({head,base,title:titleText,body:bodyText})});note.textContent="Taslak PR oluşturuldu: #"+result.number+" · "+result.url;}
+            catch(error){note.textContent=error.message;}
+          });
+          actions.append(list,createBranch,saveFile,createPr);card.append(title,meta,actions,note);repoHost.append(card);
+        });
+      }catch(error){repoHost.replaceChildren(workspaceNote(error.message));}
+    };
+    addButton("Depoları yükle",renderRepos);
+    addButton("GitHub bağlantısını kes",async()=>{
+      if(!confirm("GitHub bağlantısı ve sunucuda saklanan erişim anahtarları silinsin mi?"))return;
+      try{await api("/api/github/disconnect",{method:"POST",body:"{}"});showStatus("GitHub bağlantısı kaldırıldı.");repoHost.replaceChildren();}
+      catch(error){showStatus(error.message);}
+    });
+    void renderRepos();
+    openWorkspace("GitHub",host);
+  }
+  window.addEventListener("message",event=>{
+    let apiOrigin="";try{apiOrigin=new URL(API_BASE).origin;}catch{}
+    if(event.origin!==apiOrigin||event.data?.type!=="mina-github-oauth-result")return;
+    if(event.data.ok)renderGithubWorkspace();
+    else alert(event.data.message||"GitHub bağlantısı tamamlanamadı.");
+  });
   function renderPluginsWorkspace() {
     const host=document.createElement("div");
     host.append(workspaceNote("Mina'da şu anda kullanılabilen araçlar. Bir araç için gerekli servis veya API anahtarı yoksa ilgili işlem çalışmayabilir."));
@@ -1288,13 +1391,7 @@
     const link = document.createElement("a"); link.href = url; link.download = "mina-code.txt"; link.click();
     URL.revokeObjectURL(url);
   });
-  els.githubBtn.addEventListener("click", async () => {
-    try {
-      const r = await fetch(API_BASE + "/api/github/status");
-      const d = await r.json();
-      alert(uiText(d.connected ? "GitHub sunucu anahtarı tanımlı. Güvenli kullanıcı yetkilendirmesi tamamlandığında depo işlemleri açılacak." : "GitHub bağlantı altyapısı hazırlandı. Güvenli GitHub OAuth bağlantısı ve yetki ayarları sonraki bağlantı aşamasında yapılacak."));
-    } catch { alert(uiText("GitHub bağlantı durumu alınamadı.")); }
-  });
+  els.githubBtn.addEventListener("click", () => { void renderGithubWorkspace(); });
   $("removeFileBtn").addEventListener("click", () => { attachedFile=null; els.fileChip.hidden=true; els.fileInput.value=""; els.imageInput.value=""; });
   els.fileInput.addEventListener("change", async () => {
     const f=els.fileInput.files?.[0]; if(!f) return;
