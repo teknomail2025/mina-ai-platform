@@ -180,16 +180,59 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
     });
   }
 
-  Future<String> _sendChat(List<Map<String, String>> messages) async {
-    final result = await _api.sendChat(messages: messages);
-    final choices = result['choices'];
-    if (choices is List && choices.isNotEmpty && choices.first is Map) {
-      final message = (choices.first as Map)['message'];
-      if (message is Map && message['content'] is String) {
-        return message['content'] as String;
+  Future<String> _sendChat(
+    List<Map<String, String>> messages,
+    MinaFileAttachment? file,
+  ) async {
+    Map<String, dynamic>? attachment;
+    String? storedFileId;
+    if (file != null) {
+      if (file.kind == 'image') {
+        attachment = {
+          'image': {
+            'mimeType': file.mimeType,
+            'data': base64Encode(file.bytes),
+          },
+        };
+      } else {
+        final stored = await _api.uploadFile(name: file.name, bytes: file.bytes);
+        storedFileId = stored['id'] as String;
+        switch (file.kind) {
+          case 'pdf':
+            attachment = {'document': {'mimeType': 'application/pdf'}};
+          case 'video':
+            attachment = {
+              'video': {'name': file.name, 'mimeType': file.mimeType},
+            };
+          case 'text':
+            attachment = {'fileAttachment': {'name': file.name}};
+        }
       }
     }
-    throw const MinaApiException(502, 'Mina yanıtı okunamadı.');
+    try {
+      final result = await _api.sendChat(
+        messages: messages,
+        attachment: attachment,
+        storedFileId: storedFileId,
+      );
+      final choices = result['choices'];
+      if (choices is List && choices.isNotEmpty && choices.first is Map) {
+        final message = (choices.first as Map)['message'];
+        if (message is Map && message['content'] is String) {
+          return message['content'] as String;
+        }
+      }
+      throw const MinaApiException(502, 'Mina yanıtı okunamadı.');
+    } catch (_) {
+      if (storedFileId != null) {
+        try {
+          await _api.deleteStoredFile(storedFileId);
+        } catch (_) {
+          // The file still expires automatically after 24 hours.
+        }
+      }
+      rethrow;
+    }
   }
 
   @override
