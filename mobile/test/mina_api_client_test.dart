@@ -622,6 +622,48 @@ void main() {
       client.close();
     });
 
+    test('clears an expired session when cloud workspace returns 401', () async {
+      final tokenStore = _FakeTokenStore()..token = 'expired-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient((_) => http.Response(
+              jsonEncode({'error': 'Oturum süresi doldu.'}),
+              401,
+              headers: {'content-type': 'application/json'},
+            )),
+      );
+      await expectLater(client.getWorkspace(), throwsA(isA<MinaApiException>()));
+      expect(tokenStore.token, isNull);
+      expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
+    test('rejects oversized cloud workspaces before network access', () async {
+      final httpClient = _FakeHttpClient(
+        (_) => throw StateError('No request should be sent.'),
+      );
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(
+        client.putWorkspace(
+          version: 1,
+          data: {
+            'conversations': [],
+            'projects': [],
+            'pinnedIds': [],
+            'libraryItems': [
+              {'id': 'large', 'name': 'large.txt', 'content': 'x' * 5000001}
+            ],
+          },
+        ),
+        throwsArgumentError,
+      );
+      expect(httpClient.requests, isEmpty);
+      client.close();
+    });
+
     test('preserves cloud workspace conflicts instead of silently overwriting', () async {
       final client = MinaApiClient(
         tokenStore: _FakeTokenStore()..token = 'session-token',
