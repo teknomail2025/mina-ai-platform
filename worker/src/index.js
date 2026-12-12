@@ -332,9 +332,35 @@ async function signSession(payload, secret) {
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(encoded)));
   return encoded + "." + base64UrlEncode(signature);
 }
+async function ensureAdminAuthSchema(db) {
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_admin_login_attempts (ip_hash TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_admin_login_attempts_updated ON mina_admin_login_attempts(updated_at)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_admin_sessions (jti TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, revoked_at INTEGER, created_at INTEGER NOT NULL)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_admin_sessions_expiry ON mina_admin_sessions(expires_at)").run();
+}
+async function clientAddressHash(request) {
+  const address = request.headers.get("CF-Connecting-IP") || "unknown";
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(address)));
+  return [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function readLoginAttempts(db, ipHash, now) {
+  const row = await db.prepare("SELECT attempts, window_started_at FROM mina_admin_login_attempts WHERE ip_hash = ?").bind(ipHash).first();
+  if (!row || now - Number(row.window_started_at) >= 900) return 0;
+  return Math.max(0, Number(row.attempts) || 0);
+}
+async function recordFailedLogin(db, ipHash, now) {
+  const row = await db.prepare(
+    "INSERT INTO mina_admin_login_attempts (ip_hash, window_started_at, attempts, updated_at) VALUES (?, ?, 1, ?) " +
+    "ON CONFLICT(ip_hash) DO UPDATE SET " +
+    "attempts = CASE WHEN mina_admin_login_attempts.window_started_at <= ? THEN 1 ELSE mina_admin_login_attempts.attempts + 1 END, " +
+    "window_started_at = CASE WHEN mina_admin_login_attempts.window_started_at <= ? THEN excluded.window_started_at ELSE mina_admin_login_attempts.window_started_at END, " +
+    "updated_at = excluded.updated_at RETURNING attempts"
+  ).bind(ipHash, now, now, now - 900, now - 900).first();
+  return Math.max(0, Number(row?.attempts) || 1);
+}
 async function verifySession(request, env) {
   try {
-    if (!env.SESSION_SECRET) return false;
+    if (!env.SESSION_SECRET || !env.MINA_DB) return false;
     const authorization = request.headers.get("Authorization") || "";
     if (!authorization.startsWith("Bearer ")) return false;
     const token = authorization.slice(7);
@@ -344,7 +370,9 @@ async function verifySession(request, env) {
     const valid = await crypto.subtle.verify("HMAC", key, base64UrlDecode(parts[1]), new TextEncoder().encode(parts[0]));
     if (!valid) return false;
     const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
-    return payload.sub === env.ADMIN_USERNAME && typeof payload.remembered === "boolean" && Number.isFinite(payload.exp) && payload.exp > Math.floor(Date.now()/1000);
+    if (payload.sub !== env.ADMIN_USERNAME || typeof payload.remembered !== "boolean" || typeof payload.jti !== "string" || !Number.isFinite(payload.exp) || payload.exp <= Math.floor(Date.now()/1000)) return false;
+    const session = await env.MINA_DB.prepare("SELECT jti FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL AND expires_at > ?").bind(payload.jti, Math.floor(Date.now()/1000)).first();
+    return !!session;
   } catch { return false; }
 }
 function safeEqual(a, b) {
@@ -411,7 +439,15 @@ async function cleanupExpiredStoredFiles(bucket,now=Date.now(),prefix="") {
 }
 
 export default {
- async scheduled(controller,env){ try { await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/"); } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
+ async scheduled(controller,env){ try {
+   const now=Math.floor(Date.now()/1000);
+   await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/");
+   if(env.MINA_DB){
+     await ensureAdminAuthSchema(env.MINA_DB);
+     await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)").bind(now,now-86400).run();
+     await env.MINA_DB.prepare("DELETE FROM mina_admin_login_attempts WHERE updated_at <= ?").bind(now-86400).run();
+   }
+ } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
   if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
@@ -427,14 +463,29 @@ export default {
     if(!credentials||typeof credentials!=="object") return json({error:"Geçersiz giriş bilgileri."},400,cors);
     const username=typeof credentials.username==="string"?credentials.username.trim():"";
     const password=typeof credentials.password==="string"?credentials.password:"";
-    if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)) return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors);
+    if(!env.MINA_DB)return json({error:"Güvenli giriş deposu yapılandırılmamış."},503,cors);
     const now=Math.floor(Date.now()/1000);
+    let ipHash;
+    try{await ensureAdminAuthSchema(env.MINA_DB);}
+    catch(error){return json({error:"Giriş güvenlik deposu hazırlanamadı."},503,cors);}
+    try{ipHash=await clientAddressHash(request);if(await readLoginAttempts(env.MINA_DB,ipHash,now)>=10)return json({error:"Çok fazla başarısız giriş denemesi. 15 dakika sonra tekrar dene."},429,{...cors,"Retry-After":"900","Cache-Control":"no-store"});}
+    catch(error){return json({error:"Giriş güvenlik kontrolü şu anda kullanılamıyor."},503,cors);}
+    if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)){
+      try{const attempts=await recordFailedLogin(env.MINA_DB,ipHash,now);if(attempts>=10)return json({error:"Çok fazla başarısız giriş denemesi. 15 dakika sonra tekrar dene."},429,{...cors,"Retry-After":"900","Cache-Control":"no-store"});}
+      catch(error){return json({error:"Giriş güvenlik kontrolü şu anda kullanılamıyor."},503,cors);}
+      return json({error:"Kullanıcı adı veya şifre hatalı."},401,{...cors,"Cache-Control":"no-store"});
+    }
     const rememberMe=credentials.rememberMe===true;
     const expiresIn=rememberMe?AUTH_REMEMBER_TTL_SECONDS:AUTH_TOKEN_TTL_SECONDS;
-    const token=await signSession({sub:env.ADMIN_USERNAME,iat:now,exp:now+expiresIn,remembered:rememberMe},env.SESSION_SECRET);
+    const jti=crypto.randomUUID();
+    try{
+      await env.MINA_DB.prepare("DELETE FROM mina_admin_login_attempts WHERE ip_hash = ?").bind(ipHash).run();
+      await env.MINA_DB.prepare("INSERT INTO mina_admin_sessions (jti, expires_at, revoked_at, created_at) VALUES (?, ?, NULL, ?)").bind(jti,now+expiresIn,now).run();
+    }catch(error){return json({error:"Güvenli oturum oluşturulamadı."},503,cors);}
+    const token=await signSession({sub:env.ADMIN_USERNAME,iat:now,exp:now+expiresIn,remembered:rememberMe,jti},env.SESSION_SECRET);
     return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
   }
-  if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
+  if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET&&env.MINA_DB),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
@@ -498,6 +549,12 @@ export default {
       usage.files=await readDailyFileBytes(env.MINA_DB,userId);
       return json({day:istanbulUsageDay(),timezone:"Europe/Istanbul",usage},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Günlük kullanım bilgisi okunamadı."},503,cors);}
+  }
+  if(url.pathname==="/api/auth/logout"&&request.method==="POST"){
+    const token=(request.headers.get("Authorization")||"").slice(7);
+    const payload=JSON.parse(new TextDecoder().decode(base64UrlDecode(token.split(".")[0])));
+    await env.MINA_DB.prepare("UPDATE mina_admin_sessions SET revoked_at = ? WHERE jti = ? AND revoked_at IS NULL").bind(Math.floor(Date.now()/1000),payload.jti).run();
+    return json({logged_out:true},200,{...cors,"Cache-Control":"no-store"});
   }
   if(url.pathname==="/api/auth/me"&&request.method==="GET") return json({authenticated:true,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
   if(url.pathname==="/api/preferences"&&request.method==="GET"){

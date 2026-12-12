@@ -56,8 +56,20 @@
     }catch(error){errorBox.textContent=error.message||"Sunucuya bağlanılamadı.";}
     finally{submit.disabled=false;submit.textContent="Giriş yap";}
   });
-  document.getElementById("minaLogoutBtn")?.addEventListener("click",()=>{
-    setToken("");showLogin("Güvenli çıkış yapıldı.");
+  document.getElementById("minaLogoutBtn")?.addEventListener("click",async()=>{
+    const current=token();
+    let serverRevoked=!current;
+    try{
+      if(current){
+        const response=await nativeFetch(API_BASE+"/api/auth/logout",{method:"POST",headers:{Authorization:"Bearer "+current}});
+        serverRevoked=response.ok;
+      }
+    }catch{}
+    // Always remove this device's credential, but never claim server revocation unless confirmed.
+    setToken("");
+    showLogin(serverRevoked
+      ? "Güvenli çıkış yapıldı."
+      : "Bu cihazdaki oturum kapatıldı; sunucu oturumu iptal edilemedi. Güvenlik için yeniden giriş yapmadan önce bağlantıyı kontrol et.");
   });
   async function verifySession(){
     showLogin();

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "worker/**"
+      - "mobile/**"
       - ".github/workflows/validate-worker-pr.yml"
       - ".github/workflows/deploy-worker.yml"
       - ".github/workflows/pages.yml"
@@ -45,3 +46,26 @@ jobs:
         run: |
           npx wrangler deploy --dry-run --config wrangler.production.toml
           npx wrangler deploy --dry-run --config wrangler.toml
+
+  mobile-validation:
+    name: Flutter authentication client tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          cache-key: ${{ runner.os }}-flutter-${{ hashFiles('mobile/pubspec.lock') }}
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Static analysis
+        run: flutter analyze --fatal-infos
+      - name: Unit tests
+        run: flutter test

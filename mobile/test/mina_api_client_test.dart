@@ -49,11 +49,20 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
-        expect(request.url.path, '/api/auth/me');
-        expect(request.method, 'GET');
+        if (request.url.path == '/api/auth/me') {
+          expect(request.method, 'GET');
+          expect(request.headers['authorization'], 'Bearer session-token');
+          return http.Response(
+            jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        expect(request.url.path, '/api/auth/logout');
+        expect(request.method, 'POST');
         expect(request.headers['authorization'], 'Bearer session-token');
         return http.Response(
-          jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          jsonEncode({'logged_out': true}),
           200,
           headers: {'content-type': 'application/json'},
         );
@@ -106,6 +115,49 @@ void main() {
       expect(tokenStore.token, isNull);
       client.close();
     });
+
+    test('clears the local session when the server rejects logout', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient(
+          (_) => http.Response(
+            jsonEncode({'error': 'Session could not be revoked.'}),
+            503,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+
+      await expectLater(
+        client.logout(),
+        throwsA(
+          isA<MinaApiException>()
+              .having((error) => error.statusCode, 'statusCode', 503)
+              .having((error) => error.message, 'message', 'Session could not be revoked.'),
+        ),
+      );
+      expect(tokenStore.token, isNull);
+      expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
+    test('clears the local session when the network fails during logout', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient((_) => throw Exception('network unavailable')),
+      );
+
+      await expectLater(
+        client.logout(),
+        throwsA(isA<Exception>()),
+      );
+      expect(tokenStore.token, isNull);
+      expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
   });
 }
 
