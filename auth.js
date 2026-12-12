@@ -56,7 +56,11 @@
     }catch(error){errorBox.textContent=error.message||"Sunucuya bağlanılamadı.";}
     finally{submit.disabled=false;submit.textContent="Giriş yap";}
   });
-  document.getElementById("minaLogoutBtn")?.addEventListener("click",()=>{
+  document.getElementById("minaLogoutBtn")?.addEventListener("click",async()=>{
+    const current=token();
+    try{
+      if(current) await nativeFetch(API_BASE+"/api/auth/logout",{method:"POST",headers:{Authorization:"Bearer "+current}});
+    }catch{}
     setToken("");showLogin("Güvenli çıkış yapıldı.");
   });
   async function verifySession(){
