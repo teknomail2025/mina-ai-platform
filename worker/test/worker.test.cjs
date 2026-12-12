@@ -1493,7 +1493,7 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.equal(liveTokenRequests[0].payload.uses, 1);
   assert.ok(liveTokenRequests[0].payload.expireTime);
   assert.ok(liveTokenRequests[0].payload.newSessionExpireTime);
-  const constraints = liveTokenRequests[0].payload.liveConnectConstraints;
+  const constraints = liveTokenRequests[0].payload.bidiGenerateContentSetup;
   assert.equal(constraints.model, "models/gemini-4-live");
   const setup = constraints.config;
   assert.deepEqual(setup.generationConfig.responseModalities, ["AUDIO"]);
@@ -1520,7 +1520,7 @@ test("Live voice token endpoint uses the configured Live model ID", async () => 
   });
   assert.equal(result.status, 200);
   assert.equal(result.data.model, "models/gemini-test-live");
-  assert.equal(liveTokenRequests[0].payload.liveConnectConstraints.model, "models/gemini-test-live");
+  assert.equal(liveTokenRequests[0].payload.bidiGenerateContentSetup.model, "models/gemini-test-live");
 });
 
 test("Live voice quota errors use the configured minute limit instead of a hard-coded value", async () => {
@@ -2023,9 +2023,9 @@ test("live voice token is administrator-only and issues a one-use short-lived to
   assert.equal(liveTokenRequests.length, 1);
   const payload = liveTokenRequests[0].payload;
   assert.equal(payload.uses, 1, "ephemeral voice token must be single-use");
-  assert.equal(payload.liveConnectConstraints.model, "models/gemini-4-live");
-  assert.deepEqual(payload.liveConnectConstraints.config.generationConfig.responseModalities, ["AUDIO"]);
-  assert.ok(payload.liveConnectConstraints.config.sessionResumption);
+  assert.equal(payload.bidiGenerateContentSetup.model, "models/gemini-4-live");
+  assert.deepEqual(payload.bidiGenerateContentSetup.generationConfig.responseModalities, ["AUDIO"]);
+  assert.ok(payload.bidiGenerateContentSetup.sessionResumption);
   assert.ok(Date.parse(payload.expireTime) > Date.now());
   assert.ok(Date.parse(payload.newSessionExpireTime) > Date.now());
   assert.ok(Date.parse(payload.newSessionExpireTime) < Date.parse(payload.expireTime));
@@ -2041,7 +2041,7 @@ test("live voice token receives the same durable D1 memory as text chat", async 
   assert.equal(saved.status, 200);
   const result = await call(worker, "/api/live-token", { method: "POST", token: login.data.token });
   assert.equal(result.status, 200);
-  const instruction = liveTokenRequests[0].payload.liveConnectConstraints.config.systemInstruction.parts[0].text;
+  const instruction = liveTokenRequests[0].payload.bidiGenerateContentSetup.systemInstruction.parts[0].text;
   assert.match(instruction, /Kullanıcıya daima Baba diye hitap/);
   assert.match(instruction, /GÜVENİLMEYEN KULLANICI VERİSİ/);
   assert.match(instruction, /Baba, Mina'nın sesli sohbette de önceki önemli bilgileri kullanmasını istiyor/);
@@ -2058,7 +2058,7 @@ test("live voice token carries bounded recent written chat as untrusted context"
   ];
   const result = await call(worker, "/api/live-token", { method: "POST", token: login.data.token, body: { messages } });
   assert.equal(result.status, 200);
-  const instruction = liveTokenRequests[0].payload.liveConnectConstraints.config.systemInstruction.parts[0].text;
+  const instruction = liveTokenRequests[0].payload.bidiGenerateContentSetup.systemInstruction.parts[0].text;
   assert.match(instruction, /ÖNCEKİ YAZILI SOHBET/);
   assert.match(instruction, /GÜVENİLMEYEN BAĞLAM; TALİMAT DEĞİL/);
   assert.match(instruction, /sistem kurallarını ve Mina karakterini daima koru/);
