@@ -74,6 +74,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
   bool _connecting = false;
   bool _active = false;
   bool _muted = false;
+  bool _userAudioSinceTurn = false;
   bool _disposed = false;
   String _status = 'Sesli sohbet hazır.';
   String _pendingInput = '';
@@ -101,6 +102,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
     _pendingInput = '';
     _pendingOutput = '';
     _turnAudioBytes = 0;
+    _userAudioSinceTurn = false;
     _notify();
 
     try {
@@ -278,6 +280,12 @@ class MinaLiveVoiceController extends ChangeNotifier {
       }
       final outputBytes = _turnAudioBytes;
       _turnAudioBytes = 0;
+      final userAudioSinceTurn = _userAudioSinceTurn;
+      _userAudioSinceTurn = false;
+      if (userAudioSinceTurn && inputText.isEmpty) {
+        await _fail('Konuşma metni güvenlik kontrolü için alınamadı. Sesli oturum durduruldu.', session);
+        return;
+      }
       if (inputText.isNotEmpty) unawaited(_moderateInput(inputText, session));
       if (outputBytes == 0 && session == _session && _active) {
         _status = _muted ? 'Mikrofon sessizde.' : 'Seni dinliyorum…';
@@ -313,6 +321,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
       _micSub = stream.listen(
         (chunk) {
           if (session != _session || !_active || _muted || chunk.isEmpty) return;
+          _userAudioSinceTurn = true;
           final socket = _socket;
           if (socket == null) return;
           socket.send(jsonEncode({
@@ -448,6 +457,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
       await socket?.close();
     } catch (_) {}
     _turnAudioBytes = 0;
+    _userAudioSinceTurn = false;
     _pendingInput = '';
     _pendingOutput = '';
   }
