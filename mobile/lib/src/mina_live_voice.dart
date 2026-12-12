@@ -467,32 +467,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
   }
 }
 
-Uint8List minaPcm16ToWav(Uint8List pcm, {int sampleRate = 24000}) {
-  final length = pcm.length.isOdd ? pcm.length - 1 : pcm.length;
-  final audio = length == pcm.length ? pcm : Uint8List.sublistView(pcm, 0, length);
-  final header = ByteData(44);
-  void writeAscii(int offset, String value) {
-    for (var i = 0; i < value.length; i++) {
-      header.setUint8(offset + i, value.codeUnitAt(i));
-    }
-  }
-
-  writeAscii(0, 'RIFF');
-  header.setUint32(4, 36 + audio.length, Endian.little);
-  writeAscii(8, 'WAVE');
-  writeAscii(12, 'fmt ');
-  header.setUint32(16, 16, Endian.little);
-  header.setUint16(20, 1, Endian.little);
-  header.setUint16(22, 1, Endian.little);
-  header.setUint32(24, sampleRate, Endian.little);
-  header.setUint32(28, sampleRate * 2, Endian.little);
-  header.setUint16(32, 2, Endian.little);
-  header.setUint16(34, 16, Endian.little);
-  writeAscii(36, 'data');
-  header.setUint32(40, audio.length, Endian.little);
-  return Uint8List.fromList([...header.buffer.asUint8List(), ...audio]);
-}
-
 class _WebSocketVoiceConnector implements MinaVoiceSocketConnector {
   @override
   Future<MinaVoiceSocket> connect(Uri uri) async {
