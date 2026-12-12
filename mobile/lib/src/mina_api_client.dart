@@ -107,9 +107,11 @@ class MinaApiClient {
   Future<String> sendMessage({
     required List<Map<String, String>> messages,
   }) async {
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
     final response = await _http.post(
       endpoint('/api/chat'),
-      headers: await _headersWithToken()..addAll({'Content-Type': 'application/json'}),
+      headers: headers,
       body: jsonEncode({
         'provider': 'gemini',
         'model': 'auto',
