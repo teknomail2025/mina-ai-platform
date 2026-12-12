@@ -160,7 +160,7 @@
         if(inputText){pendingInputText+=inputText;transcript.textContent=ui("Sen: ")+pendingInputText;}
         if(outputText&&!interrupted){pendingOutputText+=outputText;transcript.textContent=ui("Mina: ")+pendingOutputText;}
         const parts=msg.serverContent?.modelTurn?.parts||[];
-        for(const part of parts){const data=part.inlineData?.data||part.inline_data?.data;if(data)playPcm(data);}
+        if(!interrupted){for(const part of parts){const data=part.inlineData?.data||part.inline_data?.data;if(data)playPcm(data);}}
         if(msg.serverContent?.turnComplete){
           const completedInput=pendingInputText.trim();
           const completedOutput=pendingOutputText.trim();
