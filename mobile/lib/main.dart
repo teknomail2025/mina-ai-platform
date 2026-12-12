@@ -492,11 +492,13 @@ class MinaChatScreen extends StatefulWidget {
     required this.username,
     required this.onLogout,
     required this.onSend,
+    required this.onPickAttachment,
   });
 
   final String username;
   final Future<void> Function() onLogout;
-  final Future<String> Function(List<Map<String, String>> messages) onSend;
+  final Future<String> Function(List<Map<String, String>> messages, MinaFileAttachment? file) onSend;
+  final Future<MinaFileAttachment?> Function() onPickAttachment;
 
   @override
   State<MinaChatScreen> createState() => _MinaChatScreenState();
@@ -512,6 +514,7 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
     ),
   ];
   bool _sending = false;
+  MinaFileAttachment? _selectedAttachment;
 
   @override
   void dispose() {
@@ -531,37 +534,82 @@ unawaited(_scrollController.animateTo(
     });
   }
 
+  Future<void> _pickAttachment() async {
+    if (_sending) return;
+    try {
+      final file = await widget.onPickAttachment();
+      if (file != null && mounted) {
+        setState(() => _selectedAttachment = file);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error is MinaApiException
+              ? error.message
+              : 'Dosya seçilemedi. Tekrar dene.'),
+        ),
+      );
+    }
+  }
+
   Future<void> _send() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _sending) return;
+    final file = _selectedAttachment;
+    if ((text.isEmpty && file == null) || _sending) return;
+    var prompt = text;
+    if (prompt.isEmpty && file != null) {
+      if (file.kind == 'image') {
+        prompt = 'Eklediğim resmi incele ve açıkla.';
+      } else if (file.kind == 'pdf') {
+        prompt = 'Ekli PDF belgesi: ' + file.name + '. Belgeyi incele ve özetle.';
+      } else if (file.kind == 'video') {
+        prompt = 'Ekli video: ' + file.name + '. Videoyu analiz et ve özetle.';
+      } else {
+        prompt = 'Ekli dosya: ' + file.name + '. İçeriğini incele ve açıkla.';
+      }
+    }
     setState(() {
-      _messages.add(_ChatMessage(role: 'user', content: text));
+      _messages.add(_ChatMessage(
+        role: 'user',
+        content: prompt,
+        attachmentName: file?.name,
+      ));
       _sending = true;
       _controller.clear();
     });
     _scrollToBottom();
     try {
       final history = _messages
-          .where((message) => message.role == 'user' || message.role == 'assistant')
+          .where((message) =>
+              message.role == 'user' || message.role == 'assistant')
           .toList()
           .reversed
           .take(20)
           .toList()
           .reversed
-          .map((message) => {'role': message.role, 'content': message.content})
+          .map((message) => {
+                'role': message.role,
+                'content': message.content,
+              })
           .toList();
-      final reply = await widget.onSend(history);
+      final reply = await widget.onSend(history, file);
       if (!mounted) return;
-      setState(() => _messages.add(
-            _ChatMessage(role: 'assistant', content: reply),
-          ));
+      setState(() {
+        _messages.add(_ChatMessage(role: 'assistant', content: reply));
+        if (identical(_selectedAttachment, file)) {
+          _selectedAttachment = null;
+        }
+      });
       _scrollToBottom();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error is MinaApiException
-            ? error.message
-            : 'Mina şu anda yanıt veremiyor. Tekrar dene.')),
+        SnackBar(
+          content: Text(error is MinaApiException
+              ? error.message
+              : 'Mina şu anda yanıt veremiyor. Tekrar dene.'),
+        ),
       );
     } finally {
       if (mounted) setState(() => _sending = false);
