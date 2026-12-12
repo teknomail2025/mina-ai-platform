@@ -15,6 +15,7 @@ test("voice moderation preserves every completed utterance and checks them in or
     return elements.get(id);
   };
   let socket;
+  const sockets = [];
   let firstModerationResolve;
   let microphoneConstraints;
   let audioContext;
@@ -42,7 +43,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   };
   class FakeWebSocket {
     static OPEN = 1;
-    constructor(url) { this.url = url; this.readyState = 1; this.sent = []; socket = this; }
+    constructor(url) { this.url = url; this.readyState = 1; this.sent = []; socket = this; sockets.push(this); }
     send(value) { this.lastSent = value; this.sent.push(value); }
     close() { this.readyState = 3; this.onclose?.(); }
   }
@@ -116,10 +117,20 @@ test("voice moderation preserves every completed utterance and checks them in or
   socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
   assert.deepEqual(completedVoiceTurns[3], ["", "Yeni yanıt"], "the next completed assistant turn must contain only its own transcript");
   assert.equal(completedVoiceTurns.some(turn => turn.includes("Yarım kalan yanıt") || turn.includes("İptal edilen parça")), false);
+  const staleSocket = socket;
   for (const handler of element("liveVoiceClose").handlers.click) await handler();
   assert.equal(microphoneStopped, true, "ending voice chat must stop microphone tracks");
   assert.equal(audioContext.closed, true, "ending voice chat must close the audio context");
   assert.equal(element("liveVoice").hidden, true);
+  for (const handler of element("voiceModeBtn").handlers.click) await handler();
+  for (let i = 0; i < 20 && sockets.length < 2; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2, "a new voice session must be allowed after closing the previous one");
+  const currentSocket = sockets[1];
+  staleSocket.onclose?.({ code: 1006, reason: "late stale close" });
+  assert.equal(currentSocket.readyState, 1, "a late close event from an old socket must not close the new session");
+  currentSocket.onopen();
+  assert.ok(currentSocket.sent.length, "the current session must remain usable after a stale close event");
+  for (const handler of element("liveVoiceClose").handlers.click) await handler();
 });
 
 test("closing live voice while microphone permission is pending stops the late stream", async () => {
