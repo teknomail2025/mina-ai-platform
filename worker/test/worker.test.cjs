@@ -30,8 +30,24 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const githubBranchStore = new Map([["main","base-main-sha"]]);
   const githubPullRequests = [];
   const githubRevocationRequests = [];
+  const pushDeviceStore = new Map();
+  const fcmOAuthRequests = [];
+  const fcmRequests = [];
   const mockFetch = async (url, options = {}) => {
     const target = String(url);
+    if (target === "https://oauth2.googleapis.com/token") {
+      fcmOAuthRequests.push({ url: target, headers: options.headers, body: options.body });
+      return new Response(JSON.stringify({ access_token: "test-fcm-access-token", expires_in: 3600 }), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
+    if (target.includes("fcm.googleapis.com/v1/projects/") && target.endsWith("/messages:send")) {
+      const payload = JSON.parse(options.body || "{}");
+      fcmRequests.push({ url: target, headers: options.headers, payload });
+      return new Response(JSON.stringify({ name: "projects/mina-test-project/messages/test-message" }), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
     if (target.includes("/v1beta/auth_tokens")) {
       const payload = JSON.parse(options.body || "{}");
       liveTokenRequests.push({ url: target, headers: options.headers, payload });
@@ -162,6 +178,10 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
                 return row;
               }
               if (sql.startsWith("SELECT credentials_cipher, github_login")) return githubConnectionStore.get(values[0]) || null;
+              if (sql.startsWith("SELECT COUNT(*) AS device_count FROM mina_push_devices")) {
+                const count=[...pushDeviceStore.values()].filter(row=>row.user_id===values[0]).length;
+                return { device_count: count };
+              }
               if (sql.startsWith("SELECT user_id FROM mina_github_connections")) return githubConnectionStore.has(values[0]) ? { user_id: values[0] } : null;
               if (sql.startsWith("SELECT attempts, window_started_at FROM mina_admin_login_attempts")) {
                 return loginAttemptStore.get(values[0]) || null;
@@ -212,8 +232,17 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
               if (sql.startsWith("SELECT used FROM mina_daily_usage")) return usageStore.get(usageKey(values[0],values[1],values[2]))||null;
               return sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
             },
-            all: async () => ({ results: disciplineStore.events.slice().reverse() }),
+            all: async () => sql.startsWith("SELECT fid_hash, fid_cipher FROM mina_push_devices")
+              ? { results: [...pushDeviceStore.values()].filter(row=>row.user_id===values[0]).map(row=>({fid_hash:row.fid_hash,fid_cipher:row.fid_cipher})) }
+              : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
+              if (sql.startsWith("INSERT INTO mina_push_devices")) {
+                const [userId,fidHash,fidCipher,platform,createdAt,updatedAt,lastSeenAt]=values;
+                const key=userId+"|"+fidHash,previous=pushDeviceStore.get(key);
+                pushDeviceStore.set(key,{user_id:userId,fid_hash:fidHash,fid_cipher:fidCipher,platform,created_at:previous?.created_at||createdAt,updated_at:updatedAt,last_seen_at:lastSeenAt});
+              } else if (sql.startsWith("DELETE FROM mina_push_devices")) {
+                pushDeviceStore.delete(values[0]+"|"+values[1]);
+              }
               if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE expires_at")) {
                 for (const [key,row] of githubOAuthStateStore) if (row.expires_at <= values[0]) githubOAuthStateStore.delete(key);
               } else if (sql.startsWith("INSERT INTO mina_github_oauth_states")) {
@@ -286,7 +315,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubBranchStore, githubPullRequests, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubBranchStore, githubPullRequests, githubRevocationRequests, pushDeviceStore, fcmOAuthRequests, fcmRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
 
 async function call(worker, endpoint, options = {}) {
