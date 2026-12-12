@@ -14,7 +14,7 @@ Future<void> _prepareAndroidPermissions() async {
   }
 
   var xml = await manifest.readAsString();
-  final openingTag = RegExp(r'<manifest\\b[^>]*>');
+  final openingTag = RegExp(r'<manifest\b[^>]*>');
   if (!openingTag.hasMatch(xml)) {
     stderr.writeln('Android manifest root element could not be located.');
     exitCode = 1;
@@ -31,7 +31,7 @@ Future<void> _prepareAndroidPermissions() async {
     if (RegExp('android:name="$escaped"').hasMatch(xml)) continue;
     xml = xml.replaceFirstMapped(
       openingTag,
-      (match) => '${match.group(0)}\\n    <uses-permission android:name="$permission" />',
+      (match) => '${match.group(0)}\n    <uses-permission android:name="$permission" />',
     );
   }
   await manifest.writeAsString(xml);
@@ -56,7 +56,7 @@ Future<void> _prepareMacOSPermissions() async {
     final value = entry.value.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
     plist = plist.replaceFirst(
       '</dict>',
-      '  <key>${entry.key}</key>\\n  <string>$value</string>\\n</dict>',
+      '  <key>${entry.key}</key>\n  <string>$value</string>\n</dict>',
     );
   }
   await info.writeAsString(plist);
@@ -68,7 +68,7 @@ Future<void> _prepareMacOSPermissions() async {
     if (!xml.contains('<key>com.apple.security.device.audio-input</key>')) {
       xml = xml.replaceFirst(
         '</dict>',
-        '  <key>com.apple.security.device.audio-input</key>\\n  <true/>\\n</dict>',
+        '  <key>com.apple.security.device.audio-input</key>\n  <true/>\n</dict>',
       );
       await file.writeAsString(xml);
     }
