@@ -105,9 +105,11 @@ class MinaApiClient {
     if (messages.isEmpty || messages.length > 20) {
       throw ArgumentError.value(messages.length, 'messages', 'Between 1 and 20 messages are required.');
     }
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
     final response = await _http.post(
       endpoint('/api/chat'),
-      headers: await _headersWithToken()..addAll({'Content-Type': 'application/json'}),
+      headers: headers,
       body: jsonEncode({
         'mode': 'auto',
         'provider': 'gemini',
