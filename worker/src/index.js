@@ -156,12 +156,33 @@ async function getDisciplineState(db, userId) {
   return db.prepare("SELECT user_id, violation_count, restricted_until, appeal_status, appeal_text, updated_at FROM mina_discipline_state WHERE user_id = ?").bind(userId).first();
 }
 async function recordDisciplineViolation(db, userId) {
-  const previous = await getDisciplineState(db, userId);
-  const count = (Number(previous?.violation_count) || 0) + 1;
-  const minutes = DISCIPLINE_MINUTES[Math.min(count, DISCIPLINE_MINUTES.length - 1)];
   const now = Date.now();
-  const restrictedUntil = minutes > 0 ? now + minutes * 60 * 1000 : null;
-  await db.prepare("INSERT INTO mina_discipline_state (user_id, violation_count, restricted_until, appeal_status, appeal_text, updated_at) VALUES (?, ?, ?, 'none', NULL, ?) ON CONFLICT(user_id) DO UPDATE SET violation_count = excluded.violation_count, restricted_until = excluded.restricted_until, appeal_status = 'none', appeal_text = NULL, updated_at = excluded.updated_at").bind(userId, count, restrictedUntil, now).run();
+  // Increment and calculate the restriction in one D1 statement. A read-then-write
+  // sequence can lose simultaneous violations and understate the discipline level.
+  const updated = await db.prepare(
+    "INSERT INTO mina_discipline_state (user_id, violation_count, restricted_until, appeal_status, appeal_text, updated_at) " +
+    "VALUES (?, 1, NULL, 'none', NULL, ?) " +
+    "ON CONFLICT(user_id) DO UPDATE SET " +
+    "violation_count = mina_discipline_state.violation_count + 1, " +
+    "restricted_until = CASE mina_discipline_state.violation_count + 1 " +
+    "WHEN 1 THEN NULL WHEN 2 THEN ? WHEN 3 THEN ? WHEN 4 THEN ? WHEN 5 THEN ? " +
+    "WHEN 6 THEN ? WHEN 7 THEN ? WHEN 8 THEN ? ELSE ? END, " +
+    "appeal_status = 'none', appeal_text = NULL, updated_at = excluded.updated_at " +
+    "RETURNING violation_count, restricted_until"
+  ).bind(
+    userId, now,
+    now + 15 * 60 * 1000,
+    now + 30 * 60 * 1000,
+    now + 60 * 60 * 1000,
+    now + 120 * 60 * 1000,
+    now + 240 * 60 * 1000,
+    now + 360 * 60 * 1000,
+    now + 600 * 60 * 1000,
+    now + 600 * 60 * 1000
+  ).first();
+  const count = Number(updated?.violation_count) || 1;
+  const minutes = DISCIPLINE_MINUTES[Math.min(count, DISCIPLINE_MINUTES.length - 1)];
+  const restrictedUntil = minutes > 0 ? Number(updated?.restricted_until) || now + minutes * 60 * 1000 : null;
   await db.prepare("INSERT INTO mina_discipline_events (user_id, violation_count, restriction_minutes, created_at) VALUES (?, ?, ?, ?)").bind(userId, count, minutes, now).run();
   return { count, minutes, restrictedUntil };
 }
