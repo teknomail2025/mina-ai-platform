@@ -173,3 +173,55 @@ test("muting while microphone permission is pending disables the track when it a
   for (const handler of element("liveVoiceClose").handlers.click) await handler();
   assert.equal(track.stopped, true, "closing must stop the microphone track");
 });
+
+test("voice moderation fails closed and stops the microphone when the safety endpoint is unavailable", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "..", "voice.js"), "utf8");
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      id, hidden: true, disabled: false, textContent: "", text: "", dataset: {},
+      handlers: {}, addEventListener(name, callback) { (this.handlers[name] ||= []).push(callback); }
+    });
+    return elements.get(id);
+  };
+  let socket;
+  let microphoneStopped = false;
+  const track = { enabled: true, stop() { microphoneStopped = true; } };
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+  const fetch = async url => {
+    if (String(url).endsWith("/api/live-token")) return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-live" }) };
+    if (String(url).endsWith("/api/live-minute")) return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    if (String(url).endsWith("/api/discipline/voice-check")) return { ok: false, status: 503, json: async () => ({ error: "Safety check unavailable" }) };
+    throw new Error("Unexpected fetch: " + url);
+  };
+  class FakeWebSocket {
+    static OPEN = 1;
+    constructor() { this.readyState = 1; socket = this; }
+    send() {}
+    close() { this.readyState = 3; this.onclose?.(); }
+  }
+  class FakeAudioContext {
+    constructor() { this.sampleRate = 48000; this.currentTime = 0; this.destination = {}; }
+    async resume() {}
+    async close() {}
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
+    createGain() { return { gain: { value: 0 }, connect() {} }; }
+  }
+  const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
+  const document = { getElementById: element };
+  const navigator = { mediaDevices: { getUserMedia: async () => stream } };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  vm.runInNewContext(source, context, { filename: "voice.js" });
+  for (const handler of element("voiceModeBtn").handlers.click) await handler();
+  for (let i = 0; i < 20 && !socket; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(socket, "voice session should connect before the moderation check");
+  socket.onopen();
+  socket.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+  for (let i = 0; i < 20 && !element("liveVoiceStatus").textContent.includes("dinliyorum"); i++) await new Promise(resolve => setImmediate(resolve));
+  socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Test konuşması" }, turnComplete: true } }) });
+  for (let i = 0; i < 30 && !microphoneStopped; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(microphoneStopped, true, "microphone must stop if the safety endpoint returns an error");
+  assert.equal(element("liveVoiceStatus").textContent, "Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.");
+  assert.equal(element("liveVoice").hidden, true, "the voice session must not remain active after a failed safety check");
+});
