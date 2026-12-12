@@ -310,7 +310,7 @@ async function callOpenAI(env,model,payload){
 }
 async function callHuggingFace(env,model,payload){
   const systemInstruction=getSystemInstruction(payload);
-  const messages=[{role:"system",content:systemInstruction},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\\n")}))];
+  const messages=[{role:"system",content:systemInstruction},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}))];
   const selectedModel=model==="advanced"?(env.HF_ADVANCED_MODEL||env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash"):(env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash");
   return fetch("https://router.huggingface.co/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.HF_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({model:selectedModel,messages,temperature:0.7,max_tokens:1800})});
 }
@@ -951,7 +951,7 @@ export default {
     }
     else if(provider==="openai") upstream=await callOpenAI(env,body.model==="advanced"?"advanced":"fast",payload);
     else if(provider==="anthropic") upstream=await callAnthropic(env,body.model==="advanced"?"advanced":"fast",payload);
-    else {await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);return json({error:"Hugging Face sohbet bağlantısı henüz etkinleştirilmedi."},501,cors);}
+    else if(provider==="huggingface") upstream=await callHuggingFace(env,body.model==="advanced"?"advanced":"fast",payload);
     const raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
     if(!upstream.ok){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,new Error("AI provider request failed: "+provider+" HTTP "+upstream.status+"; model="+model));return json({error:provider==="gemini"?geminiProviderFailure(upstream.status,body.video?"Video analizi":"Sohbet"):"Yapay zekâ sağlayıcısı isteği reddetti.",provider_status:upstream.status,requested_model:requestedModel,last_model:model},upstream.status===429?429:502,cors);}
     const parts=parsed?.candidates?.[0]?.content?.parts||[];
