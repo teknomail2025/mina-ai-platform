@@ -1982,6 +1982,42 @@ test("Hugging Face chat uses the Inference Providers router with Mina system and
   assert.match(request.payload.messages[2].content, /Önceki yanıt/);
 });
 
+test("Hugging Face chat fails safely when HF_TOKEN is not configured", async () => {
+  const { worker, providerRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    body: { provider: "huggingface", messages: [{ role: "user", content: "Merhaba Mina." }] }
+  });
+  assert.equal(result.status, 503);
+  assert.match(result.data.error, /sunucuda yapılandırılmamış/);
+  assert.equal(providerRequests.length, 0);
+});
+
+test("Hugging Face rate limits refund the reserved daily chat quota", async () => {
+  const { worker, usageStore, usageKey } = createWorker(
+    async () => new Response(JSON.stringify({ error: { message: "provider rate limit" } }), { status: 429 })
+  );
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    env: { ...env, HF_TOKEN: "test-huggingface-token" },
+    body: { provider: "huggingface", messages: [{ role: "user", content: "Merhaba Mina." }] }
+  });
+  assert.equal(result.status, 429);
+  assert.doesNotMatch(JSON.stringify(result.data), /provider rate limit/);
+  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const dateValues = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
+  const today = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
+  assert.equal(usageStore.get(usageKey("Argion", "chat", today))?.used, 0);
+});
+
 test("Hugging Face advanced model can be configured independently", async () => {
   const { worker, providerRequests } = createWorker();
   const login = await call(worker, "/api/auth/login", {
@@ -2336,6 +2372,15 @@ test("failed image generation refunds its daily quota and records a self-healing
   assert.doesNotMatch(incidents[0].message, /private image provider diagnostic|test-gemini-key/);
 });
 
+
+test("web settings allow only configured AI providers and persist provider selection locally", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  assert.match(appSource, /const PROVIDER_KEY = "mina-ai-provider-v1"/);
+  assert.match(appSource, /provider:minaProvider==="auto"\?"gemini":minaProvider/);
+  assert.match(appSource, /id="minaProviderSelect"/);
+  assert.match(appSource, /option.disabled=!data.configured\?\.\[key\]/);
+  assert.match(appSource, /localStorage\.setItem\(PROVIDER_KEY,minaProvider\)/);
+});
 
 test("Mina uses Turkish as her native and default response language", () => {
   const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
