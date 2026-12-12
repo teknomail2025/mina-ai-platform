@@ -7,7 +7,7 @@ This directory contains Mina's shared Flutter client for Android, Windows, and m
 - Mina API base URL is supplied at build time with `--dart-define=MINA_API_BASE=...`; the default points to the existing Mina Worker API.
 - Authentication uses the existing `/api/auth/login`, `/api/auth/me`, and `/api/auth/logout` endpoints. Session tokens are stored through the platform secure-storage plugin, never in source code or plain preferences.
 - Text chat uses the existing `/api/chat` route, sends Turkish as the default language, and keeps provider credentials on the Worker.
-- Image attachments support JPG, PNG, and WEBP up to 8 MB. Android offers camera capture and gallery selection; Windows and macOS use the platform image/file picker.
+- Image attachments support JPG, PNG, and WEBP up to 8 MB. Android offers camera capture and gallery selection; Windows and macOS use the platform image/file picker. Image bytes are sent only with that chat request to Mina Worker; the mobile client does not persist image contents. Vision capability is enabled only for the request that includes an image.
 - The microphone button starts Turkish speech-to-text only after the user taps it. Recognition stops after 30 seconds or a short pause; only the recognized text is sent to Mina. This is dictation, not continuous two-way audio.
 - Android camera/microphone permissions and macOS microphone/speech privacy declarations are added by `tool/prepare_platforms.dart`. Windows microphone access is controlled by Windows privacy settings; Windows speech recognition support is currently beta.
 - Requests carry a platform identifier. The server remains the authority for authorization and user data.
