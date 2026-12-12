@@ -104,7 +104,21 @@ class MinaApiClient {
     return data;
   }
 
-  Future<void> logout() => _tokenStore.clear();
+  Future<void> logout() async {
+    try {
+      final response = await _http.post(
+        endpoint('/api/auth/logout'),
+        headers: await _headersWithToken(),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final data = _decode(response);
+        throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+      }
+    } finally {
+      // Clear the local credential even if the server cannot be reached.
+      await _tokenStore.clear();
+    }
+  }
 
   Future<Map<String, String>> _headersWithToken() async {
     final headers = _headers();
