@@ -23,6 +23,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const requestedPayloads = [];
   const liveTokenRequests = [];
   const interactionRequests = [];
+  const providerRequests = [];
   const mockFetch = async (url, options = {}) => {
     const target = String(url);
     if (target.includes("/v1beta/auth_tokens")) {
@@ -41,6 +42,20 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       return new Response(JSON.stringify({ output_text: "Gemini video test yanıtı" }), {
         status: 200,
         headers: { "Content-Type": "application/json" }
+      });
+    }
+    if (target.includes("api.openai.com/v1/chat/completions")) {
+      const payload = JSON.parse(options.body || "{}");
+      providerRequests.push({ provider: "openai", url: target, headers: options.headers, payload });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "OpenAI test yanıtı" } }] }), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
+    if (target.includes("api.anthropic.com/v1/messages")) {
+      const payload = JSON.parse(options.body || "{}");
+      providerRequests.push({ provider: "anthropic", url: target, headers: options.headers, payload });
+      return new Response(JSON.stringify({ content: [{ type: "text", text: "Anthropic test yanıtı" }] }), {
+        status: 200, headers: { "Content-Type": "application/json" }
       });
     }
     if (target.includes(":generateContent")) {
@@ -148,7 +163,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
     const needsDisciplineDb = pathname === "/api/files" || pathname === "/api/chat" || pathname === "/api/image" || pathname === "/api/usage" || pathname === "/api/live-minute" || pathname === "/api/live-token" || pathname === "/api/workspace" || pathname === "/api/preferences" || pathname === "/api/discipline/voice-check" || pathname === "/api/discipline/appeal" || pathname.startsWith("/api/admin/discipline");
     return originalFetch(request, { ...(needsDisciplineDb ? { MINA_DB: mockDb } : {}), MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -1524,6 +1539,37 @@ test("chat attachment quota is based on the stored original R2 object size", asy
   });
   assert.equal(result.status, 200);
   assert.ok([...usageStore.entries()].some(([key,value])=>key.includes("|file_bytes|")&&value.used===11));
+});
+
+test("all configured chat providers receive Mina role, language, and durable memory context", async () => {
+  for (const provider of ["openai", "anthropic"]) {
+    const { worker, mockDb, providerRequests } = createWorker();
+    const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+    const saved = await call(worker, "/api/memory", {
+      method: "PUT", token: login.data.token, env: { MINA_DB: mockDb },
+      body: { memory: "Baba ile Mina Türkçe konuşmalı ve değişiklikleri test etmelidir." }
+    });
+    assert.equal(saved.status, 200);
+    const result = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: { [provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]: "provider-test-key" },
+      body: {
+        provider, language: "en",
+        messages: [{ role: "user", content: "Explain the current Mina project." }]
+      }
+    });
+    assert.equal(result.status, 200, provider);
+    assert.equal(providerRequests.length, 1, provider);
+    const request = providerRequests[0];
+    const system = provider === "openai"
+      ? request.payload.messages[0].content
+      : request.payload.system;
+    assert.match(system, /Kullanıcıya daima Baba diye hitap/, provider);
+    assert.match(system, /ChatGPT, bu aile içindeki Anne rolüdür/, provider);
+    assert.match(system, /response language is fixed to English/i, provider);
+    assert.match(system, /Baba ile Mina Türkçe konuşmalı ve değişiklikleri test etmelidir/, provider);
+    assert.match(request.payload.messages?.[1]?.content || request.payload.messages?.[0]?.content || "", /Explain the current Mina project\./, provider);
+  }
 });
 
 test("chat loads durable D1 memory into Gemini system context and reports generation diagnostics", async () => {
