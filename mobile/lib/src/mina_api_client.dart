@@ -131,8 +131,23 @@ class MinaApiClient {
   }
 
   Future<void> deleteStoredFile(String id) async {
-    if (!RegExp(r'^[0-9a-f-]{36}
+    if (!RegExp(r'^[0-9a-f-]{36}$', caseSensitive: false).hasMatch(id)) {
+      throw ArgumentError.value(id, 'id', 'A valid stored file id is required.');
+    }
+    final response = await _http.delete(
+      endpoint('/api/files/' + Uri.encodeComponent(id)),
+      headers: await _headersWithToken(),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+  }
+
+  Future<Map<String, dynamic>> sendChat({
     required List<Map<String, String>> messages,
+    Map<String, dynamic>? attachment,
+    String? storedFileId,
   }) async {
     if (messages.isEmpty || messages.length > 20) {
       throw ArgumentError.value(messages.length, 'messages', 'Between 1 and 20 messages are required.');
