@@ -35,11 +35,11 @@ Hugging Face chat uses the OpenAI-compatible Inference Providers endpoint. The d
 
 ## GitHub App connection
 
-Create a GitHub App (not a classic OAuth App) and register the exact callback URL above. Grant only the repository permissions needed by Mina: **Metadata: read** and **Contents: read and write**. Select the repositories that Mina may access when installing the App. Enable user authorization (OAuth) and use the App's Client ID and Client Secret.
+Create a GitHub App (not a classic OAuth App) and register the exact callback URL above. Grant only the repository permissions needed by Mina: **Metadata: read**, **Contents: read and write**, and **Pull requests: read and write**. Select the repositories that Mina may access when installing the App. Enable user authorization (OAuth) and use the App's Client ID and Client Secret.
 
 The Worker implements the GitHub App web authorization flow with one-time state, PKCE S256, short-lived user access tokens, refresh-token rotation, and AES-GCM encryption at rest using a key derived from `SESSION_SECRET`. GitHub access and refresh tokens are never sent to the browser. Tokens are stored in D1 and require reconnecting if `SESSION_SECRET` is rotated. The OAuth callback consumes state once and rejects expired or replayed callbacks.
 
-Mina's GitHub workspace can list repositories accessible to the user token, read UTF-8 text files, and create or update files through explicit commits. File updates require the current file SHA; new files require explicit create intent. The UI asks for confirmation before a commit. No branch merge, pull request merge, workflow dispatch, or production deployment is performed by this integration.
+Mina's GitHub workspace can list repositories accessible to the user token, read UTF-8 text files, create isolated `mina/...` branches, and create or update files only on those branches through explicit commits. The Worker rejects writes to the repository default branch and verifies that the selected Mina branch exists. File updates require the current file SHA; new files require explicit create intent. The UI asks for confirmation before a commit. Mina can open draft pull requests from a `mina/...` branch to the repository default branch; PRs are never merged automatically. No branch merge, pull request merge, workflow dispatch, or production deployment is performed by this integration.
 
 ## Self-healing safeguards
 
