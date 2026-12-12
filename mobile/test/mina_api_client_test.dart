@@ -364,6 +364,17 @@ void main() {
         ),
         throwsArgumentError,
       );
+      await expectLater(
+        client.sendChat(
+          messages: [{'role': 'user', 'content': 'Resmi incele.'}],
+          attachment: MinaChatAttachment(
+            name: 'bozuk.png',
+            mimeType: 'image/png',
+            bytes: Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]),
+          ),
+        ),
+        throwsArgumentError,
+      );
       expect(httpClient.requests, isEmpty);
       client.close();
     });
