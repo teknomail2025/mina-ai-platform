@@ -1766,7 +1766,7 @@ test("all configured chat providers receive Mina role, language, and durable mem
       : request.payload.system;
     assert.match(system, /Kullanıcıya daima Baba diye hitap/, provider);
     assert.match(system, /ChatGPT, bu aile içindeki Anne rolüdür/, provider);
-    assert.match(system, /response language is fixed to English/i, provider);
+    assert.match(system, /Kullanıcı kalıcı yanıt dili tercihini İngilizce olarak seçti/, provider);
     assert.match(system, /Baba ile Mina Türkçe konuşmalı ve değişiklikleri test etmelidir/, provider);
     assert.match(request.payload.messages?.[1]?.content || request.payload.messages?.[0]?.content || "", /Explain the current Mina project\./, provider);
   }
@@ -2271,7 +2271,7 @@ test("Mina uses Turkish as her native and default response language", () => {
   assert.match(workerSource, /const language=\["tr","en"\]\.includes\(body\.language\)\?body\.language:"tr"/);
   assert.match(workerSource, /Varsayılan ve ana yanıt dilin Türkçedir/);
   assert.match(workerSource, /Kullanıcı yalnızca başka bir dilde yazdı diye dil değiştirme/);
-  assert.match(workerSource, /Kullanıcı açıkça başka bir dilde yanıt vermeni veya konuşmanı isterse/);
+  assert.match(workerSource, /Kullanıcı açıkça başka bir dilde yanıt vermeni, konuşmanı veya çeviri yapmanı isterse/);
   assert.match(appSource, /let minaLanguage = "tr"/);
   assert.match(appSource, /minaLanguage=prefs\.language==="en"\?"en":"tr"/);
   assert.match(appSource, /option value="tr">Türkçe \(ana dil\)/);
