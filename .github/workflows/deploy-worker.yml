@@ -30,7 +30,7 @@ jobs:
       - name: Validate Worker and run complete test suite
         working-directory: worker
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --ignore-scripts --no-audit --no-fund
           npm run check
           npm test
           npx wrangler deploy --dry-run --config wrangler.production.toml
