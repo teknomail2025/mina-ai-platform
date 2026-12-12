@@ -433,7 +433,8 @@ async function getUsableGitHubToken(env,userId) {
       await env.MINA_DB.prepare("DELETE FROM mina_github_connections WHERE user_id = ?").bind(userId).run();
       throw new Error("GitHub authorization expired");
     }
-    const refreshed=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,grant_type:"refresh_token",refresh_token:credentials.refresh_token})});
+    const refreshBody=new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,grant_type:"refresh_token",refresh_token:credentials.refresh_token});
+    const refreshed=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},body:refreshBody.toString()});
     const result=await githubJson(refreshed);
     if(!result.access_token)throw new Error("GitHub token refresh failed");
     credentials={access_token:result.access_token,refresh_token:result.refresh_token||credentials.refresh_token,expires_at:result.expires_in?now+Number(result.expires_in):null,refresh_expires_at:result.refresh_token_expires_in?now+Number(result.refresh_token_expires_in):credentials.refresh_expires_at};
@@ -593,7 +594,8 @@ export default {
       if(!stateRow||Number(stateRow.expires_at)<=Math.floor(Date.now()/1000))return githubFrontendRedirect(env,"expired");
       const verifierData=await decryptGitHubCredentials(stateRow.verifier_cipher,env.SESSION_SECRET);
       const redirectUri=env.GITHUB_REDIRECT_URI;
-      const tokenResponse=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:redirectUri,code_verifier:verifierData.verifier})});
+      const tokenBody=new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:redirectUri,code_verifier:verifierData.verifier});
+      const tokenResponse=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},body:tokenBody.toString()});
       const tokenData=await tokenResponse.json().catch(()=>({}));
       if(!tokenResponse.ok||!tokenData.access_token)return githubFrontendRedirect(env,"token-error");
       const profileResponse=await fetch("https://api.github.com/user",{headers:{"Accept":"application/vnd.github+json","Authorization":"Bearer "+tokenData.access_token,"X-GitHub-Api-Version":GITHUB_API_VERSION}});
