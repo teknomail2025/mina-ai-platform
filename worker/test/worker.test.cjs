@@ -271,6 +271,17 @@ test("production deployment workflows require explicit main-branch dispatch", ()
   assert.match(pagesWorkflow, /if:\s*github\.ref == 'refs\/heads\/main'/);
 });
 
+test("health endpoint fails closed when the D1 database is unavailable", async () => {
+  const { worker } = createWorker();
+  const unavailableDb = { prepare() { return { first: async () => { throw new Error("D1 unavailable"); } }; } };
+  const result = await call(worker, "/api/health", { env: { MINA_DB: unavailableDb } });
+  assert.equal(result.status, 503);
+  assert.equal(result.data.ok, false);
+  assert.equal(result.data.databaseReady, false);
+  assert.equal(result.data.memoryConfigured, false);
+  assert.equal(result.data.adminAuthConfigured, false);
+});
+
 test("health endpoint is public and reports service status", async () => {
   const { worker } = createWorker();
   const result = await call(worker, "/api/health");
