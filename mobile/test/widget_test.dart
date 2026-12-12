@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -51,7 +51,9 @@ void main() {
         }
         if (request.url.path == '/api/chat') {
           chatPayload = jsonDecode(request.body) as Map<String, dynamic>;
-          chatAuthorization = request.headers.entries\n              .firstWhere((entry) => entry.key.toLowerCase() == 'authorization')\n              .value;
+          chatAuthorization = request.headers.entries
+              .firstWhere((entry) => entry.key.toLowerCase() == 'authorization')
+              .value;
           return http.Response(
             jsonEncode({
               'choices': [
