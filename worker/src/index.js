@@ -332,6 +332,12 @@ async function signSession(payload, secret) {
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(encoded)));
   return encoded + "." + base64UrlEncode(signature);
 }
+async function ensureAdminAuthSchema(db) {
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_admin_login_attempts (ip_hash TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_admin_login_attempts_updated ON mina_admin_login_attempts(updated_at)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_admin_sessions (jti TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, revoked_at INTEGER, created_at INTEGER NOT NULL)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_admin_sessions_expiry ON mina_admin_sessions(expires_at)").run();
+}
 async function clientAddressHash(request) {
   const address = request.headers.get("CF-Connecting-IP") || "unknown";
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(address)));
@@ -437,6 +443,7 @@ export default {
    const now=Math.floor(Date.now()/1000);
    await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/");
    if(env.MINA_DB){
+     await ensureAdminAuthSchema(env.MINA_DB);
      await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)").bind(now,now-86400).run();
      await env.MINA_DB.prepare("DELETE FROM mina_admin_login_attempts WHERE updated_at <= ?").bind(now-86400).run();
    }
@@ -459,6 +466,8 @@ export default {
     if(!env.MINA_DB)return json({error:"Güvenli giriş deposu yapılandırılmamış."},503,cors);
     const now=Math.floor(Date.now()/1000);
     let ipHash;
+    try{await ensureAdminAuthSchema(env.MINA_DB);}
+    catch(error){return json({error:"Giriş güvenlik deposu hazırlanamadı."},503,cors);}
     try{ipHash=await clientAddressHash(request);if(await readLoginAttempts(env.MINA_DB,ipHash,now)>=10)return json({error:"Çok fazla başarısız giriş denemesi. 15 dakika sonra tekrar dene."},429,{...cors,"Retry-After":"900","Cache-Control":"no-store"});}
     catch(error){return json({error:"Giriş güvenlik kontrolü şu anda kullanılamıyor."},503,cors);}
     if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)){
