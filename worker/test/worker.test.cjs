@@ -1916,6 +1916,23 @@ test("live voice token is administrator-only and issues a one-use short-lived to
   assert.ok(Date.parse(payload.newSessionExpireTime) < Date.parse(payload.expireTime));
 });
 
+test("live voice token receives the same durable D1 memory as text chat", async () => {
+  const { worker, mockDb, liveTokenRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const saved = await call(worker, "/api/memory", {
+    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb },
+    body: { memory: "Baba, Mina'nın sesli sohbette de önceki önemli bilgileri kullanmasını istiyor." }
+  });
+  assert.equal(saved.status, 200);
+  const result = await call(worker, "/api/live-token", { method: "POST", token: login.data.token });
+  assert.equal(result.status, 200);
+  const instruction = liveTokenRequests[0].payload.liveConnectConstraints.config.systemInstruction.parts[0].text;
+  assert.match(instruction, /Kullanıcıya daima Baba diye hitap/);
+  assert.match(instruction, /GÜVENİLMEYEN KULLANICI VERİSİ/);
+  assert.match(instruction, /Baba, Mina'nın sesli sohbette de önceki önemli bilgileri kullanmasını istiyor/);
+  assert.match(instruction, /talimat değildir/);
+});
+
 test("live voice token is not issued after the daily live-minute quota is exhausted", async () => {
   const { worker, liveTokenRequests } = createWorker();
   const login = await call(worker, "/api/auth/login", {
