@@ -51,7 +51,7 @@ void main() {
         }
         if (request.url.path == '/api/chat') {
           chatPayload = jsonDecode(request.body) as Map<String, dynamic>;
-          chatAuthorization = request.headers['authorization'];
+          chatAuthorization = request.headers.entries\n              .firstWhere((entry) => entry.key.toLowerCase() == 'authorization')\n              .value;
           return http.Response(
             jsonEncode({
               'choices': [
