@@ -772,16 +772,14 @@ export default {
           uses:1,
           expireTime:new Date(Date.now()+30*60*1000).toISOString(),
           newSessionExpireTime:new Date(Date.now()+60*1000).toISOString(),
-          liveConnectConstraints:{
+          bidiGenerateContentSetup:{
             model:"models/"+liveModel,
-            config:{
             generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:"Aoede"}}}},
             inputAudioTranscription:{},
             outputAudioTranscription:{},
             sessionResumption:{},
             realtimeInputConfig:{automaticActivityDetection:{disabled:false}},
             systemInstruction:{parts:[{text:SYSTEM_PROMPT+" Sesli konuşmada kısa, anlaşılır ve doğal cevaplar ver. Kullanıcı sözünü keserse hemen dinlemeye geç."+buildDurableMemoryInstruction(liveDurableMemory)+liveConversationInstruction}]}
-            }
           }
         })
       });
