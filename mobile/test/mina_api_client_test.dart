@@ -49,11 +49,20 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
-        expect(request.url.path, '/api/auth/me');
-        expect(request.method, 'GET');
+        if (request.url.path == '/api/auth/me') {
+          expect(request.method, 'GET');
+          expect(request.headers['authorization'], 'Bearer session-token');
+          return http.Response(
+            jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        expect(request.url.path, '/api/auth/logout');
+        expect(request.method, 'POST');
         expect(request.headers['authorization'], 'Bearer session-token');
         return http.Response(
-          jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          jsonEncode({'logged_out': true}),
           200,
           headers: {'content-type': 'application/json'},
         );
