@@ -72,7 +72,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       githubTokenRequests.push({ url: target, payload });
       if (fetchOverride) return fetchOverride(target, options);
       if (payload.grant_type === "refresh_token") return new Response(JSON.stringify({ access_token: "ghu_refreshed_test", refresh_token: "ghr_refreshed_test", expires_in: 28800, refresh_token_expires_in: 15897600 }), { status: 200, headers: { "Content-Type": "application/json" } });
-      return new Response(JSON.stringify({ access_token: "ghu_test_access", refresh_token: "ghr_test_refresh", expires_in: 28800, refresh_token_expires_in: 15897600, token_type: "bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ access_token: "ghu_test_access", refresh_token: "ghr_test_refresh", expires_in: payload.code === "short-lived-code" ? 1 : 28800, refresh_token_expires_in: 15897600, token_type: "bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (target === "https://api.github.com/user") return new Response(JSON.stringify({ login: "mina-test-user", id: 98765 }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (target.startsWith("https://api.github.com/user/repos?")) return new Response(JSON.stringify([{ id: 123, full_name: "mina-test-user/demo", name: "demo", owner: { login: "mina-test-user" }, private: false, default_branch: "main", description: "Test repository", html_url: "https://github.com/mina-test-user/demo", permissions: { contents: "write" } }]), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -2016,6 +2016,20 @@ test("GitHub App OAuth uses one-time state, PKCE and stores encrypted expiring c
   assert.equal(status.data.configured, true);
   const replay = await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
   assert.match(replay.headers.get("Location"), /github=expired/);
+});
+
+test("GitHub expiring user access tokens refresh before repository API calls", async () => {
+  const { worker, githubTokenRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
+  const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
+  const state = new URL(start.data.authorizationUrl).searchParams.get("state");
+  await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=short-lived-code&state="+encodeURIComponent(state)), configured);
+  const repos = await call(worker, "/api/github/repos", { token: login.data.token, env: configured });
+  assert.equal(repos.status, 200);
+  assert.equal(githubTokenRequests.length, 2);
+  assert.equal(githubTokenRequests[1].payload.grant_type, "refresh_token");
+  assert.equal(githubTokenRequests[1].payload.refresh_token, "ghr_test_refresh");
 });
 
 test("GitHub repository API lists only accessible repositories and safely reads file content", async () => {
