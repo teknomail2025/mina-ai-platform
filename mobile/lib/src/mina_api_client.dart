@@ -312,6 +312,42 @@ class MinaApiClient {
     return data;
   }
 
+  Future<Map<String, dynamic>> getWorkspace() async {
+    final response = await _http.get(
+      endpoint('/api/workspace'),
+      headers: await _headersWithToken(),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    if (data['data'] is! Map<String, dynamic> || data['version'] is! int) {
+      throw const MinaApiException(502, 'Bulut sohbet geçmişi okunamadı.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> putWorkspace({
+    required int version,
+    required Map<String, dynamic> data,
+  }) async {
+    final response = await _http.put(
+      endpoint('/api/workspace'),
+      headers: await _headersWithToken(),
+      body: jsonEncode({'version': version, 'data': data}),
+    );
+    final result = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(result['error']));
+    }
+    if (result['version'] is! int) {
+      throw const MinaApiException(502, 'Bulut sohbet geçmişi kaydedilemedi.');
+    }
+    return result;
+  }
+
   Future<Map<String, dynamic>> currentUser() async {
     final response = await _http.get(
       endpoint('/api/auth/me'),
