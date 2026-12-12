@@ -440,8 +440,10 @@ unawaited(_scrollController.animateTo(
     });
   }
   Future<void> _loadWorkspace() async {
+    if (mounted && !_workspaceLoading) setState(() => _workspaceLoading = true);
     try {
       final remote = await widget.apiClient.getWorkspace();
+      _workspaceConflict = false;
       final data = Map<String, dynamic>.from(remote['data'] as Map);
       final rawConversations = data['conversations'];
       _conversations
@@ -613,6 +615,27 @@ unawaited(_scrollController.animateTo(
         }
       }
     });
+  }
+
+  Future<void> _confirmReloadWorkspace() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Bulut sohbetlerini yeniden yükle?'),
+        content: const Text('Bu cihazdaki eşitlenmemiş değişiklikler kaybolabilir. Devam etmeden önce önemli mesajlarını kopyaladığından emin ol.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Buluttan yükle'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await _loadWorkspace();
   }
 
   Future<void> _showConversationHistory() async {
@@ -962,7 +985,7 @@ unawaited(_scrollController.animateTo(
                     content: const Text('Sohbet başka bir cihazda değişti. Bu cihazdaki veriler korundu; otomatik eşitleme durduruldu.'),
                     actions: [
                       TextButton(
-                        onPressed: () => unawaited(_loadWorkspace()),
+                        onPressed: _confirmReloadWorkspace,
                         child: const Text('Yeniden yükle'),
                       ),
                     ],
