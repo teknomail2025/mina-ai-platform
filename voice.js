@@ -153,7 +153,7 @@
           });
           return;
         }
-        if(msg.serverContent?.interrupted){stopPlayback();setStatus("Seni dinliyorum…","listening");}
+        if(msg.serverContent?.interrupted){stopPlayback();pendingOutputText="";setStatus("Seni dinliyorum…","listening");}
         const inputText=msg.serverContent?.inputTranscription?.text;
         const outputText=msg.serverContent?.outputTranscription?.text;
         if(inputText){pendingInputText+=inputText;transcript.textContent=ui("Sen: ")+pendingInputText;}
