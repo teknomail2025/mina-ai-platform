@@ -92,6 +92,49 @@ class MinaApiClient {
     return data;
   }
 
+  Future<bool> hasSession() async {
+    final token = await _tokenStore.read();
+    return token != null && token.isNotEmpty;
+  }
+
+  Future<void> clearLocalSession() => _tokenStore.clear();
+
+  Future<Map<String, dynamic>> sendChat({
+    required List<Map<String, String>> messages,
+  }) async {
+    if (messages.isEmpty || messages.length > 20) {
+      throw ArgumentError.value(messages.length, 'messages', 'Between 1 and 20 messages are required.');
+    }
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/chat'),
+      headers: headers,
+      body: jsonEncode({
+        'mode': 'auto',
+        'provider': 'gemini',
+        'model': 'auto',
+        'language': 'tr',
+        'capabilities': {'chat': true},
+        'messages': messages,
+      }),
+    );
+    final data = _decode(response);
+    final choices = data['choices'];
+    final content = choices is List && choices.isNotEmpty && choices.first is Map
+        ? (choices.first as Map)['message'] is Map
+            ? ((choices.first as Map)['message'] as Map)['content']
+            : null
+        : null;
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        content is! String ||
+        content.isEmpty) {
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
   Future<Map<String, dynamic>> currentUser() async {
     final response = await _http.get(
       endpoint('/api/auth/me'),

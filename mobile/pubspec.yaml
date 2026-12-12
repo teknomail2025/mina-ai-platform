@@ -1,5 +1,5 @@
 name: mina_companion
-description: Shared cross-platform client foundation for Mina AI.
+description: Turkish-first cross-platform Mina AI companion app.
 publish_to: "none"
 version: 0.1.0+1
 
@@ -8,6 +8,8 @@ environment:
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   flutter_secure_storage: ^9.2.4
   http: ^1.2.2
