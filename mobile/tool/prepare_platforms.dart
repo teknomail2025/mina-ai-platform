@@ -11,7 +11,7 @@ Future<void> _prepareAndroidMinimumSdk() async {
   if (await gradleKts.exists()) {
     final gradle = await gradleKts.readAsString();
     final updated = gradle.replaceAll(
-      RegExp(r'minSdk\\s*=\\s*flutter\\.minSdkVersion'),
+      RegExp(r'minSdk\s*=\s*flutter\.minSdkVersion'),
       'minSdk = 24',
     );
     if (updated != gradle) await gradleKts.writeAsString(updated);
@@ -20,7 +20,7 @@ Future<void> _prepareAndroidMinimumSdk() async {
   if (await gradleGroovy.exists()) {
     final gradle = await gradleGroovy.readAsString();
     final updated = gradle.replaceAll(
-      RegExp(r'minSdkVersion\\s+flutter\\.minSdkVersion'),
+      RegExp(r'minSdkVersion\s+flutter\.minSdkVersion'),
       'minSdkVersion 24',
     );
     if (updated != gradle) await gradleGroovy.writeAsString(updated);
@@ -35,7 +35,7 @@ Future<void> _prepareAndroidPermissions() async {
     return;
   }
   var xml = await manifest.readAsString();
-  final openingTag = RegExp(r'<manifest\\b[^>]*>');
+  final openingTag = RegExp(r'<manifest\b[^>]*>');
   if (!openingTag.hasMatch(xml)) {
     stderr.writeln('Android manifest root element could not be located.');
     exitCode = 1;
@@ -54,18 +54,8 @@ Future<void> _prepareAndroidPermissions() async {
     if (RegExp('android:name="$escaped"').hasMatch(xml)) continue;
     xml = xml.replaceFirstMapped(
       openingTag,
-      (match) => '${match.group(0)}\\n    <uses-permission android:name="$permission" />',
+      (match) => '${match.group(0)}\n    <uses-permission android:name="$permission" />',
     );
-  }
-  if (!xml.contains('<queries>') && !xml.contains('android.speech.RecognitionService')) {
-    const queries = '''
-    <queries>
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
-    </queries>
-''';
-    xml = xml.replaceFirst('<application', '$queries    <application');
   }
   await manifest.writeAsString(xml);
   stdout.writeln('Prepared Android network, camera, microphone and Bluetooth permissions.');
@@ -87,7 +77,7 @@ Future<void> _prepareMacOSPermissions() async {
     final value = entry.value.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
     final rootEnd = plist.lastIndexOf('</dict>');
     if (rootEnd < 0) throw const FormatException('Info.plist root dictionary is invalid.');
-    plist = '${plist.substring(0, rootEnd)}  <key>${entry.key}</key>\\n  <string>$value</string>\\n${plist.substring(rootEnd)}';
+    plist = '${plist.substring(0, rootEnd)}  <key>${entry.key}</key>\n  <string>$value</string>\n${plist.substring(rootEnd)}';
   }
   await info.writeAsString(plist);
   for (final name in ['DebugProfile.entitlements', 'Release.entitlements']) {
@@ -101,7 +91,7 @@ Future<void> _prepareMacOSPermissions() async {
       if (xml.contains('<key>$permission</key>')) continue;
       final rootEnd = xml.lastIndexOf('</dict>');
       if (rootEnd < 0) throw FormatException('$name root dictionary is invalid.');
-      xml = '${xml.substring(0, rootEnd)}  <key>$permission</key>\\n  <true/>\\n${xml.substring(rootEnd)}';
+      xml = '${xml.substring(0, rootEnd)}  <key>$permission</key>\n  <true/>\n${xml.substring(rootEnd)}';
     }
     await file.writeAsString(xml);
   }
