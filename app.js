@@ -582,6 +582,17 @@
       return data;
     };
     const showError=message=>{content.replaceChildren();content.append(workspaceNote(message));};
+    const createMinaBranch=async repository=>{
+      const suggested="mina/ai-work-"+new Date().toISOString().slice(0,10);
+      const branch=prompt("Mina çalışma dalı adı (mina/...):",suggested);
+      if(!branch)return;
+      if(!branch.startsWith("mina/")){alert("Güvenlik için dal adı mina/ ile başlamalı.");return;}
+      if(!confirm(repository.full_name+" deposunda "+branch+" dalı oluşturulsun mu? Varsayılan dal değiştirilmeyecek."))return;
+      try{
+        const result=await api("/api/github/repo/branch",{method:"POST",body:JSON.stringify({owner:repository.full_name.split("/")[0],repo:repository.name,branch})});
+        alert("Mina çalışma dalı oluşturuldu: "+result.branch);
+      }catch(error){alert(error.message||"Mina dalı oluşturulamadı.");}
+    };
     const showRepositories=async()=>{
       content.replaceChildren();
       content.append(workspaceNote("Erişebildiğin depolar yükleniyor…"));
@@ -595,7 +606,9 @@
           const title=document.createElement("strong");title.textContent=repository.full_name;
           const meta=document.createElement("small");meta.textContent=(repository.private?"Özel depo":"Herkese açık depo")+" · Varsayılan dal: "+repository.default_branch+" · "+(repository.permissions?.push?"Yazma izni":"Salt okunur");
           const open=workspaceButton("Dosyaları görüntüle",()=>showRepositoryContents(repository, ""));
-          card.append(title,meta,open);content.append(card);
+          card.append(title,meta,open);
+          if(repository.permissions?.push)card.append(workspaceButton("Mina çalışma dalı oluştur",()=>createMinaBranch(repository)));
+          content.append(card);
         });
         if(data.truncated)content.append(workspaceNote("İlk 100 depo gösteriliyor."));
       }catch(error){showError(error.message||"Depolar yüklenemedi.");}
@@ -632,7 +645,35 @@
         const query=new URLSearchParams({owner:repository.full_name.split("/")[0],repo:repository.name,path});
         const data=await api("/api/github/repo/contents?"+query.toString());
         loading.remove();
-        const pre=document.createElement("pre");pre.className="workspace-code-preview";pre.textContent=data.file.content;pre.style.whiteSpace="pre-wrap";pre.style.overflowWrap="anywhere";pre.style.maxHeight="420px";pre.style.overflow="auto";content.append(pre);
+        if(repository.permissions?.push){
+          const editor=document.createElement("textarea");editor.className="workspace-code-editor";editor.value=data.file.content;editor.rows=18;editor.spellcheck=false;editor.style.width="100%";editor.style.maxHeight="480px";editor.style.overflow="auto";content.append(editor);
+          content.append(workspaceButton("Mina dalına kaydet",async()=>{
+            const branch=prompt("Kaydedilecek Mina dalı (mina/...):","mina/ai-work");
+            if(!branch)return;
+            const message=prompt("Commit mesajı:","Mina: update "+data.file.name);
+            if(!message)return;
+            if(!confirm(repository.full_name+"/"+path+" dosyası "+branch+" dalına kaydedilsin mi? Varsayılan dal doğrudan değiştirilmeyecek."))return;
+            try{
+              const result=await api("/api/github/repo/contents",{method:"PUT",body:JSON.stringify({owner:repository.full_name.split("/")[0],repo:repository.name,path,branch,content:editor.value,message,sha:data.file.sha})});
+              alert("Dosya Mina dalına kaydedildi. Commit: "+(result.commit||"oluşturuldu"));
+            }catch(error){alert(error.message||"Dosya kaydedilemedi.");}
+          }));
+          content.append(workspaceButton("Mina dalından pull request oluştur",async()=>{
+            const head=prompt("Kaynak Mina dalı (mina/...):","mina/ai-work");
+            if(!head)return;
+            const title=prompt("Pull request başlığı:","Mina değişiklikleri");
+            if(!title)return;
+            const description=prompt("Pull request açıklaması:","Mina tarafından hazırlanan değişiklikler.");
+            if(description===null)return;
+            if(!confirm(head+" dalından "+repository.default_branch+" dalına pull request oluşturulsun mu?"))return;
+            try{
+              const result=await api("/api/github/repo/pull-request",{method:"POST",body:JSON.stringify({owner:repository.full_name.split("/")[0],repo:repository.name,head,base:repository.default_branch,title,body:description})});
+              alert("Pull request oluşturuldu: #"+result.number+" "+result.url);
+            }catch(error){alert(error.message||"Pull request oluşturulamadı.");}
+          }));
+        }else{
+          const pre=document.createElement("pre");pre.className="workspace-code-preview";pre.textContent=data.file.content;pre.style.whiteSpace="pre-wrap";pre.style.overflowWrap="anywhere";pre.style.maxHeight="420px";pre.style.overflow="auto";content.append(pre);
+        }
       }catch(error){loading.textContent=error.message||"Dosya okunamadı.";}
     };
     const refresh=async()=>{
