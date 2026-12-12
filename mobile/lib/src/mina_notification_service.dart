@@ -98,8 +98,15 @@ class MinaNotificationService {
   String? _currentFid;
   bool _enabled = false;
   bool _disposed = false;
+  final StreamController<bool> _enabledChanges = StreamController<bool>.broadcast();
 
   bool get isEnabled => _enabled;
+  Stream<bool> get onEnabledChanged => _enabledChanges.stream;
+
+  void _setEnabled(bool value) {
+    _enabled = value;
+    if (!_enabledChanges.isClosed) _enabledChanges.add(value);
+  }
 
   static Future<MinaNotificationService> create({
     required MinaApiClient apiClient,
@@ -143,7 +150,7 @@ class MinaNotificationService {
 
   Future<void> initialize() async {
     if (!isConfigured || _disposed) return;
-    _enabled = await _preferences!.readEnabled();
+    _setEnabled(await _preferences!.readEnabled());
     _registrationSubscription = _messaging!.onRegistered.listen(
       (fid) => unawaited(_handleRegistered(fid)),
       onError: (Object error) {
@@ -196,7 +203,7 @@ class MinaNotificationService {
         _serverRegistrationCompleter!.complete();
       }
     } catch (error, stackTrace) {
-      _enabled = false;
+      _setEnabled(false);
       await _preferences?.writeEnabled(false);
       await _messaging?.setAutoInitEnabled(false);
       if (_serverRegistrationCompleter != null &&
@@ -211,7 +218,7 @@ class MinaNotificationService {
     final allowed = await _messaging!.requestPermission();
     if (!allowed) return false;
 
-    _enabled = true;
+    _setEnabled(true);
     await _preferences!.writeEnabled(true);
     _registrationCompleter = Completer<String>();
     _serverRegistrationCompleter = Completer<void>();
@@ -226,7 +233,7 @@ class MinaNotificationService {
       );
       return true;
     } catch (_) {
-      _enabled = false;
+      _setEnabled(false);
       await _preferences!.writeEnabled(false);
       await _messaging.setAutoInitEnabled(false);
       try {
@@ -238,7 +245,7 @@ class MinaNotificationService {
 
   Future<void> disable() async {
     if (!isConfigured || _disposed) return;
-    _enabled = false;
+    _setEnabled(false);
     await _preferences!.writeEnabled(false);
     await _messaging!.setAutoInitEnabled(false);
     final fid = _currentFid;
@@ -255,5 +262,6 @@ class MinaNotificationService {
   Future<void> dispose() async {
     _disposed = true;
     await _registrationSubscription?.cancel();
+    await _enabledChanges.close();
   }
 }
