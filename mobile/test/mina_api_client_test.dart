@@ -138,6 +138,45 @@ void main() {
       client.close();
     });
 
+    test('clears an expired secure session when current-user returns 401', () async {
+      final tokenStore = _FakeTokenStore()..token = 'expired-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient(
+          (_) => http.Response(
+            jsonEncode({'error': 'Unauthorized.'}),
+            401,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      await expectLater(client.currentUser(), throwsA(isA<MinaApiException>()));
+      expect(tokenStore.token, isNull);
+      expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
+    test('clears an expired secure session when chat returns 401', () async {
+      final tokenStore = _FakeTokenStore()..token = 'expired-token';
+      final client = MinaApiClient(
+        tokenStore: tokenStore,
+        httpClient: _FakeHttpClient(
+          (_) => http.Response(
+            jsonEncode({'error': 'Unauthorized.'}),
+            401,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      await expectLater(
+        client.sendChat(messages: [{'role': 'user', 'content': 'Merhaba'}]),
+        throwsA(isA<MinaApiException>()),
+      );
+      expect(tokenStore.token, isNull);
+      expect(tokenStore.clearCount, 1);
+      client.close();
+    });
+
     test('rejects empty or oversized chat history before network access', () async {
       final httpClient = _FakeHttpClient(
         (_) => throw StateError('No request should be sent.'),
