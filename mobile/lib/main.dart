@@ -351,6 +351,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
           : _authenticated
               ? MinaChatScreen(
                   username: (_user['username'] ?? 'Baba').toString(),
+                  apiClient: _api,
                   onLogout: _logout,
                   onSend: _sendChat,
                   onPickAttachment: widget.attachmentPicker ?? pickMinaAttachment,
