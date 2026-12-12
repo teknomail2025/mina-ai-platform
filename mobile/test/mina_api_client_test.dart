@@ -596,6 +596,7 @@ void main() {
           expect(request.url.path, '/api/workspace');
           expect(request.method, 'PUT');
           expect(request.headers['authorization'], 'Bearer session-token');
+          expect(request.headers['content-type'], 'application/json');
           final body = jsonDecode((request as http.Request).body) as Map;
           expect(body['version'], 4);
           expect(body['data']['conversations'][0]['id'], 'chat-1');
