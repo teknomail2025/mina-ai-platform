@@ -50,8 +50,29 @@ Future<void> main() async {
   } else {
     stdout.writeln('Android internet permission already present.');
   }
+  if (!xml.contains('android.permission.RECORD_AUDIO')) {
+    final openingTag = RegExp(r'<manifest\b[^>]*>');
+    xml = xml.replaceFirstMapped(
+      openingTag,
+      (match) => '${match.group(0)}\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
+    );
+    await manifest.writeAsString(xml);
+    stdout.writeln('Prepared Android microphone permission (requested only when voice starts).');
+  }
 
-  for (final path in [
+  final infoPlist = File('macos/Runner/Info.plist');
+  if (await infoPlist.exists()) {
+    var plist = await infoPlist.readAsString();
+    if (!plist.contains('NSMicrophoneUsageDescription')) {
+      plist = plist.replaceFirst(
+        '</dict>',
+        '  <key>NSMicrophoneUsageDescription</key>\n  <string>Mina sesli sohbet için mikrofonu yalnızca sen başlattığında kullanır.</string>\n</dict>',
+      );
+      await infoPlist.writeAsString(plist);
+    }
+  }
+
+  for (final path of [
     'macos/Runner/DebugProfile.entitlements',
     'macos/Runner/Release.entitlements',
   ]) {
@@ -62,18 +83,29 @@ Future<void> main() async {
       return;
     }
     var plist = await entitlements.readAsString();
+    if (!plist.contains('</dict>')) {
+      stderr.writeln('Could not locate the macOS entitlements dictionary in $path.');
+      exitCode = 1;
+      return;
+    }
+    var changed = false;
     if (!plist.contains('com.apple.security.files.user-selected.read-only')) {
-      if (!plist.contains('</dict>')) {
-        stderr.writeln('Could not locate the macOS entitlements dictionary in $path.');
-        exitCode = 1;
-        return;
-      }
       plist = plist.replaceFirst(
         '</dict>',
         '  <key>com.apple.security.files.user-selected.read-only</key>\n  <true/>\n</dict>',
       );
+      changed = true;
+    }
+    if (!plist.contains('com.apple.security.device.audio-input')) {
+      plist = plist.replaceFirst(
+        '</dict>',
+        '  <key>com.apple.security.device.audio-input</key>\n  <true/>\n</dict>',
+      );
+      changed = true;
+    }
+    if (changed) {
       await entitlements.writeAsString(plist);
-      stdout.writeln('Enabled user-selected read-only file access in $path.');
+      stdout.writeln('Enabled selected-file and microphone access in $path.');
     }
   }
 }
