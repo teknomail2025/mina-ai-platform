@@ -94,7 +94,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
   Future<void> _logout() async {
     String? message;
     try {
-      await _api.logout();
+      if (await _api.hasSession()) await _api.logout();
     } catch (_) {
       message = 'Sunucu oturumu iptal edemedi; cihazdaki oturum anahtarı yine de silindi.';
     }
