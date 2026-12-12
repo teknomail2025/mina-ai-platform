@@ -561,6 +561,34 @@ export default {
     const token=await signSession({sub:env.ADMIN_USERNAME,iat:now,exp:now+expiresIn,remembered:rememberMe,jti},env.SESSION_SECRET);
     return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
   }
+  if(url.pathname==="/api/github/callback"&&request.method==="GET"){
+    const frontendBase=(()=>{try{const target=new URL(env.GITHUB_FRONTEND_URL||"https://teknomail2025.github.io");return target.protocol==="https:"?target.origin:"https://teknomail2025.github.io";}catch{return "https://teknomail2025.github.io";}})();
+    const redirect=(result)=>{const target=new URL(frontendBase);target.searchParams.set("github",result);return Response.redirect(target.toString(),302);};
+    if(url.searchParams.has("error"))return redirect("denied");
+    const code=url.searchParams.get("code")||"",state=url.searchParams.get("state")||"";
+    if(!code||code.length>512||!state||state.length>256||!env.MINA_DB||!env.SESSION_SECRET||!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET||!githubRedirectUriIsSafe(env.GITHUB_REDIRECT_URI))return redirect("failed");
+    try{
+      await ensureGitHubSchema(env.MINA_DB);
+      const stateHash=await githubSha256(state);
+      const stateRow=await env.MINA_DB.prepare("SELECT verifier_enc, expires_at FROM mina_github_oauth_states WHERE state_hash = ?").bind(stateHash).first();
+      await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE state_hash = ?").bind(stateHash).run();
+      if(!stateRow||Number(stateRow.expires_at)<=Math.floor(Date.now()/1000))return redirect("failed");
+      const verifier=await decryptGitHubSecret(stateRow.verifier_enc,env.SESSION_SECRET);
+      const tokenResponse=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:env.GITHUB_REDIRECT_URI,code_verifier:verifier})});
+      const tokenData=await tokenResponse.json().catch(()=>({}));
+      if(!tokenResponse.ok||typeof tokenData.access_token!=="string"||!tokenData.access_token)return redirect("failed");
+      const userResponse=await fetch("https://api.github.com/user",{headers:{"Accept":"application/vnd.github+json","Authorization":"Bearer "+tokenData.access_token,"X-GitHub-Api-Version":"2026-03-10"}});
+      const githubUser=await userResponse.json().catch(()=>({}));
+      if(!userResponse.ok||!Number.isSafeInteger(githubUser.id)||typeof githubUser.login!=="string"||!githubUser.login)return redirect("failed");
+      const accessEnc=await encryptGitHubSecret(tokenData.access_token,env.SESSION_SECRET);
+      const refreshEnc=typeof tokenData.refresh_token==="string"&&tokenData.refresh_token?await encryptGitHubSecret(tokenData.refresh_token,env.SESSION_SECRET):null;
+      const now=Math.floor(Date.now()/1000);
+      const expiresAt=Number.isFinite(Number(tokenData.expires_in))?now+Number(tokenData.expires_in):null;
+      const refreshExpiresAt=Number.isFinite(Number(tokenData.refresh_token_expires_in))?now+Number(tokenData.refresh_token_expires_in):null;
+      await env.MINA_DB.prepare("INSERT INTO mina_github_connection (id, access_token_enc, refresh_token_enc, token_expires_at, refresh_expires_at, github_user, github_user_id, scopes, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET access_token_enc = excluded.access_token_enc, refresh_token_enc = excluded.refresh_token_enc, token_expires_at = excluded.token_expires_at, refresh_expires_at = excluded.refresh_expires_at, github_user = excluded.github_user, github_user_id = excluded.github_user_id, scopes = excluded.scopes, updated_at = excluded.updated_at").bind(accessEnc,refreshEnc,expiresAt,refreshExpiresAt,githubUser.login,githubUser.id,typeof tokenData.scope==="string"?tokenData.scope:"",now).run();
+      return redirect("connected");
+    }catch(error){return redirect("failed");}
+  }
   if(url.pathname==="/api/health"&&request.method==="GET"){let databaseReady=false;if(env.MINA_DB){try{const probe=await env.MINA_DB.prepare("SELECT 1 AS ok").first();databaseReady=Number(probe?.ok)===1;}catch{databaseReady=false;}}return json({ok:databaseReady,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET&&databaseReady),memoryConfigured:databaseReady,databaseReady,fileStorageConfigured:!!env.MINA_FILES},databaseReady?200:503,cors);}
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
