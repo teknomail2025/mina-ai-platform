@@ -476,7 +476,7 @@ unawaited(_scrollController.animateTo(
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sohbet geçmişi buluttan alınamadı: ' + error.message)),
+          SnackBar(content: Text('Sohbet geçmişi buluttan alınamadı: ${error.message}')),
         );
       }
     } catch (_) {
@@ -535,7 +535,7 @@ unawaited(_scrollController.animateTo(
 
   void _createConversation({bool save = true}) {
     final now = DateTime.now().millisecondsSinceEpoch;
-    final id = now.toString() + '-' + DateTime.now().microsecondsSinceEpoch.toString();
+    final id = '$now-${DateTime.now().microsecondsSinceEpoch}';
     final conversation = <String, dynamic>{
       'id': id,
       'title': 'Yeni sohbet',
@@ -620,7 +620,7 @@ unawaited(_scrollController.animateTo(
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(error.statusCode == 409
                 ? 'Sohbet geçmişi başka bir cihazda değişti. Veri kaybını önlemek için eşitlemeyi durdurdum.'
-                : 'Sohbet geçmişi buluta kaydedilemedi: ' + error.message)),
+                : 'Sohbet geçmişi buluta kaydedilemedi: ${error.message}')),
           );
         }
       } catch (_) {
