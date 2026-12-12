@@ -538,10 +538,25 @@
       const repoLabel=document.createElement("label");repoLabel.textContent="Depo";repoLabel.className="workspace-field-label";
       const repoSelect=document.createElement("select");repoSelect.className="workspace-select";repoSelect.disabled=true;
       repoLabel.append(repoSelect);host.append(repoLabel);
+      const branchLabel=document.createElement("label");branchLabel.textContent="Mina çalışma dalı (mina/...)";branchLabel.className="workspace-field-label";
+      const branchInput=document.createElement("input");branchInput.className="workspace-input";branchInput.type="text";branchInput.placeholder="mina/ai-work-20261212";branchLabel.append(branchInput);host.append(branchLabel);
+      const branchStatus=workspaceNote("Güvenlik için varsayılan dala doğrudan commit yapılamaz. Önce Mina çalışma dalı oluştur.");host.append(branchStatus);
+      host.append(workspaceButton("Mina çalışma dalı oluştur",async()=>{
+        const selected=repoSelect.value,parts=selected.split("/");
+        if(parts.length!==2){alert("Önce depo seç.");return;}
+        const suggested="mina/ai-work-"+new Date().toISOString().slice(0,10).replace(/-/g,"");
+        const name=prompt("Mina çalışma dalı adı:",branchInput.value||suggested);
+        if(!name)return;
+        try{
+          const result=await githubRequest("/api/github/branch",{method:"POST",body:JSON.stringify({owner:parts[0],repo:parts[1],branch:name})});
+          branchInput.value=result.branch;fileSha="";branchStatus.textContent="Çalışma dalı hazır: "+result.branch+" · Varsayılan dal değişmedi.";
+        }catch(error){alert(error.message||"Mina çalışma dalı oluşturulamadı.");}
+      }));
       const pathLabel=document.createElement("label");pathLabel.textContent="Dosya yolu";pathLabel.className="workspace-field-label";
       const pathInput=document.createElement("input");pathInput.className="workspace-input";pathInput.type="text";pathInput.placeholder="src/index.js";pathLabel.append(pathInput);host.append(pathLabel);
       pathInput.addEventListener("input",()=>{fileSha="";});
-      repoSelect.addEventListener("change",()=>{fileSha="";});
+      branchInput.addEventListener("input",()=>{fileSha="";});
+      repoSelect.addEventListener("change",()=>{fileSha="";branchInput.value="";branchStatus.textContent="Yeni depo seçildi. Mina için ayrı çalışma dalı oluştur.";});
       const editor=document.createElement("textarea");editor.className="workspace-code-editor";editor.rows=14;editor.spellcheck=false;editor.placeholder="Dosya içeriği…";host.append(editor);
       const commitLabel=document.createElement("label");commitLabel.className="workspace-field-label";commitLabel.textContent="Commit mesajı";
       const commitMessage=document.createElement("input");commitMessage.className="workspace-input";commitMessage.type="text";commitMessage.value="Update file";commitLabel.append(commitMessage);host.append(commitLabel);
@@ -552,6 +567,7 @@
         if(parts.length!==2||!pathInput.value.trim()){alert("Önce depo ve dosya yolu seç.");return;}
         try{
           const query=new URLSearchParams({owner:parts[0],repo:parts[1],path:pathInput.value.trim()});
+          if(branchInput.value.trim())query.set("ref",branchInput.value.trim());
           const result=await githubRequest("/api/github/file?"+query.toString());
           editor.value=result.file.content;fileSha=result.file.sha;commitMessage.value="Update "+result.file.path;
           fileStatus.textContent="Dosya yüklendi · SHA "+fileSha.slice(0,8);
@@ -559,10 +575,10 @@
       }));
       host.append(workspaceButton("Değişikliği GitHub'a kaydet",async()=>{
         const selected=repoSelect.value,parts=selected.split("/");
-        if(parts.length!==2||!pathInput.value.trim()||!commitMessage.value.trim()){alert("Depo, dosya yolu ve commit mesajı gerekli.");return;}
+        if(parts.length!==2||!pathInput.value.trim()||!commitMessage.value.trim()||!branchInput.value.trim()){alert("Depo, Mina çalışma dalı, dosya yolu ve commit mesajı gerekli.");return;}
         if(!confirm("Bu dosya değişikliği GitHub deposuna commit edilsin mi?"))return;
         try{
-          const payload={owner:parts[0],repo:parts[1],path:pathInput.value.trim(),content:editor.value,message:commitMessage.value.trim()};
+          const payload={owner:parts[0],repo:parts[1],branch:branchInput.value.trim(),path:pathInput.value.trim(),content:editor.value,message:commitMessage.value.trim()};
           if(fileSha)payload.sha=fileSha;else payload.createNew=true;
           const result=await githubRequest("/api/github/file",{method:"PUT",body:JSON.stringify(payload)});
           fileSha=result.file.sha||"";
@@ -570,8 +586,22 @@
           alert("GitHub dosyası kaydedildi.");
         }catch(error){alert(error.message||"GitHub dosyası kaydedilemedi.");}
       }));
+      host.append(workspaceButton("Taslak PR oluştur",async()=>{
+        const selected=repoSelect.value,parts=selected.split("/"),head=branchInput.value.trim();
+        if(parts.length!==2||!head.startsWith("mina/")){alert("Önce Mina çalışma dalı oluştur.");return;}
+        const title=prompt("Taslak PR başlığı:");if(!title?.trim())return;
+        const description=prompt("PR açıklaması:")||"";
+        if(!confirm("GitHub üzerinde "+head+" dalından varsayılan dala taslak PR oluşturulsun mu?"))return;
+        try{
+          const selectedRepo=repoSelect.selectedOptions[0];
+          const base=selectedRepo?.dataset.defaultBranch||"main";
+          const result=await githubRequest("/api/github/pull-request",{method:"POST",body:JSON.stringify({owner:parts[0],repo:parts[1],head,base,title:title.trim(),body:description})});
+          fileStatus.textContent="Taslak PR oluşturuldu: #"+result.number;
+          alert("Taslak PR oluşturuldu: "+result.url);
+        }catch(error){alert(error.message||"Taslak PR oluşturulamadı.");}
+      }));
       const repos=await githubRequest("/api/github/repos");
-      for(const item of repos.repositories||[]){const option=document.createElement("option");option.value=item.full_name;option.textContent=item.full_name+(item.private?" · Özel":" · Açık");repoSelect.append(option);}
+      for(const item of repos.repositories||[]){const option=document.createElement("option");option.value=item.full_name;option.dataset.defaultBranch=item.default_branch||"main";option.textContent=item.full_name+(item.private?" · Özel":" · Açık");repoSelect.append(option);}
       repoSelect.disabled=repoSelect.options.length===0;
       if(!repoSelect.options.length)host.append(workspaceNote("Bu GitHub App için erişilebilir depo bulunamadı. App kurulumunda Metadata okuma ve depo erişim izinlerini kontrol et."));
       else fileStatus.textContent=(repos.count||repos.repositories.length)+" depo erişilebilir.";
