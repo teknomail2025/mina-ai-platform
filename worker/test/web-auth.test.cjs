@@ -38,5 +38,5 @@ test("static frontend applies a restrictive Content Security Policy", () => {
 
 test("admin token uses session storage unless persistent login is explicitly selected", () => {
   assert.ok(authSource.includes("setToken(data.token,data.remembered===true)"));
-  assert.ok(authSource.includes("if(rememberMe)localStorage.setItem(TOKEN_KEY,value);else sessionStorage.setItem(TOKEN_KEY,value)"));
+  assert.ok(authSource.includes("(rememberMe?localStorage:sessionStorage).setItem(TOKEN_KEY,value)"));
 });
