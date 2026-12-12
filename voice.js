@@ -153,11 +153,12 @@
           });
           return;
         }
-        if(msg.serverContent?.interrupted){stopPlayback();pendingOutputText="";setStatus("Seni dinliyorum…","listening");}
+        const interrupted=!!msg.serverContent?.interrupted;
+        if(interrupted){stopPlayback();pendingOutputText="";setStatus("Seni dinliyorum…","listening");}
         const inputText=msg.serverContent?.inputTranscription?.text;
         const outputText=msg.serverContent?.outputTranscription?.text;
         if(inputText){pendingInputText+=inputText;transcript.textContent=ui("Sen: ")+pendingInputText;}
-        if(outputText){pendingOutputText+=outputText;transcript.textContent=ui("Mina: ")+pendingOutputText;}
+        if(outputText&&!interrupted){pendingOutputText+=outputText;transcript.textContent=ui("Mina: ")+pendingOutputText;}
         const parts=msg.serverContent?.modelTurn?.parts||[];
         for(const part of parts){const data=part.inlineData?.data||part.inline_data?.data;if(data)playPcm(data);}
         if(msg.serverContent?.turnComplete){
