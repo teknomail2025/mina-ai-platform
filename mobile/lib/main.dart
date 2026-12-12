@@ -148,7 +148,16 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
         setState(() => _messages.add({'role': 'assistant', 'content': answer}));
       }
     } on MinaApiException catch (error) {
-      if (mounted) {
+      if (error.statusCode == 401) {
+        await _api.clearLocalSession();
+        if (mounted) {
+          setState(() {
+            _username = null;
+            _messages.clear();
+            _loginError = 'Oturum süresi doldu. Lütfen yeniden giriş yap.';
+          });
+        }
+      } else if (mounted) {
         setState(() => _messages.add({
               'role': 'assistant',
               'content': 'Şu anda yanıt veremedim: ${error.message}',
