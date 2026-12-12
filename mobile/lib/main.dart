@@ -424,7 +424,7 @@ unawaited(_scrollController.animateTo(
         : attachment!.isImage
             ? 'Eklediğim resmi incele.'
             : 'Eklediğim dosyayı incele.';
-    final displayText = attachment == null ? text : '$text\\n[Ek: ${attachment.name}]';
+    final displayText = attachment == null ? text : '$text\n[Ek: ${attachment.name}]';
     setState(() {
       _messages.add(_ChatMessage(role: 'user', content: displayText));
       _sending = true;
