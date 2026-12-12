@@ -72,7 +72,7 @@ Future<void> main() async {
     }
   }
 
-  for (final path of [
+  for (final path in [
     'macos/Runner/DebugProfile.entitlements',
     'macos/Runner/Release.entitlements',
   ]) {
