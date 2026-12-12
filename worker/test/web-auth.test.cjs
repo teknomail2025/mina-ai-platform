@@ -16,6 +16,13 @@ test("admin login does not opt into persistent storage by default", () => {
   assert.ok(loginHtml.includes("Oturumumu açık tut"));
 });
 
+test("legacy persistent admin tokens are revoked and no longer read from localStorage", () => {
+  assert.match(authSource, /const legacyPersistentToken=/);
+  assert.match(authSource, /nativeFetch\(API_BASE\+"\\/api\\/auth\\/logout"/);
+  assert.match(authSource, /Authorization:"Bearer "\+legacyPersistentToken/);
+  assert.match(authSource, /const token=\(\)=>\{try\{return sessionStorage\.getItem\(TOKEN_KEY\)\|\|"";\}catch\{return "";\}\}/);
+});
+
 test("static frontend applies a restrictive Content Security Policy", () => {
   const policy = loginHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/i)?.[1];
   assert.ok(policy, "CSP meta policy must exist in the document head");
