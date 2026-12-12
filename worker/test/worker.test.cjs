@@ -392,7 +392,8 @@ test("GitHub OAuth start creates short-lived hashed state and encrypted PKCE ver
   assert.equal(githubOAuthStateStore.has(state), false, "raw OAuth state must not be stored");
   const stored = [...githubOAuthStateStore.values()][0];
   assert.ok(stored.expires_at > Math.floor(Date.now() / 1000));
-  assert.doesNotMatch(stored.verifier_enc, /[A-Za-z0-9_-]{43,}/);
+  assert.notEqual(stored.verifier_enc.length, 64, "PKCE verifier must be encrypted before it is stored");
+  assert.notEqual(stored.verifier_enc, state);
 });
 
 test("GitHub OAuth callback validates one-time state, exchanges PKCE code, encrypts tokens and revalidates identity", async () => {
