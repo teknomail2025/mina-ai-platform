@@ -213,7 +213,7 @@
   }
   async function cleanup(hide=true,expectedSessionId=null){
     if(expectedSessionId!==null&&expectedSessionId!==sessionId)return;
-    const cleanupSessionId=++sessionId;connecting=false;
+    sessionId++;connecting=false;
     intentionalClose=true;
     if(setupTimer)clearTimeout(setupTimer);setupTimer=null;
     if(liveQuotaTimer)clearInterval(liveQuotaTimer);liveQuotaTimer=null;
@@ -228,8 +228,6 @@
     if(hide)panel.hidden=true;
     openBtn.disabled=false;
     if(closingAudioContext){try{await closingAudioContext.close();}catch{}}
-    // An older cleanup must never alter UI or resources belonging to a newer session.
-    if(sessionId!==cleanupSessionId)return;
   }
   window.addEventListener("mina:unauthenticated",()=>cleanup(true));
   openBtn.addEventListener("click",()=>{panel.hidden=false;start();});
