@@ -99,15 +99,16 @@
     return btoa(binary);
   }
   function stopPlayback(){ playing.forEach(p=>{try{p.stop();}catch{}});playing=[];nextPlayTime=0; }
-  function playPcm(base64) {
-    if(!audioContext)return;
+  function playPcm(base64,currentSessionId) {
+    if(currentSessionId!==sessionId||!audioContext)return;
+    const playbackContext=audioContext;
     const binary=atob(base64), pcm=new Int16Array(binary.length/2);
     for(let i=0;i<pcm.length;i++) pcm[i]=(binary.charCodeAt(i*2)&255)|(binary.charCodeAt(i*2+1)<<8);
-    const buffer=audioContext.createBuffer(1,pcm.length,24000), channel=buffer.getChannelData(0);
+    const buffer=playbackContext.createBuffer(1,pcm.length,24000), channel=buffer.getChannelData(0);
     for(let i=0;i<pcm.length;i++) channel[i]=pcm[i]/32768;
-    const node=audioContext.createBufferSource();node.buffer=buffer;node.connect(audioContext.destination);
-    const start=Math.max(audioContext.currentTime+0.03,nextPlayTime);node.start(start);nextPlayTime=start+buffer.duration;
-    playing.push(node);node.onended=()=>{playing=playing.filter(x=>x!==node);if(!playing.length&&active)setStatus("Seni dinliyorum…","listening");};
+    const node=playbackContext.createBufferSource();node.buffer=buffer;node.connect(playbackContext.destination);
+    const start=Math.max(playbackContext.currentTime+0.03,nextPlayTime);node.start(start);nextPlayTime=start+buffer.duration;
+    playing.push(node);node.onended=()=>{playing=playing.filter(x=>x!==node);if(currentSessionId===sessionId&&!playing.length&&active)setStatus("Seni dinliyorum…","listening");};
     setStatus("Mina konuşuyor…","speaking");
   }
   async function failVoice(message,currentSessionId) {
@@ -170,7 +171,7 @@
         if(inputText){pendingInputText+=inputText;transcript.textContent=ui("Sen: ")+pendingInputText;}
         if(outputText&&!interrupted){pendingOutputText+=outputText;transcript.textContent=ui("Mina: ")+pendingOutputText;}
         const parts=msg.serverContent?.modelTurn?.parts||[];
-        if(!interrupted){for(const part of parts){const data=part.inlineData?.data||part.inline_data?.data;if(data)playPcm(data);}}
+        if(!interrupted){for(const part of parts){const data=part.inlineData?.data||part.inline_data?.data;if(data)playPcm(data,currentSessionId);}}
         if(msg.serverContent?.turnComplete){
           const completedInput=pendingInputText.trim();
           const completedOutput=pendingOutputText.trim();
