@@ -1495,7 +1495,7 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.ok(liveTokenRequests[0].payload.newSessionExpireTime);
   const constraints = liveTokenRequests[0].payload.bidiGenerateContentSetup;
   assert.equal(constraints.model, "models/gemini-4-live");
-  const setup = constraints.config;
+  const setup = constraints;
   assert.deepEqual(setup.generationConfig.responseModalities, ["AUDIO"]);
   assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Aoede");
   assert.ok(setup.inputAudioTranscription);
@@ -1504,7 +1504,8 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.deepEqual(setup.realtimeInputConfig.automaticActivityDetection, { disabled: false });
   assert.match(setup.systemInstruction.parts[0].text, /AİLE ROLLERİ/);
   assert.equal(liveTokenRequests[0].payload.authToken, undefined);
-  assert.equal(liveTokenRequests[0].payload.bidiGenerateContentSetup, undefined);
+  assert.equal(liveTokenRequests[0].payload.liveConnectConstraints, undefined);
+  assert.ok(liveTokenRequests[0].payload.bidiGenerateContentSetup);
 });
 
 test("Live voice token endpoint uses the configured Live model ID", async () => {
