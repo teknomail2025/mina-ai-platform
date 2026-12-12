@@ -30,6 +30,7 @@
   const STORAGE_KEY = "mina-ai-conversations-v1";
   const MEMORY_KEY = "mina-ai-user-memory-v1";
   const LANGUAGE_KEY = "mina-ai-language-v1";
+  try { localStorage.removeItem("mina-ai-provider-v1"); } catch {}
   const PROJECTS_KEY = "mina-ai-projects-v1";
   const PINNED_KEY = "mina-ai-pinned-v1";
   const LIBRARY_KEY = "mina-ai-library-v1";
@@ -500,6 +501,80 @@
     button.addEventListener("click",action); return button;
   }
   function workspaceNote(text) { const p=document.createElement("p"); p.className="workspace-note"; p.textContent=text; return p; }
+  async function githubRequest(path,options={}) {
+    const response=await fetch(API_BASE+path,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||"GitHub işlemi başarısız.");
+    return data;
+  }
+  async function renderGitHubWorkspace() {
+    const host=document.createElement("div");
+    host.append(workspaceNote("GitHub hesabını güvenli OAuth ile bağla. Erişebildiğin depoları listeleyebilir, dosyaları okuyabilir ve açıkça onayladığın değişiklikleri commit edebilirsin."));
+    openWorkspace("GitHub çalışma alanı",host);
+    const statusLine=workspaceNote("GitHub bağlantısı kontrol ediliyor…");host.append(statusLine);
+    try {
+      const status=await githubRequest("/api/github/status");
+      if(!status.configured){
+        statusLine.textContent="GitHub App henüz sunucuya yapılandırılmadı. OAuth Client ID, Client Secret ve callback URL ayarları gerekli.";
+        host.append(workspaceNote("Callback adresi: https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback"));
+        return;
+      }
+      if(!status.connected){
+        statusLine.textContent="Henüz GitHub hesabı bağlı değil.";
+        host.append(workspaceButton("GitHub hesabını bağla",async()=>{
+          try{const start=await githubRequest("/api/github/oauth/start",{method:"POST",body:JSON.stringify({})});if(!start.authorizationUrl)throw new Error("GitHub yetkilendirme adresi alınamadı.");location.assign(start.authorizationUrl);}
+          catch(error){alert(error.message||"GitHub bağlantısı başlatılamadı.");}
+        }));
+        return;
+      }
+      statusLine.textContent="Bağlı hesap: @"+status.account;
+      host.append(workspaceButton("Bağlantıyı kes",async()=>{
+        if(!confirm("Mina’nın GitHub bağlantısı kesilsin ve GitHub uygulama yetkisi iptal edilsin mi?"))return;
+        try{const result=await githubRequest("/api/github/connection",{method:"DELETE"});alert(result.providerRevoked?"GitHub uygulama yetkisi iptal edildi.":"Mina’nın yerel erişim bilgileri silindi; GitHub yetkisini hesap ayarlarından da kontrol et.");renderGitHubWorkspace();}
+        catch(error){alert(error.message||"GitHub bağlantısı silinemedi.");}
+      }));
+      const repoLabel=document.createElement("label");repoLabel.textContent="Depo";repoLabel.className="workspace-field-label";
+      const repoSelect=document.createElement("select");repoSelect.className="workspace-select";repoSelect.disabled=true;
+      repoLabel.append(repoSelect);host.append(repoLabel);
+      const pathLabel=document.createElement("label");pathLabel.textContent="Dosya yolu";pathLabel.className="workspace-field-label";
+      const pathInput=document.createElement("input");pathInput.className="workspace-input";pathInput.type="text";pathInput.placeholder="src/index.js";pathLabel.append(pathInput);host.append(pathLabel);
+      pathInput.addEventListener("input",()=>{fileSha="";});
+      repoSelect.addEventListener("change",()=>{fileSha="";});
+      const editor=document.createElement("textarea");editor.className="workspace-code-editor";editor.rows=14;editor.spellcheck=false;editor.placeholder="Dosya içeriği…";host.append(editor);
+      const commitLabel=document.createElement("label");commitLabel.className="workspace-field-label";commitLabel.textContent="Commit mesajı";
+      const commitMessage=document.createElement("input");commitMessage.className="workspace-input";commitMessage.type="text";commitMessage.value="Update file";commitLabel.append(commitMessage);host.append(commitLabel);
+      const fileStatus=workspaceNote("Bir dosya seçip okuyabilirsin.");host.append(fileStatus);
+      let fileSha="";
+      host.append(workspaceButton("Dosyayı oku",async()=>{
+        const selected=repoSelect.value,parts=selected.split("/");
+        if(parts.length!==2||!pathInput.value.trim()){alert("Önce depo ve dosya yolu seç.");return;}
+        try{
+          const query=new URLSearchParams({owner:parts[0],repo:parts[1],path:pathInput.value.trim()});
+          const result=await githubRequest("/api/github/file?"+query.toString());
+          editor.value=result.file.content;fileSha=result.file.sha;commitMessage.value="Update "+result.file.path;
+          fileStatus.textContent="Dosya yüklendi · SHA "+fileSha.slice(0,8);
+        }catch(error){alert(error.message||"Dosya okunamadı.");}
+      }));
+      host.append(workspaceButton("Değişikliği GitHub'a kaydet",async()=>{
+        const selected=repoSelect.value,parts=selected.split("/");
+        if(parts.length!==2||!pathInput.value.trim()||!commitMessage.value.trim()){alert("Depo, dosya yolu ve commit mesajı gerekli.");return;}
+        if(!confirm("Bu dosya değişikliği GitHub deposuna commit edilsin mi?"))return;
+        try{
+          const payload={owner:parts[0],repo:parts[1],path:pathInput.value.trim(),content:editor.value,message:commitMessage.value.trim()};
+          if(fileSha)payload.sha=fileSha;else payload.createNew=true;
+          const result=await githubRequest("/api/github/file",{method:"PUT",body:JSON.stringify(payload)});
+          fileSha=result.file.sha||"";
+          fileStatus.textContent="Commit oluşturuldu: "+(result.commit.sha||"başarılı");
+          alert("GitHub dosyası kaydedildi.");
+        }catch(error){alert(error.message||"GitHub dosyası kaydedilemedi.");}
+      }));
+      const repos=await githubRequest("/api/github/repos");
+      for(const item of repos.repositories||[]){const option=document.createElement("option");option.value=item.full_name;option.textContent=item.full_name+(item.private?" · Özel":" · Açık");repoSelect.append(option);}
+      repoSelect.disabled=repoSelect.options.length===0;
+      if(!repoSelect.options.length)host.append(workspaceNote("Bu GitHub App için erişilebilir depo bulunamadı. App kurulumunda Metadata okuma ve depo erişim izinlerini kontrol et."));
+      else fileStatus.textContent=(repos.count||repos.repositories.length)+" depo erişilebilir.";
+    } catch(error){statusLine.textContent=error.message||"GitHub çalışma alanı açılamadı.";}
+  }
   function renderProjectsWorkspace() {
     const host=document.createElement("div");
     host.append(workspaceNote("Projelerini oluştur, sohbetleri projelere bağla ve proje içindeki konuşmaları görüntüle. Veriler bu tarayıcıda saklanır."));
@@ -618,7 +693,7 @@
       }
       const response = await fetch(API_BASE + "/api/chat", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({mode:"auto", provider:"auto", model:"auto", language:minaLanguage, capabilities:MINA_CAPABILITIES, image:imageAttachment ? {mimeType:imageAttachment.mimeType,data:imageAttachment.data.split(",")[1]} : undefined, video:videoAttachment?{name:videoAttachment.name,mimeType:videoAttachment.mimeType}:undefined, document:file?.kind==="pdf"?{mimeType:"application/pdf"}:undefined, fileAttachment:file?.kind==="text"?{name:file.name,...(/\\.docx$/i.test(file.name)?{content:file.content}:{})}:undefined, storedFileId:storedFile?.id, messages:options.existingUser ? [...c.messages.slice(-16, -1), {role:"user",content:requestPrompt}] : [...c.messages.filter(m=>m.role==="user" || m.role==="assistant").slice(-16, -1), {role:"user",content:requestPrompt}]})
+        body:JSON.stringify({mode:"auto", provider:"gemini", model:"auto", language:minaLanguage, capabilities:MINA_CAPABILITIES, image:imageAttachment ? {mimeType:imageAttachment.mimeType,data:imageAttachment.data.split(",")[1]} : undefined, video:videoAttachment?{name:videoAttachment.name,mimeType:videoAttachment.mimeType}:undefined, document:file?.kind==="pdf"?{mimeType:"application/pdf"}:undefined, fileAttachment:file?.kind==="text"?{name:file.name,...(/\\.docx$/i.test(file.name)?{content:file.content}:{})}:undefined, storedFileId:storedFile?.id, messages:options.existingUser ? [...c.messages.slice(-16, -1), {role:"user",content:requestPrompt}] : [...c.messages.filter(m=>m.role==="user" || m.role==="assistant").slice(-16, -1), {role:"user",content:requestPrompt}]})
       });
       const data = await response.json().catch(()=>({}));
       failedResponseData=data;
@@ -1281,13 +1356,9 @@
     const link = document.createElement("a"); link.href = url; link.download = "mina-code.txt"; link.click();
     URL.revokeObjectURL(url);
   });
-  els.githubBtn.addEventListener("click", async () => {
-    try {
-      const r = await fetch(API_BASE + "/api/github/status");
-      const d = await r.json();
-      alert(uiText(d.connected ? "GitHub sunucu anahtarı tanımlı. Güvenli kullanıcı yetkilendirmesi tamamlandığında depo işlemleri açılacak." : "GitHub bağlantı altyapısı hazırlandı. Güvenli GitHub OAuth bağlantısı ve yetki ayarları sonraki bağlantı aşamasında yapılacak."));
-    } catch { alert(uiText("GitHub bağlantı durumu alınamadı.")); }
-  });
+  els.githubBtn.addEventListener("click",renderGitHubWorkspace);
+  const githubCallbackResult=new URLSearchParams(location.search).get("github");
+  if(githubCallbackResult){history.replaceState(null,"",location.pathname+location.hash);if(githubCallbackResult==="connected")setTimeout(()=>alert("GitHub hesabı Mina’ya güvenli biçimde bağlandı."),0);else setTimeout(()=>alert("GitHub bağlantısı tamamlanamadı: "+githubCallbackResult),0);}
   $("removeFileBtn").addEventListener("click", () => { attachedFile=null; els.fileChip.hidden=true; els.fileInput.value=""; els.imageInput.value=""; });
   els.fileInput.addEventListener("change", async () => {
     const f=els.fileInput.files?.[0]; if(!f) return;

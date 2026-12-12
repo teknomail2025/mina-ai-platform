@@ -24,8 +24,19 @@ Optional provider integrations, only when intentionally enabled:
 
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
-- `HF_TOKEN`
-- `GITHUB_TOKEN`
+- `GITHUB_CLIENT_ID` (GitHub App client ID; Worker secret/variable)
+- `GITHUB_CLIENT_SECRET` (GitHub App client secret; Cloudflare Worker Secret only)
+- `GITHUB_REDIRECT_URI` (exact HTTPS callback URL: `https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback`)
+- `GITHUB_FRONTEND_URL` (optional approved frontend URL; its origin must be in `ALLOWED_ORIGINS`)
+- `GITHUB_TOKEN` (legacy automation token only; not used for user OAuth connections)
+
+## GitHub App connection
+
+Create a GitHub App (not a classic OAuth App) and register the exact callback URL above. Grant only the repository permissions needed by Mina: **Metadata: read** and **Contents: read and write**. Select the repositories that Mina may access when installing the App. Enable user authorization (OAuth) and use the App's Client ID and Client Secret.
+
+The Worker implements the GitHub App web authorization flow with one-time state, PKCE S256, short-lived user access tokens, refresh-token rotation, and AES-GCM encryption at rest using a key derived from `SESSION_SECRET`. GitHub access and refresh tokens are never sent to the browser. Tokens are stored in D1 and require reconnecting if `SESSION_SECRET` is rotated. The OAuth callback consumes state once and rejects expired or replayed callbacks.
+
+Mina's GitHub workspace can list repositories accessible to the user token, read UTF-8 text files, and create or update files through explicit commits. File updates require the current file SHA; new files require explicit create intent. The UI asks for confirmation before a commit. No branch merge, pull request merge, workflow dispatch, or production deployment is performed by this integration.
 
 ## Self-healing safeguards
 

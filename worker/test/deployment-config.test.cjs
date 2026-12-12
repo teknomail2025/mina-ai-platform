@@ -11,7 +11,18 @@ const productionConfig = fs.readFileSync(path.join(root, "worker/wrangler.produc
 const previewMigrationConfig = fs.readFileSync(path.join(root, "worker/wrangler.preview-migrations.toml"), "utf8");
 const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy-worker.yml"), "utf8");
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const deploymentDocs = fs.readFileSync(path.join(root, "worker/DEPLOYMENT.md"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
+
+test("GitHub App deployment docs require the exact callback and fine-grained repository permissions", () => {
+  assert.match(deploymentDocs, /GITHUB_CLIENT_ID/);
+  assert.match(deploymentDocs, /GITHUB_CLIENT_SECRET.*Cloudflare Worker Secret/);
+  assert.match(deploymentDocs, /GITHUB_REDIRECT_URI.*api\/github\/oauth\/callback/);
+  assert.match(deploymentDocs, /Metadata: read/);
+  assert.match(deploymentDocs, /Contents: read and write/);
+  assert.match(deploymentDocs, /PKCE S256/);
+  assert.match(deploymentDocs, /AES-GCM encryption at rest/);
+});
 
 test("repository-root Wrangler config is Preview-only and matches Cloudflare Build service", () => {
   assert.match(rootPreview, /^name = "mina-ai-platform"$/m);
