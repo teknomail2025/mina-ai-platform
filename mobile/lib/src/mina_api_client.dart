@@ -132,17 +132,18 @@ class MinaApiClient {
       } else {
         final upload = await _uploadFile(attachment);
         storedFileId = upload['id'] as String;
+        final storedName = upload['name'] is String ? upload['name'] as String : attachment.name;
         payload['storedFileId'] = storedFileId;
         if (attachment.mimeType == 'application/pdf') {
           payload['document'] = {'mimeType': 'application/pdf'};
         } else if (attachment.mimeType == 'video/mp4' ||
             attachment.mimeType == 'video/webm') {
           payload['video'] = {
-            'name': attachment.name,
+            'name': storedName,
             'mimeType': attachment.mimeType,
           };
         } else {
-          payload['fileAttachment'] = {'name': attachment.name};
+          payload['fileAttachment'] = {'name': storedName};
         }
       }
     }
