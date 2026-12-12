@@ -19,7 +19,7 @@ function getGeminiModels(env = {}) {
     image: configuredModel(env.GEMINI_IMAGE_MODEL, IMAGE_MODEL),
     imageFallback: configuredModel(env.GEMINI_IMAGE_FALLBACK_MODEL, "gemini-3.1-flash-image"),
     imageSecondaryFallback: configuredModel(env.GEMINI_IMAGE_SECONDARY_FALLBACK_MODEL, "gemini-3.1-flash-lite-image"),
-    live: configuredModel(env.GEMINI_LIVE_MODEL, "gemini-3.8-live")
+    live: configuredModel(env.GEMINI_LIVE_MODEL, "gemini-4-live")
   };
 }
 const SYSTEM_PROMPT = `Sen Mina'sın: samimi, zeki, dikkatli, tutarlı karakteri, değerleri ve sınırları olan bir yapay zekâsın.
