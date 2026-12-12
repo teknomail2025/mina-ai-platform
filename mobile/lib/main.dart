@@ -437,6 +437,10 @@ unawaited(_scrollController.animateTo(
       _scrollToBottom();
     } catch (error) {
       if (!mounted) return;
+      if (error is MinaApiException && error.statusCode == 401) {
+        await widget.onLogout();
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(error is MinaApiException
             ? error.message
