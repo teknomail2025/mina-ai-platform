@@ -325,6 +325,8 @@ class _DelayedWorkspaceClient extends http.BaseClient {
       response = http.Response(jsonEncode({'token': 'mobile-session-token', 'user': {'username': 'baba'}}), 200, headers: {'content-type': 'application/json'});
     } else if (request.url.path == '/api/workspace' && request.method == 'GET') {
       response = await workspace.future;
+    } else if (request.url.path == '/api/workspace' && request.method == 'PUT') {
+      response = http.Response(jsonEncode({'saved': true, 'version': 1}), 200, headers: {'content-type': 'application/json'});
     } else {
       throw StateError('Unexpected request: ${request.url.path}');
     }
