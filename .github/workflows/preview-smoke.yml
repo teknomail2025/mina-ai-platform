@@ -50,7 +50,7 @@ jobs:
           set +x
           test -n "$PREVIEW_URL" || { echo "Cloudflare did not return a Preview URL."; exit 1; }
 
-          PREVIEW_ADMIN_USERNAME="mina-smoke-${{ github.event.pull_request.number }}"
+          PREVIEW_ADMIN_USERNAME="mina-smoke-${{ github.event.pull_request.number }}-$(openssl rand -hex 4)"
           PREVIEW_ADMIN_PASSWORD="$(openssl rand -hex 24)"
           PREVIEW_SESSION_SECRET="$(openssl rand -hex 48)"
           echo "::add-mask::$PREVIEW_ADMIN_PASSWORD"
@@ -114,6 +114,31 @@ jobs:
           USAGE="$(printf '%s\n' "$USAGE_RESPONSE" | sed '$d')"
           test "$USAGE_STATUS" = "200" || { echo "Preview usage endpoint returned HTTP $USAGE_STATUS"; printf '%s' "$USAGE" | head -c 1000; exit 1; }
           echo "$USAGE" | jq -e '.usage != null' >/dev/null
+
+          # Exercise the real Preview D1 discipline upsert with two simultaneous requests.
+          DISCIPLINE_TMP="$(mktemp -d)"
+          DISCIPLINE_BODY='{"text":"Aptal!"}'
+          http_request -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$DISCIPLINE_BODY" "$PREVIEW_URL/api/discipline/voice-check" > "$DISCIPLINE_TMP/a" &
+          DISCIPLINE_A_PID=$!
+          http_request -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$DISCIPLINE_BODY" "$PREVIEW_URL/api/discipline/voice-check" > "$DISCIPLINE_TMP/b" &
+          DISCIPLINE_B_PID=$!
+          wait "$DISCIPLINE_A_PID"
+          wait "$DISCIPLINE_B_PID"
+          DISCIPLINE_A_CODE="$(tail -n 1 "$DISCIPLINE_TMP/a")"
+          DISCIPLINE_B_CODE="$(tail -n 1 "$DISCIPLINE_TMP/b")"
+          if [[ "$DISCIPLINE_A_CODE" == "200" && "$DISCIPLINE_B_CODE" == "429" ]]; then
+            DISCIPLINE_RESTRICTED="$(sed '$d' "$DISCIPLINE_TMP/b")"
+          elif [[ "$DISCIPLINE_A_CODE" == "429" && "$DISCIPLINE_B_CODE" == "200" ]]; then
+            DISCIPLINE_RESTRICTED="$(sed '$d' "$DISCIPLINE_TMP/a")"
+          else
+            echo "Concurrent discipline requests returned unexpected HTTP statuses: $DISCIPLINE_A_CODE / $DISCIPLINE_B_CODE"
+            cat "$DISCIPLINE_TMP/a" "$DISCIPLINE_TMP/b"
+            exit 1
+          fi
+          echo "$DISCIPLINE_RESTRICTED" | jq -e '.restricted == true and .restriction_minutes == 15' >/dev/null
+          rm -rf "$DISCIPLINE_TMP"
+          echo "Concurrent discipline escalation passed against isolated Preview D1."
+
           GUEST_HEAL_STATUS="$(http_request "$PREVIEW_URL/api/admin/self-healing/status")"
           GUEST_HEAL_CODE="$(printf '%s\n' "$GUEST_HEAL_STATUS" | tail -n 1)"
           test "$GUEST_HEAL_CODE" = "401" || { echo "Unauthenticated self-healing status returned HTTP $GUEST_HEAL_CODE"; exit 1; }
