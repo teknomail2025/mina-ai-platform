@@ -574,6 +574,7 @@
     const status=workspaceNote("GitHub bağlantı durumu kontrol ediliyor…");
     host.append(status);
     const content=document.createElement("div");
+    let activeMinaBranch="";
     host.append(content);
     const api=async(path,options={})=>{
       const response=await fetch(API_BASE+path,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
@@ -590,6 +591,7 @@
       if(!confirm(repository.full_name+" deposunda "+branch+" dalı oluşturulsun mu? Varsayılan dal değiştirilmeyecek."))return;
       try{
         const result=await api("/api/github/repo/branch",{method:"POST",body:JSON.stringify({owner:repository.full_name.split("/")[0],repo:repository.name,branch})});
+        activeMinaBranch=result.branch;
         alert("Mina çalışma dalı oluşturuldu: "+result.branch);
       }catch(error){alert(error.message||"Mina dalı oluşturulamadı.");}
     };
@@ -648,18 +650,19 @@
         if(repository.permissions?.push){
           const editor=document.createElement("textarea");editor.className="workspace-code-editor";editor.value=data.file.content;editor.rows=18;editor.spellcheck=false;editor.style.width="100%";editor.style.maxHeight="480px";editor.style.overflow="auto";content.append(editor);
           content.append(workspaceButton("Mina dalına kaydet",async()=>{
-            const branch=prompt("Kaydedilecek Mina dalı (mina/...):","mina/ai-work");
+            const branch=prompt("Kaydedilecek Mina dalı (mina/...):",activeMinaBranch||"mina/ai-work");
             if(!branch)return;
             const message=prompt("Commit mesajı:","Mina: update "+data.file.name);
             if(!message)return;
             if(!confirm(repository.full_name+"/"+path+" dosyası "+branch+" dalına kaydedilsin mi? Varsayılan dal doğrudan değiştirilmeyecek."))return;
             try{
+              activeMinaBranch=branch;
               const result=await api("/api/github/repo/contents",{method:"PUT",body:JSON.stringify({owner:repository.full_name.split("/")[0],repo:repository.name,path,branch,content:editor.value,message,sha:data.file.sha})});
               alert("Dosya Mina dalına kaydedildi. Commit: "+(result.commit||"oluşturuldu"));
             }catch(error){alert(error.message||"Dosya kaydedilemedi.");}
           }));
           content.append(workspaceButton("Mina dalından pull request oluştur",async()=>{
-            const head=prompt("Kaynak Mina dalı (mina/...):","mina/ai-work");
+            const head=prompt("Kaynak Mina dalı (mina/...):",activeMinaBranch||"mina/ai-work");
             if(!head)return;
             const title=prompt("Pull request başlığı:","Mina değişiklikleri");
             if(!title)return;
