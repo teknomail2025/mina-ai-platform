@@ -75,6 +75,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       return new Response(JSON.stringify({ access_token: "ghu_test_access", refresh_token: "ghr_test_refresh", expires_in: payload.code === "short-lived-code" ? 1 : 28800, refresh_token_expires_in: 15897600, token_type: "bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (target === "https://api.github.com/user") return new Response(JSON.stringify({ login: "mina-test-user", id: 98765 }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (target === "https://api.github.com/applications/github-client-id/grant") { githubRevocationRequests.push(JSON.parse(options.body || "{}")); return new Response(null, { status: 204 }); }
     if (target.startsWith("https://api.github.com/user/repos?")) return new Response(JSON.stringify([{ id: 123, full_name: "mina-test-user/demo", name: "demo", owner: { login: "mina-test-user" }, private: false, default_branch: "main", description: "Test repository", html_url: "https://github.com/mina-test-user/demo", permissions: { contents: "write" } }]), { status: 200, headers: { "Content-Type": "application/json" } });
     if (target.startsWith("https://api.github.com/repos/mina-test-user/demo/contents/")) {
       if (options.method === "PUT") {
@@ -260,7 +261,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -2064,6 +2065,21 @@ test("GitHub file writes require explicit create intent or current SHA and commi
   assert.equal(created.data.commit.sha, "commit-test-sha");
   const update = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", path: "src/new.txt", content: "Güncellendi", sha: "current-sha", message: "Update file" } });
   assert.equal(update.status, 200);
+});
+
+test("GitHub disconnect revokes the provider authorization before removing local credentials", async () => {
+  const { worker, githubRevocationRequests, githubConnectionStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
+  const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
+  const state = new URL(start.data.authorizationUrl).searchParams.get("state");
+  await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
+  const disconnected = await call(worker, "/api/github/connection", { token: login.data.token, method: "DELETE", env: configured });
+  assert.equal(disconnected.status, 200);
+  assert.equal(disconnected.data.providerRevoked, true);
+  assert.equal(githubRevocationRequests.length, 1);
+  assert.equal(githubRevocationRequests[0].access_token, "ghu_test_access");
+  assert.equal(githubConnectionStore.size, 0);
 });
 
 test("GitHub endpoints reject unauthenticated access and unsafe repository paths", async () => {
