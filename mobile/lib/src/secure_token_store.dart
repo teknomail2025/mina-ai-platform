@@ -1,9 +1,15 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+abstract interface class MinaTokenStore {
+  Future<void> write(String token);
+  Future<String?> read();
+  Future<void> clear();
+}
+
 /// Stores only the Mina session token in the operating system secure store.
 /// Android uses encrypted platform storage; Apple platforms use Keychain.
 /// Windows uses the plugin's supported Windows secure-storage backend.
-class SecureTokenStore {
+class SecureTokenStore implements MinaTokenStore {
   SecureTokenStore({FlutterSecureStorage? storage})
       : _storage = storage ?? const FlutterSecureStorage();
 
