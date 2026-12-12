@@ -158,6 +158,62 @@ void main() {
     client.close();
   });
 
+  test('expired mobile chat sessions clear the secure token', () async {
+    final tokenStore = _MemoryTokenStore()..token = 'expired-session-token';
+    final client = MinaApiClient(
+      tokenStore: tokenStore,
+      apiBase: 'https://mina-test.example',
+      platform: 'android',
+      httpClient: MockClient((request) async {
+        expect(request.headers['authorization'], 'Bearer expired-session-token');
+        return http.Response(
+          jsonEncode({'error': 'Bu işlem için yönetici girişi gerekiyor.'}),
+          401,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    await expectLater(
+      client.sendMessage(messages: const [
+        {'role': 'user', 'content': 'Merhaba'},
+      ]),
+      throwsA(isA<MinaApiException>()),
+    );
+    expect(tokenStore.token, isNull);
+    client.close();
+  });
+
+  test('mobile image chat sends vision only with the selected image', () async {
+    final tokenStore = _MemoryTokenStore()..token = 'mina-session';
+    Map<String, dynamic>? payload;
+    final client = MinaApiClient(
+      tokenStore: tokenStore,
+      apiBase: 'https://mina-test.example',
+      platform: 'android',
+      httpClient: MockClient((request) async {
+        payload = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'role': 'assistant', 'content': 'Görseli inceliyorum.'}}
+            ]
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    final answer = await client.sendMessage(
+      messages: const [{'role': 'user', 'content': 'Bu görseli açıkla.'}],
+      image: const {'mimeType': 'image/png', 'data': 'aGVsbG8='},
+    );
+    expect(answer, 'Görseli inceliyorum.');
+    expect(payload?['language'], 'tr');
+    expect(payload?['capabilities']['vision'], true);
+    expect(payload?['image'], {'mimeType': 'image/png', 'data': 'aGVsbG8='});
+    client.close();
+  });
+
   test('mobile API rejects routes outside the Mina API namespace', () {
     final client = MinaApiClient(
       tokenStore: _MemoryTokenStore(),
