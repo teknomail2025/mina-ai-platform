@@ -30,7 +30,7 @@ Future<void> main() async {
   for (final name in ['DebugProfile.entitlements', 'Release.entitlements']) {
     final file = File('macos/Runner/$name');
     if (!await file.exists()) {
-      stdout.writeln('macOS host project is missing; skipping ' + name + '.');
+      stdout.writeln('macOS host project is missing; skipping $name.');
       continue;
     }
     var plist = await file.readAsString();
