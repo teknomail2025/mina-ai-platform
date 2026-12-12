@@ -40,6 +40,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
   Map<String, String>? _pendingImage;
   Uint8List? _pendingImageBytes;
   bool _listening = false;
+  bool _speechInitialized = false;
 
   @override
   void initState() {
@@ -54,7 +55,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
     _passwordController.dispose();
     _messageController.dispose();
     _scrollController.dispose();
-    unawaited(_speech.cancel());
+    if (_speechInitialized) unawaited(_speech.cancel());
     _api.close();
     super.dispose();
   }
@@ -149,6 +150,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
         'role': 'user',
         'content': image == null ? text : '$text · Görsel eklendi',
       });
+      if (_messages.length > 20) _messages.removeRange(0, _messages.length - 20);
       _pendingImage = null;
       _pendingImageBytes = null;
       _busy = true;
@@ -165,7 +167,10 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
         image: image,
       );
       if (mounted) {
-        setState(() => _messages.add({'role': 'assistant', 'content': answer}));
+        setState(() {
+          _messages.add({'role': 'assistant', 'content': answer});
+          if (_messages.length > 20) _messages.removeRange(0, _messages.length - 20);
+        });
       }
     } on MinaApiException catch (error) {
       if (error.statusCode == 401) {
@@ -286,6 +291,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
       if (!available) {
         throw const FormatException('Bu cihazda konuşma tanıma kullanılamıyor.');
       }
+      _speechInitialized = true;
       final locales = await _speech.locales();
       LocaleName? turkishLocale;
       for (final locale in locales) {
