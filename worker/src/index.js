@@ -574,7 +574,7 @@ export default {
       const allowed=(env.ALLOWED_ORIGINS||"").split(",").map(v=>v.trim()).filter(Boolean);
       let targetOrigin="";try{const parsed=new URL(allowed[0]||"");if(parsed.protocol==="https:")targetOrigin=parsed.origin;}catch{}
       const payload=JSON.stringify({type:"mina-github-oauth-result",ok,login,message}).replace(/</g,"\\u003c");
-      const html="<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Mina AI · GitHub</title><body><main><h1>"+(ok?"GitHub bağlantısı tamamlandı":"GitHub bağlantısı tamamlanamadı")+"</h1><p>"+(ok?"Bu pencere birazdan kapanacak.":message)+"</p></main><script>if(window.opener){window.opener.postMessage("+payload+","+JSON.stringify(targetOrigin)+");}setTimeout(()=>window.close(),900);</script></body></html>";
+      const html="<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Mina AI · GitHub</title><body><main><h1>"+(ok?"GitHub bağlantısı tamamlandı":"GitHub bağlantısı tamamlanamadı")+"</h1><p>"+(ok?"Bu pencere birazdan kapanacak.":message)+"</p></main><script>history.replaceState(null,"",location.pathname);if(window.opener){window.opener.postMessage("+payload+","+JSON.stringify(targetOrigin)+");}setTimeout(()=>window.close(),900);</script></body></html>";
       return new Response(html,{status:200,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'none'; base-uri 'none'; frame-ancestors 'none'"}});
     };
     try{
