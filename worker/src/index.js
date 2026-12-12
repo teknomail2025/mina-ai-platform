@@ -485,7 +485,7 @@ export default {
     const token=await signSession({sub:env.ADMIN_USERNAME,iat:now,exp:now+expiresIn,remembered:rememberMe,jti},env.SESSION_SECRET);
     return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
   }
-  if(url.pathname==="/api/health"&&request.method==="GET"){let databaseReady=false;if(env.MINA_DB){try{const probe=await env.MINA_DB.prepare("SELECT 1 AS ok").first();databaseReady=Number(probe?.ok)===1;}catch{databaseReady=false;}}return json({ok:databaseReady,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET&&env.MINA_DB),memoryConfigured:!!env.MINA_DB,databaseReady,fileStorageConfigured:!!env.MINA_FILES},databaseReady?200:503,cors);}
+  if(url.pathname==="/api/health"&&request.method==="GET"){let databaseReady=false;if(env.MINA_DB){try{const probe=await env.MINA_DB.prepare("SELECT 1 AS ok").first();databaseReady=Number(probe?.ok)===1;}catch{databaseReady=false;}}return json({ok:databaseReady,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET&&databaseReady),memoryConfigured:databaseReady,databaseReady,fileStorageConfigured:!!env.MINA_FILES},databaseReady?200:503,cors);}
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
