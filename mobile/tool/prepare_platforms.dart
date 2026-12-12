@@ -8,6 +8,31 @@ Future<void> main() async {
     return;
   }
 
+  final gradleKts = File('android/app/build.gradle.kts');
+  if (await gradleKts.exists()) {
+    var gradle = await gradleKts.readAsString();
+    final updated = gradle.replaceAll(
+      RegExp(r'minSdk\\s*=\\s*flutter\\.minSdkVersion'),
+      'minSdk = 24',
+    );
+    if (updated != gradle) {
+      await gradleKts.writeAsString(updated);
+      stdout.writeln('Set Android minimum SDK to 24 for image picker support.');
+    }
+  }
+  final gradleGroovy = File('android/app/build.gradle');
+  if (await gradleGroovy.exists()) {
+    var gradle = await gradleGroovy.readAsString();
+    final updated = gradle.replaceAll(
+      RegExp(r'minSdkVersion\\s+flutter\\.minSdkVersion'),
+      'minSdkVersion 24',
+    );
+    if (updated != gradle) {
+      await gradleGroovy.writeAsString(updated);
+      stdout.writeln('Set Android minimum SDK to 24 for image picker support.');
+    }
+  }
+
   var xml = await manifest.readAsString();
   if (!xml.contains('android.permission.INTERNET')) {
     final openingTag = RegExp(r'<manifest\b[^>]*>');
