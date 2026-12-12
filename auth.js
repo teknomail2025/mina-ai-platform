@@ -76,10 +76,18 @@
   });
   document.getElementById("minaLogoutBtn")?.addEventListener("click",async()=>{
     const current=token();
+    let serverRevoked=!current;
     try{
-      if(current) await nativeFetch(API_BASE+"/api/auth/logout",{method:"POST",headers:{Authorization:"Bearer "+current}});
+      if(current){
+        const response=await nativeFetch(API_BASE+"/api/auth/logout",{method:"POST",headers:{Authorization:"Bearer "+current}});
+        serverRevoked=response.ok;
+      }
     }catch{}
-    setToken("");showLogin("Güvenli çıkış yapıldı.");
+    // Always clear this device's credential, but only claim server revocation when confirmed.
+    setToken("");
+    showLogin(serverRevoked
+      ? "Güvenli çıkış yapıldı."
+      : "Bu cihazdaki oturum kapatıldı; sunucu oturumu iptal edilemedi. Güvenlik için yeniden giriş yapmadan önce bağlantıyı kontrol et.");
   });
   async function verifySession(){
     showLogin();
