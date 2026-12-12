@@ -7,7 +7,7 @@
   const status = $("liveVoiceStatus"), transcript = $("liveVoiceTranscript"), orb = $("liveVoiceOrb");
   const closeBtn = $("liveVoiceClose"), endBtn = $("liveVoiceEnd"), muteBtn = $("liveVoiceMute");
   const API_BASE = (window.MINA_API_BASE || "https://mina-ai-api.teknomail2025.workers.dev").replace(/\/$/, "");
-  let socket=null, stream=null, audioContext=null, processor=null, source=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", pendingOutputText="", moderationBusy=false, moderationSessionId=0, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, connecting=false, sessionId=0, lastUnexpectedCloseCode=0;
+  let socket=null, stream=null, audioContext=null, processor=null, source=null, silentGain=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", pendingOutputText="", moderationBusy=false, moderationSessionId=0, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, connecting=false, sessionId=0, lastUnexpectedCloseCode=0;
   const ui = value => window.MinaI18n?.t(value) || value;
   let lastVoiceIncidentAt = 0;
   function reportVoiceIncident(message, error) {
@@ -204,14 +204,14 @@
     const micStream=stream,micAudioContext=audioContext,micSocket=socket;
     const micSource=micAudioContext.createMediaStreamSource(micStream);
     const micProcessor=micAudioContext.createScriptProcessor(4096,1,1);
-    const silent=micAudioContext.createGain();silent.gain.value=0;
-    source=micSource;processor=micProcessor;
+    const micSilentGain=micAudioContext.createGain();micSilentGain.gain.value=0;
+    source=micSource;processor=micProcessor;silentGain=micSilentGain;
     micProcessor.onaudioprocess=e=>{
       if(currentSessionId!==sessionId||!active||muted||socket!==micSocket||micSocket.readyState!==WebSocket.OPEN)return;
       const data=pcmToBase64(e.inputBuffer.getChannelData(0),micAudioContext.sampleRate);
       micSocket.send(JSON.stringify({realtimeInput:{audio:{data,mimeType:"audio/pcm;rate=16000"}}}));
     };
-    micSource.connect(micProcessor);micProcessor.connect(silent);silent.connect(micAudioContext.destination);
+    micSource.connect(micProcessor);micProcessor.connect(micSilentGain);micSilentGain.connect(micAudioContext.destination);
   }
   async function cleanup(hide=true,expectedSessionId=null){
     if(expectedSessionId!==null&&expectedSessionId!==sessionId)return;
@@ -220,8 +220,8 @@
     if(setupTimer)clearTimeout(setupTimer);setupTimer=null;
     if(liveQuotaTimer)clearInterval(liveQuotaTimer);liveQuotaTimer=null;
     active=false;muted=false;pendingInputText="";pendingOutputText="";moderationQueue.length=0;moderationBusy=false;moderationSessionId=0;stopPlayback();
-    try{processor?.disconnect();source?.disconnect();}catch{}
-    processor=null;source=null;
+    try{processor?.disconnect();source?.disconnect();silentGain?.disconnect();}catch{}
+    processor=null;source=null;silentGain=null;
     stream?.getTracks().forEach(t=>t.stop());stream=null;
     const closingSocket=socket;socket=null;
     if(closingSocket){try{closingSocket.close();}catch{}}
