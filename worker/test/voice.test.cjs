@@ -125,6 +125,8 @@ test("voice moderation preserves every completed utterance and checks them in or
   for (const handler of element("voiceModeBtn").handlers.click) await handler();
   for (let i = 0; i < 20 && sockets.length < 2; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(sockets.length, 2, "a new voice session must be allowed after closing the previous one");
+  for (const handler of element("voiceModeBtn").handlers.click) await handler();
+  assert.equal(sockets.length, 2, "repeated clicks during provider setup must not create parallel voice sessions");
   const currentSocket = sockets[1];
   staleSocket.onclose?.({ code: 1006, reason: "late stale close" });
   assert.equal(currentSocket.readyState, 1, "a late close event from an old socket must not close the new session");
