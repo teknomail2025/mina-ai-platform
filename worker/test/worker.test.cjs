@@ -27,6 +27,8 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const providerRequests = [];
   const githubTokenRequests = [];
   const githubFileStore = new Map();
+  const githubBranchStore = new Map([["main","base-main-sha"]]);
+  const githubPullRequests = [];
   const githubRevocationRequests = [];
   const mockFetch = async (url, options = {}) => {
     const target = String(url);
@@ -80,6 +82,22 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
     if (target === "https://api.github.com/user") return new Response(JSON.stringify({ login: "mina-test-user", id: 98765 }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (target === "https://api.github.com/applications/github-client-id/grant") { githubRevocationRequests.push(JSON.parse(options.body || "{}")); return new Response(null, { status: 204 }); }
     if (target.startsWith("https://api.github.com/user/repos?")) return new Response(JSON.stringify([{ id: 123, full_name: "mina-test-user/demo", name: "demo", owner: { login: "mina-test-user" }, private: false, default_branch: "main", description: "Test repository", html_url: "https://github.com/mina-test-user/demo", permissions: { contents: "write" } }]), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (target === "https://api.github.com/repos/mina-test-user/demo") return new Response(JSON.stringify({ full_name: "mina-test-user/demo", default_branch: "main", permissions: { contents: "write", pull_requests: "write" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (target.startsWith("https://api.github.com/repos/mina-test-user/demo/git/ref/heads/")) {
+      const name=decodeURIComponent(target.split("/git/ref/heads/")[1]);
+      const sha=githubBranchStore.get(name);
+      return new Response(JSON.stringify(sha?{ref:"refs/heads/"+name,object:{sha,type:"commit"}}:{message:"Not Found"}), { status: sha?200:404, headers: { "Content-Type": "application/json" } });
+    }
+    if (target === "https://api.github.com/repos/mina-test-user/demo/git/refs" && options.method === "POST") {
+      const payload=JSON.parse(options.body||"{}"),name=payload.ref.replace(/^refs\/heads\//,"");
+      if(githubBranchStore.has(name))return new Response(JSON.stringify({message:"Reference already exists"}),{status:422,headers:{"Content-Type":"application/json"}});
+      githubBranchStore.set(name,payload.sha);
+      return new Response(JSON.stringify({ref:payload.ref,object:{sha:payload.sha,type:"commit"}}),{status:201,headers:{"Content-Type":"application/json"}});
+    }
+    if (target === "https://api.github.com/repos/mina-test-user/demo/pulls" && options.method === "POST") {
+      const payload=JSON.parse(options.body||"{}");githubPullRequests.push(payload);
+      return new Response(JSON.stringify({number:12,html_url:"https://github.com/mina-test-user/demo/pull/12",state:"open",draft:payload.draft}),{status:201,headers:{"Content-Type":"application/json"}});
+    }
     if (target.startsWith("https://api.github.com/repos/mina-test-user/demo/contents/")) {
       if (options.method === "PUT") {
         const payload = JSON.parse(options.body || "{}");
@@ -268,7 +286,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubBranchStore, githubPullRequests, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -2057,21 +2075,52 @@ test("GitHub repository API lists only accessible repositories and safely reads 
   assert.equal(file.data.file.sha, "file-test-sha");
 });
 
-test("GitHub file writes require explicit create intent or current SHA and commit with base64 content", async () => {
-  const { worker, githubFileStore } = createWorker();
+test("GitHub writes are restricted to Mina branches and require explicit create intent or current SHA", async () => {
+  const { worker, githubFileStore, githubBranchStore } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
   const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
   const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
   const state = new URL(start.data.authorizationUrl).searchParams.get("state");
   await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
-  const rejected = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", path: "src/new.txt", content: "Merhaba", message: "Add file" } });
+  const direct = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "main", path: "src/new.txt", content: "Merhaba", message: "Add file", createNew: true } });
+  assert.equal(direct.status, 400);
+  const noBranch = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", path: "src/new.txt", content: "Merhaba", message: "Add file", createNew: true } });
+  assert.equal(noBranch.status, 400);
+  const rejected = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/test-branch", path: "src/new.txt", content: "Merhaba", message: "Add file" } });
   assert.equal(rejected.status, 409);
-  const created = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", path: "src/new.txt", content: "Merhaba", message: "Add file", createNew: true } });
+  const missingBranch = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/not-created", path: "src/new.txt", content: "Merhaba", message: "Add file", createNew: true } });
+  assert.equal(missingBranch.status, 502);
+  const createdBranch = await call(worker, "/api/github/branch", { token: login.data.token, method: "POST", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/test-branch" } });
+  assert.equal(createdBranch.status, 201);
+  assert.equal(createdBranch.data.base, "main");
+  assert.equal(githubBranchStore.has("mina/test-branch"), true);
+  const created = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/test-branch", path: "src/new.txt", content: "Merhaba", message: "Add file", createNew: true } });
   assert.equal(created.status, 200);
   assert.equal(created.data.saved, true);
+  assert.equal(created.data.branch, "mina/test-branch");
   assert.equal(created.data.commit.sha, "commit-test-sha");
-  const update = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", path: "src/new.txt", content: "Güncellendi", sha: "current-sha", message: "Update file" } });
+  const update = await call(worker, "/api/github/file", { token: login.data.token, method: "PUT", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/test-branch", path: "src/new.txt", content: "Güncellendi", sha: "current-sha", message: "Update file" } });
   assert.equal(update.status, 200);
+  assert.equal(githubFileStore.size, 2);
+});
+
+test("GitHub creates only Mina-namespaced branches and draft pull requests to the default branch", async () => {
+  const { worker, githubPullRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const configured = { ...env, GITHUB_CLIENT_ID: "github-client-id", GITHUB_CLIENT_SECRET: "github-client-secret", GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback" };
+  const start = await call(worker, "/api/github/oauth/start", { token: login.data.token, method: "POST", env: configured, body: {} });
+  const state = new URL(start.data.authorizationUrl).searchParams.get("state");
+  await worker.fetch(new Request("https://mina-ai-api.teknomail2025.workers.dev/api/github/oauth/callback?code=github-test-code&state="+encodeURIComponent(state)), configured);
+  const invalid = await call(worker, "/api/github/branch", { token: login.data.token, method: "POST", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "main" } });
+  assert.equal(invalid.status, 400);
+  const branch = await call(worker, "/api/github/branch", { token: login.data.token, method: "POST", env: configured, body: { owner: "mina-test-user", repo: "demo", branch: "mina/review-ready" } });
+  assert.equal(branch.status, 201);
+  const pr = await call(worker, "/api/github/pull-request", { token: login.data.token, method: "POST", env: configured, body: { owner: "mina-test-user", repo: "demo", head: "mina/review-ready", base: "main", title: "Mina değişikliği", body: "İnceleme için hazır." } });
+  assert.equal(pr.status, 201);
+  assert.equal(pr.data.draft, true);
+  assert.equal(githubPullRequests[0].draft, true);
+  const wrongBase = await call(worker, "/api/github/pull-request", { token: login.data.token, method: "POST", env: configured, body: { owner: "mina-test-user", repo: "demo", head: "mina/review-ready", base: "another-branch", title: "Mina değişikliği", body: "" } });
+  assert.equal(wrongBase.status, 400);
 });
 
 test("GitHub disconnect revokes the provider authorization before removing local credentials", async () => {
