@@ -66,13 +66,21 @@ void main() {
     final responsePcm = Uint8List.fromList([10, 0, 20, 0, 30, 0, 40, 0]);
     socket.emit({
       'serverContent': {
-        'inputTranscription': {'text': 'Merhaba Mina'},
-        'outputTranscription': {'text': 'Merhaba Baba'},
         'modelTurn': {
           'parts': [
             {'inlineData': {'data': base64Encode(responsePcm)}}
           ],
         },
+      },
+    });
+    await pumpEventQueue();
+    expect(output.chunks, hasLength(1), reason: 'audio is played as chunks arrive, before turnComplete');
+    expect(output.chunks.single, responsePcm);
+
+    socket.emit({
+      'serverContent': {
+        'inputTranscription': {'text': 'Merhaba Mina'},
+        'outputTranscription': {'text': 'Merhaba Baba'},
         'turnComplete': true,
       },
     });
@@ -81,12 +89,6 @@ void main() {
     expect(controller.turns, hasLength(1));
     expect(controller.turns.single.input, 'Merhaba Mina');
     expect(controller.turns.single.output, 'Merhaba Baba');
-    expect(output.played, hasLength(1));
-    expect(String.fromCharCodes(output.played.single.take(4)), 'RIFF');
-    expect(
-      ByteData.sublistView(output.played.single, 24, 28).getUint32(0, Endian.little),
-      24000,
-    );
 
     await controller.stop();
     expect(controller.isActive, isFalse);
@@ -170,13 +172,47 @@ void main() {
     await pumpEventQueue();
   });
 
-  test('PCM to WAV conversion writes a valid mono 24 kHz header and drops odd trailing byte', () {
-    final wav = minaPcm16ToWav(Uint8List.fromList([1, 2, 3, 4, 5]));
-    expect(String.fromCharCodes(wav.take(4)), 'RIFF');
-    expect(String.fromCharCodes(wav.skip(8).take(4)), 'WAVE');
-    expect(ByteData.sublistView(wav, 24, 28).getUint32(0, Endian.little), 24000);
-    expect(ByteData.sublistView(wav, 40, 44).getUint32(0, Endian.little), 4);
-    expect(wav.length, 48);
+  test('interrupted Live Voice frames clear queued audio and never replay stale chunks', () async {
+    final httpClient = _FakeHttpClient((request) {
+      if (request.url.path == '/api/live-token') return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      if (request.url.path == '/api/live-minute') return _json({'consumed': true});
+      throw StateError('Unexpected route: ${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: _FakeTokenStore()..token = 'session-token',
+      httpClient: httpClient,
+    );
+    final socket = _FakeVoiceSocket();
+    final output = _FakeVoiceOutput();
+    final controller = MinaLiveVoiceController(
+      apiClient: api,
+      socketConnector: _FakeVoiceConnector(socket),
+      capture: _FakeVoiceCapture(),
+      output: output,
+    );
+    await controller.start();
+    socket.emit({'setupComplete': {}});
+    await pumpEventQueue();
+
+    final stalePcm = Uint8List.fromList([1, 2, 3, 4]);
+    socket.emit({'serverContent': {'modelTurn': {'parts': [{'inlineData': {'data': base64Encode(stalePcm)}}]}}});
+    await pumpEventQueue();
+    expect(output.chunks, hasLength(1));
+
+    socket.emit({
+      'serverContent': {
+        'interrupted': true,
+        'modelTurn': {'parts': [{'inlineData': {'data': base64Encode(stalePcm)}}]},
+      },
+    });
+    await pumpEventQueue();
+    expect(output.stopCount, greaterThan(0));
+    expect(output.chunks, hasLength(1), reason: 'interrupted frame audio must be discarded');
+
+    await controller.stop();
+    controller.dispose();
+    api.close();
+    await pumpEventQueue();
   });
 }
 
@@ -285,11 +321,11 @@ class _FakeVoiceCapture implements MinaVoiceCapture {
 }
 
 class _FakeVoiceOutput implements MinaVoiceOutput {
-  final List<Uint8List> played = [];
+  final List<Uint8List> chunks = [];
   int stopCount = 0;
 
   @override
-  Future<void> play(Uint8List wavBytes) async => played.add(wavBytes);
+  Future<void> addPcm(Uint8List pcmBytes) async => chunks.add(Uint8List.fromList(pcmBytes));
 
   @override
   Future<void> stop() async => stopCount++;
