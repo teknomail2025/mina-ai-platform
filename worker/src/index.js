@@ -372,7 +372,8 @@ async function githubGetAccessToken(db,env){
  if(!response.ok||!data.access_token||!data.refresh_token)throw new Error("GitHub oturumu yenilenemedi; yeniden bağlan.");
  const user={login:row.account_login,id:row.account_id};
  const refreshed=await githubSaveConnection(db,env,data,user);
- saved=await githubDecrypt(env,(await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").bind().first()).token_ciphertext,(await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").first()).token_iv);
+ const refreshedRow=await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").bind().first();
+ saved=await githubDecrypt(env,refreshedRow.token_ciphertext,refreshedRow.token_iv);
  return {token:saved.accessToken,login:refreshed.login,id:refreshed.id,expiresAt:refreshed.expiresAt};
 }
 async function githubApiRequest(token,path,options={}){
@@ -902,7 +903,8 @@ export default {
       if(parsed.invalid||parsed.tooLarge||!body||!validGithubBranch(body.branch)||body.branch.length>200)return json({error:"Yeni dal adı geçersiz."},400,cors);
       const repoResponse=await githubApiRequest(connection.token,repoPath);const repoData=await repoResponse.json().catch(()=>({}));
       if(!repoResponse.ok)return json({error:githubApiError(repoResponse.status)},502,cors);
-      const base=typeof body.base==="string"&&validGithubBranch(body.base)?body.base:repoData.default_branch;
+      if(body.base!==undefined&&(typeof body.base!=="string"||!validGithubBranch(body.base)))return json({error:"Temel dal adı geçersiz."},400,cors);
+      const base=body.base||repoData.default_branch;
       const baseResponse=await githubApiRequest(connection.token,repoPath+"/git/ref/heads/"+base.split("/").map(encodeURIComponent).join("/"));
       const baseData=await baseResponse.json().catch(()=>({}));
       if(!baseResponse.ok||!baseData.object?.sha)return json({error:"Temel dal okunamadı."},502,cors);
