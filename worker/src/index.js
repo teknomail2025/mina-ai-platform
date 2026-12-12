@@ -861,8 +861,21 @@ export default {
   }
   if(url.pathname==="/api/github/disconnect"&&request.method==="POST"){
     if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
-    try{await ensureGithubSchema(env.MINA_DB);await env.MINA_DB.prepare("DELETE FROM mina_github_connection WHERE id = 1").run();return json({disconnected:true},200,{...cors,"Cache-Control":"no-store"});}
-    catch{return json({error:"GitHub bağlantısı kaldırılamadı."},503,cors);}
+    try{
+      await ensureGithubSchema(env.MINA_DB);
+      const row=await env.MINA_DB.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").bind().first();
+      let revoked=!row;
+      if(row&&githubAppConfigured(env)){
+        try{
+          const saved=await githubDecrypt(env,row.token_ciphertext,row.token_iv);
+          const basic=btoa(Array.from(new TextEncoder().encode(env.GITHUB_APP_CLIENT_ID+":"+env.GITHUB_APP_CLIENT_SECRET),byte=>String.fromCharCode(byte)).join(""));
+          const response=await fetch("https://api.github.com/applications/"+encodeURIComponent(env.GITHUB_APP_CLIENT_ID)+"/grant",{method:"DELETE",headers:{Accept:"application/vnd.github+json",Authorization:"Basic "+basic,"X-GitHub-Api-Version":GITHUB_API_VERSION,"Content-Type":"application/json"},body:JSON.stringify({access_token:saved.accessToken}),signal:AbortSignal.timeout(15000)});
+          revoked=response.status===204||response.status===404;
+        }catch{revoked=false;}
+      }
+      await env.MINA_DB.prepare("DELETE FROM mina_github_connection WHERE id = 1").run();
+      return json({disconnected:true,revoked,message:revoked?"GitHub erişim yetkisi iptal edildi ve yerel anahtarlar silindi.":"Yerel anahtarlar silindi; GitHub erişim yetkisi doğrulanarak iptal edilemedi. Gerekirse GitHub Settings → Applications bölümünden Mina App yetkisini kaldır."},200,{...cors,"Cache-Control":"no-store"});
+    }catch{return json({error:"GitHub bağlantısı kaldırılamadı."},503,cors);}
   }
   if(url.pathname==="/api/github/repositories"&&request.method==="GET"){
     try{
