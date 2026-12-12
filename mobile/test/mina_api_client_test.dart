@@ -185,7 +185,7 @@ void main() {
         final body = jsonDecode((request as http.Request).body) as Map;
         expect(body['language'], 'tr');
         expect(body['image']['mimeType'], 'image/png');
-        expect(body['image']['data'], 'AQID');
+        expect(body['image']['data'], 'iVBORw0KGgo=');
         return http.Response(
           jsonEncode({'choices': [{'message': {'content': 'Resmi inceledim.'}}]}),
           200,
@@ -198,7 +198,7 @@ void main() {
         attachment: MinaChatAttachment(
           name: 'foto.png',
           mimeType: 'image/png',
-          bytes: Uint8List.fromList([1, 2, 3]),
+          bytes: Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
         ),
       );
       expect(result['choices'][0]['message']['content'], 'Resmi inceledim.');
