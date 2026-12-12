@@ -2,7 +2,6 @@ name: Mina Cloudflare Preview end-to-end smoke test
 
 on:
   pull_request:
-    branches: [main, fix/image-pipeline-and-usage-quotas, feat/r2-temporary-file-storage]
     paths:
       - "worker/**"
       - "app.js"
@@ -141,12 +140,6 @@ jobs:
             echo "$INCIDENTS" | jq -e --arg id "$INCIDENT_ID" 'any(.incidents[]?; .id == $id)' >/dev/null
             echo "$INCIDENTS" | jq -e --arg id "$INCIDENT_ID" '[.incidents[]? | select(.id == $id) | (.message + .stack)] | all(contains("[REDACTED]"))' >/dev/null
             echo "Self-healing authentication, fail-closed runner defaults, incident capture and credential redaction passed."
-            exit 0
-          fi
-
-          if [[ "$GITHUB_BASE_REF" != "feat/r2-temporary-file-storage" && "$GITHUB_HEAD_REF" != "feat/r2-temporary-file-storage" ]]; then
-            echo "Health, authentication and usage checks passed; R2 lifecycle runs only on the R2 feature chain."
-            exit 0
           fi
 
           FILE_DATA="$(printf 'Mina Preview smoke test\n' | base64 -w0)"
