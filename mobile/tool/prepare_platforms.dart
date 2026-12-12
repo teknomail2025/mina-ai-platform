@@ -12,7 +12,7 @@ Future<void> main() async {
   const permissions = ['INTERNET', 'RECORD_AUDIO'];
   final missingPermissions = permissions
       .where((permission) =>
-          !xml.contains('android.permission.' + permission))
+          !xml.contains('android.permission.$permission'))
       .toList();
   if (missingPermissions.isNotEmpty) {
     final openingTag = RegExp(r'<manifest\b[^>]*>');
