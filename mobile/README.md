@@ -9,9 +9,9 @@ This directory contains Mina's shared Flutter client for Android, Windows, and m
 - Text chat uses the existing `/api/chat` route, sends Turkish as the default language, and keeps provider credentials on the Worker.
 - Image attachments support JPG, PNG, and WEBP up to 8 MB. Android offers camera capture and gallery selection; Windows and macOS use the platform image/file picker. Image bytes are sent only with that chat request to Mina Worker; the mobile client does not persist image contents. Vision capability is enabled only for the request that includes an image.
 - The microphone button starts Turkish speech-to-text only after the user taps it. Recognition stops after 30 seconds or a short pause; only the recognized text is sent to Mina. This is dictation, not continuous two-way audio.
-- Android camera/microphone permissions and macOS microphone/speech privacy declarations are added by `tool/prepare_platforms.dart`. Windows microphone access is controlled by Windows privacy settings; Windows speech recognition support is currently beta.
+- Android camera, microphone, Bluetooth headset and speech-recognition query permissions plus macOS microphone/speech privacy declarations and audio-input entitlement are added by `tool/prepare_platforms.dart`. Windows microphone access is controlled by Windows privacy settings; Windows speech recognition support is currently beta.
 - Requests carry a platform identifier. The server remains the authority for authorization and user data.
-- The bootstrap step prepares Android internet, camera and microphone permissions and macOS microphone/speech declarations. Notification permissions remain deferred until the notification feature is implemented.
+- The bootstrap step prepares Android internet, camera, microphone, Bluetooth and speech-recognition query permissions, plus macOS microphone/speech declarations and audio-input entitlement. Notification permissions remain deferred until that feature is implemented.
 - No Gemini/provider key is shipped to any client.
 
 ## One-command local bootstrap
@@ -44,6 +44,6 @@ Windows builds require Windows + Visual Studio C++ desktop workload; macOS build
 ## Security and scope
 - Keep real secrets only in server-side secret storage. Never add API keys to Dart files or `--dart-define`.
 - Use HTTPS for non-local API endpoints.
-- Camera, microphone, notification, and file permissions must be requested only when their features are implemented and invoked. This foundation does not request runtime permissions.
+- Camera and microphone runtime permissions are requested only after the user taps the corresponding control. Notification support and notification permission requests remain deferred.
 - The web application and Worker remain unchanged by this client foundation.
 - Native builds are CI validation only; no app-store release or production deployment is performed.
