@@ -316,7 +316,7 @@ test("workspace API enforces payload size and D1 configuration", async () => {
   const { worker, mockDb } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
   const missing = await call(worker, "/api/workspace", { token: login.data.token, env: { MINA_DB: null } });
-  assert.equal(missing.status, 503);
+  assert.equal(missing.status, 401, "without the D1 session store, authentication must fail closed");
   const oversized = await call(worker, "/api/workspace", { method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { version: 0, data: { conversations: [], projects: [], pinnedIds: [], libraryItems: [{ id: "x", name: "huge", content: "x".repeat(500001) }] } } });
   assert.equal(oversized.status, 400);
 });
@@ -348,8 +348,8 @@ test("MinaData rejects oversized memory and reports missing D1 configuration", a
     method: "POST",
     body: { username: "Argion", password: env.ADMIN_PASSWORD }
   });
-  const missing = await call(worker, "/api/memory", { token: login.data.token });
-  assert.equal(missing.status, 503);
+  const missing = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: null } });
+  assert.equal(missing.status, 401, "without the D1 session store, authentication must fail closed");
   const oversized = await call(worker, "/api/memory", {
     method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "x".repeat(2001) }
   });
