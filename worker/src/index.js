@@ -314,6 +314,81 @@ async function callHuggingFace(env,model,payload){
   const selectedModel=model==="advanced"?(env.HF_ADVANCED_MODEL||env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash"):(env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash");
   return fetch("https://router.huggingface.co/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.HF_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({model:selectedModel,messages,temperature:0.7,max_tokens:1800})});
 }
+
+const GITHUB_API_VERSION="2026-03-10";
+const GITHUB_STATE_TTL_SECONDS=600;
+async function ensureGithubSchema(db){
+ await db.prepare("CREATE TABLE IF NOT EXISTS mina_github_oauth_states (state_hash TEXT PRIMARY KEY, verifier_ciphertext TEXT NOT NULL, verifier_iv TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_github_oauth_states_expiry ON mina_github_oauth_states(expires_at)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS mina_github_connection (id INTEGER PRIMARY KEY CHECK (id = 1), token_ciphertext TEXT NOT NULL, token_iv TEXT NOT NULL, account_login TEXT NOT NULL, account_id INTEGER NOT NULL, access_token_expires_at INTEGER NOT NULL, refresh_token_expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+}
+async function githubEncryptionKey(env){
+ if(typeof env.GITHUB_TOKEN_ENCRYPTION_KEY!=="string"||env.GITHUB_TOKEN_ENCRYPTION_KEY.length<32)throw new Error("GitHub token encryption is not configured");
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(env.GITHUB_TOKEN_ENCRYPTION_KEY));
+ return crypto.subtle.importKey("raw",digest,{name:"AES-GCM"},false,["encrypt","decrypt"]);
+}
+async function githubEncrypt(env,value){
+ const key=await githubEncryptionKey(env),iv=crypto.getRandomValues(new Uint8Array(12));
+ const ciphertext=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(value))));
+ return {ciphertext:base64UrlEncode(ciphertext),iv:base64UrlEncode(iv)};
+}
+async function githubDecrypt(env,ciphertext,iv){
+ const key=await githubEncryptionKey(env);
+ const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:base64UrlDecode(iv)},key,base64UrlDecode(ciphertext));
+ return JSON.parse(new TextDecoder().decode(plain));
+}
+async function githubHash(value){
+ const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)));
+ return [...digest].map(byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+function githubRandomToken(bytes=32){return base64UrlEncode(crypto.getRandomValues(new Uint8Array(bytes)));}
+function githubCallbackUrl(env){
+ const value=String(env.GITHUB_APP_CALLBACK_URL||"").trim();
+ try{const url=new URL(value);if(url.protocol!=="https:"||url.username||url.password||url.hash||url.search||url.pathname!=="/api/github/callback")return null;return url.toString();}catch{return null;}
+}
+function githubAppConfigured(env){return !!(env.GITHUB_APP_CLIENT_ID&&env.GITHUB_APP_CLIENT_SECRET&&env.GITHUB_TOKEN_ENCRYPTION_KEY&&env.GITHUB_TOKEN_ENCRYPTION_KEY.length>=32&&githubCallbackUrl(env));}
+function githubInstallUrl(env){
+ const slug=String(env.GITHUB_APP_SLUG||"").trim();
+ return /^[a-z0-9-]{1,39}$/i.test(slug)?"https://github.com/apps/"+slug+"/installations/new":null;
+}
+async function githubSaveConnection(db,env,tokenData,user){
+ const expiresAt=Date.now()+Math.max(60,Number(tokenData.expires_in)||28800)*1000;
+ const refreshExpiresAt=Date.now()+Math.max(60,Number(tokenData.refresh_token_expires_in)||15897600)*1000;
+ const encrypted=await githubEncrypt(env,{accessToken:tokenData.access_token,refreshToken:tokenData.refresh_token,accessTokenExpiresAt:expiresAt,refreshTokenExpiresAt:refreshExpiresAt});
+ await db.prepare("INSERT INTO mina_github_connection (id, token_ciphertext, token_iv, account_login, account_id, access_token_expires_at, refresh_token_expires_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET token_ciphertext=excluded.token_ciphertext, token_iv=excluded.token_iv, account_login=excluded.account_login, account_id=excluded.account_id, access_token_expires_at=excluded.access_token_expires_at, refresh_token_expires_at=excluded.refresh_token_expires_at, updated_at=excluded.updated_at").bind(encrypted.ciphertext,encrypted.iv,String(user.login||"").slice(0,100),Number(user.id)||0,expiresAt,refreshExpiresAt,Date.now()).run();
+ return {login:String(user.login||""),id:Number(user.id)||0,expiresAt,refreshExpiresAt};
+}
+async function githubGetAccessToken(db,env){
+ if(!githubAppConfigured(env))throw new Error("GitHub App sunucu yapılandırması eksik.");
+ await ensureGithubSchema(db);
+ const row=await db.prepare("SELECT token_ciphertext, token_iv, account_login, account_id, access_token_expires_at, refresh_token_expires_at FROM mina_github_connection WHERE id = 1").first();
+ if(!row)return null;
+ let saved=await githubDecrypt(env,row.token_ciphertext,row.token_iv);
+ if(Number(saved.accessTokenExpiresAt)>Date.now()+120000)return {token:saved.accessToken,login:row.account_login,id:row.account_id,expiresAt:saved.accessTokenExpiresAt};
+ if(!saved.refreshToken||Number(saved.refreshTokenExpiresAt)<=Date.now())throw new Error("GitHub oturumu sona erdi; yeniden bağlan.");
+ const body=new URLSearchParams({client_id:env.GITHUB_APP_CLIENT_ID,client_secret:env.GITHUB_APP_CLIENT_SECRET,grant_type:"refresh_token",refresh_token:saved.refreshToken});
+ const response=await fetch("https://github.com/login/oauth/access_token",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},body:body.toString(),signal:AbortSignal.timeout(15000)});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok||!data.access_token||!data.refresh_token)throw new Error("GitHub oturumu yenilenemedi; yeniden bağlan.");
+ const user={login:row.account_login,id:row.account_id};
+ const refreshed=await githubSaveConnection(db,env,data,user);
+ saved=await githubDecrypt(env,(await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").first()).token_ciphertext,(await db.prepare("SELECT token_ciphertext, token_iv FROM mina_github_connection WHERE id = 1").first()).token_iv);
+ return {token:saved.accessToken,login:refreshed.login,id:refreshed.id,expiresAt:refreshed.expiresAt};
+}
+async function githubApiRequest(token,path,options={}){
+ return fetch("https://api.github.com"+path,{...options,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+token,"X-GitHub-Api-Version":GITHUB_API_VERSION,"Content-Type":"application/json",...(options.headers||{})},signal:AbortSignal.timeout(20000)});
+}
+function githubApiError(status){
+ if(status===401)return "GitHub yetkilendirmesi geçersiz veya süresi dolmuş. Yeniden bağlan.";
+ if(status===403)return "GitHub bu işlem için izin vermedi. GitHub App kurulumunu ve depo izinlerini kontrol et.";
+ if(status===404)return "GitHub deposu veya dosyası bulunamadı ya da uygulamanın erişimi yok.";
+ if(status===409)return "GitHub işlem çakışması bildirdi. Dalın güncel olduğunu kontrol et.";
+ if(status===422)return "GitHub isteği doğrulayamadı. Dal adı, dosya yolu veya PR bilgilerini kontrol et.";
+ if(status===429)return "GitHub API hız sınırına ulaşıldı. Biraz sonra tekrar dene.";
+ return "GitHub isteği tamamlanamadı (HTTP "+status+").";
+}
+function validGithubRepoPart(value){return typeof value==="string"&&/^[A-Za-z0-9_.-]{1,100}$/.test(value)&&value!=="."&&value!=="..";}
+function validGithubBranch(value){return typeof value==="string"&&value.length<=240&&!value.startsWith("-")&&!value.endsWith("/")&&!value.includes("..")&&!value.includes("//")&&!/[ ~^:?*\\[\\]\\\\]/.test(value);}
 async function callAnthropic(env,model,payload){
   const systemInstruction=getSystemInstruction(payload);
   const messages=payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}));
