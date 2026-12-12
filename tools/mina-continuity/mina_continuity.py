@@ -184,7 +184,6 @@ class Runner:
             + summary + "\n",
             encoding="utf-8",
         )
-        previous_url = self.page.url
         clicked = False
         for selector in NEW_CHAT:
             try:
