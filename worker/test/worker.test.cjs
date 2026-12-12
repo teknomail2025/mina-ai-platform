@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const workerDir = path.resolve(__dirname, "..");
 const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.json"), "utf8"));
@@ -2056,6 +2057,14 @@ test("live voice token rejects oversized conversation context before contacting 
   const result = await call(worker, "/api/live-token", { method: "POST", token: login.data.token, body: { messages: tooMany } });
   assert.equal(result.status, 400);
   assert.equal(liveTokenRequests.length, 0);
+});
+
+test("browser JavaScript entry points parse without syntax errors", () => {
+  const repoRoot = path.resolve(__dirname, "../..");
+  for (const file of ["auth.js", "app.js", "voice.js", "media.js", "i18n.js"]) {
+    const source = fs.readFileSync(path.join(repoRoot, file), "utf8");
+    assert.doesNotThrow(() => new vm.Script(source, { filename: file }), file + " must parse");
+  }
 });
 
 test("browser voice handoff exports only the latest eight short text messages", () => {
