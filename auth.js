@@ -14,10 +14,26 @@
   const profileName=document.getElementById("sidebarProfileName");
   const profileAvatar=document.getElementById("sidebarProfileAvatar");
   const setProfile=username=>{const name=String(username||"Argion").trim()||"Argion";if(profileName)profileName.textContent=name;if(profileAvatar)profileAvatar.textContent=Array.from(name)[0]?.toLocaleUpperCase("tr-TR")||"A";};
-  const legacyPersistentToken=(()=>{try{const value=localStorage.getItem(TOKEN_KEY)||"";if(value)localStorage.removeItem(TOKEN_KEY);return value;}catch{return "";}})();
+  const LEGACY_TOKEN_MIGRATION_KEY="mina-admin-session-migration-v1";
+  const legacyPersistentToken=(()=>{
+    try{
+      if(localStorage.getItem(LEGACY_TOKEN_MIGRATION_KEY)==="done")return "";
+      const value=localStorage.getItem(TOKEN_KEY)||"";
+      if(value)localStorage.removeItem(TOKEN_KEY);
+      localStorage.setItem(LEGACY_TOKEN_MIGRATION_KEY,"done");
+      return value;
+    }catch{return "";}
+  })();
   if(legacyPersistentToken)nativeFetch(API_BASE+"/api/auth/logout",{method:"POST",headers:{Authorization:"Bearer "+legacyPersistentToken}}).catch(()=>{});
-  const token=()=>{try{return sessionStorage.getItem(TOKEN_KEY)||"";}catch{return "";}};
-  const setToken=(value,rememberMe=false)=>{try{localStorage.removeItem(TOKEN_KEY);sessionStorage.removeItem(TOKEN_KEY);if(value){if(rememberMe)localStorage.setItem(TOKEN_KEY,value);else sessionStorage.setItem(TOKEN_KEY,value);}}catch{}};
+  const token=()=>{
+    try{const sessionToken=sessionStorage.getItem(TOKEN_KEY)||"";if(sessionToken)return sessionToken;}catch{}
+    try{return localStorage.getItem(TOKEN_KEY)||"";}catch{return "";}
+  };
+  const setToken=(value,rememberMe=false)=>{
+    try{localStorage.removeItem(TOKEN_KEY);}catch{}
+    try{sessionStorage.removeItem(TOKEN_KEY);}catch{}
+    if(value){try{(rememberMe?localStorage:sessionStorage).setItem(TOKEN_KEY,value);}catch{}}
+  };
   function showLogin(message=""){
     window.MINA_AUTHENTICATED=false;
     window.dispatchEvent(new CustomEvent("mina:unauthenticated"));
