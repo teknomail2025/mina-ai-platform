@@ -498,7 +498,14 @@ unawaited(_scrollController.animateTo(
         final role = item['role'];
         final content = item['content'];
         if ((role == 'user' || role == 'assistant') && content is String) {
-          result.add(_ChatMessage(role: role as String, content: content));
+          final metadata = Map<String, dynamic>.from(item)
+            ..remove('role')
+            ..remove('content');
+          result.add(_ChatMessage(
+            role: role as String,
+            content: content,
+            metadata: metadata.isEmpty ? null : metadata,
+          ));
         }
       }
     }
@@ -576,8 +583,8 @@ unawaited(_scrollController.animateTo(
       ..._conversations[index],
       'title': title,
       'messages': messages.length > 500
-          ? messages.sublist(messages.length - 500).map((message) => {'role': message.role, 'content': message.content}).toList()
-          : messages.map((message) => {'role': message.role, 'content': message.content}).toList(),
+          ? messages.sublist(messages.length - 500).map((message) => message.toWorkspaceJson()).toList()
+          : messages.map((message) => message.toWorkspaceJson()).toList(),
       'updatedAt': now,
     };
     _workspaceData['conversations'] = _conversations;
@@ -1123,10 +1130,21 @@ unawaited(_scrollController.animateTo(
 }
 
 class _ChatMessage {
-  const _ChatMessage({required this.role, required this.content});
+  const _ChatMessage({
+    required this.role,
+    required this.content,
+    this.metadata,
+  });
 
   final String role;
   final String content;
+  final Map<String, dynamic>? metadata;
+
+  Map<String, dynamic> toWorkspaceJson() => {
+        ...?metadata,
+        'role': role,
+        'content': content,
+      };
 }
 
 class _MessageBubble extends StatelessWidget {
