@@ -9,6 +9,7 @@ import 'mina_api_client.dart';
 
 abstract interface class MinaPushMessagingAdapter {
   Stream<String> get onRegistered;
+  Stream<void> get onNotificationOpened;
   Future<bool> requestPermission();
   Future<void> setAutoInitEnabled(bool enabled);
   Future<void> register();
@@ -22,6 +23,10 @@ class FirebaseMinaPushMessagingAdapter implements MinaPushMessagingAdapter {
 
   @override
   Stream<String> get onRegistered => _messaging.onRegistered;
+
+  @override
+  Stream<void> get onNotificationOpened =>
+      FirebaseMessaging.onMessageOpenedApp.map((_) {});
 
   @override
   Future<bool> requestPermission() async {
@@ -102,6 +107,8 @@ class MinaNotificationService {
 
   bool get isEnabled => _enabled;
   Stream<bool> get onEnabledChanged => _enabledChanges.stream;
+  Stream<void> get onNotificationOpened =>
+      _messaging?.onNotificationOpened ?? const Stream<void>.empty();
 
   void _setEnabled(bool value) {
     _enabled = value;
