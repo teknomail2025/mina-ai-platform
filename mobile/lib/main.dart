@@ -200,12 +200,15 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
         switch (file.kind) {
           case 'pdf':
             attachment = {'document': {'mimeType': 'application/pdf'}};
+            break;
           case 'video':
             attachment = {
               'video': {'name': file.name, 'mimeType': file.mimeType},
             };
+            break;
           case 'text':
             attachment = {'fileAttachment': {'name': file.name}};
+            break;
         }
       }
     }
