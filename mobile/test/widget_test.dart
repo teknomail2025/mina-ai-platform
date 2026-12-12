@@ -59,6 +59,7 @@ void main() {
     expect(find.text('Merhaba Baba! Ben Mina. Bugün sana nasıl yardımcı olabilirim?'), findsOneWidget);
     expect(find.byKey(const Key('chat.composer')), findsOneWidget);
     expect(find.byKey(const Key('chat.attach')), findsOneWidget);
+    expect(find.byKey(const Key('chat.voice')), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('chat.composer')), 'Merhaba Mina');
     await tester.tap(find.byKey(const Key('chat.send')));
