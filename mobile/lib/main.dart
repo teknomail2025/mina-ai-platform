@@ -2,12 +2,85 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'src/mina_api_client.dart';
 import 'src/secure_token_store.dart';
+
+class MinaFileAttachment {
+  const MinaFileAttachment({
+    required this.name,
+    required this.bytes,
+    required this.kind,
+    required this.mimeType,
+  });
+
+  final String name;
+  final Uint8List bytes;
+  final String kind;
+  final String mimeType;
+}
+
+Future<MinaFileAttachment?> pickMinaAttachment() async {
+  final file = await FilePicker.pickFile(type: FileType.any);
+  if (file == null) return null;
+  final extension = (file.extension ?? file.name.split('.').last).toLowerCase();
+  const textExtensions = {
+    'txt', 'md', 'csv', 'json', 'html', 'css', 'js', 'py', 'log',
+    'ts', 'tsx', 'jsx', 'java', 'cs', 'cpp', 'h', 'xml', 'yaml',
+    'yml', 'toml', 'ini', 'sql', 'rpy',
+  };
+  const imageTypes = {
+    'jpg': 'image/jpeg',
+    'jpeg': 'image/jpeg',
+    'png': 'image/png',
+    'webp': 'image/webp',
+  };
+  const videoTypes = {
+    'mp4': 'video/mp4',
+    'webm': 'video/webm',
+  };
+  late final String kind;
+  late final String mimeType;
+  if (extension == 'pdf') {
+    kind = 'pdf';
+    mimeType = 'application/pdf';
+  } else if (imageTypes.containsKey(extension)) {
+    kind = 'image';
+    mimeType = imageTypes[extension]!;
+  } else if (videoTypes.containsKey(extension)) {
+    kind = 'video';
+    mimeType = videoTypes[extension]!;
+  } else if (textExtensions.contains(extension)) {
+    kind = 'text';
+    mimeType = 'text/plain';
+  } else {
+    throw const MinaApiException(
+      415,
+      'Bu dosya türü desteklenmiyor. PDF, metin/kod, JPG, PNG, WEBP, MP4 veya WEBM seç.',
+    );
+  }
+  final maxBytes = kind == 'image' ? 8 * 1024 * 1024 : 10 * 1024 * 1024;
+  final size = await file.length();
+  if (size == null || size < 1 || size > maxBytes) {
+    throw MinaApiException(413, 'Dosya boyutu izin verilen sınırı aşıyor.');
+  }
+  final bytes = await file.readAsBytes();
+  if (bytes.length != size) {
+    throw const MinaApiException(400, 'Dosya tam okunamadı. Yeniden seç.');
+  }
+  return MinaFileAttachment(
+    name: file.name,
+    bytes: bytes,
+    kind: kind,
+    mimeType: mimeType,
+  );
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,9 +88,10 @@ void main() {
 }
 
 class MinaCompanionApp extends StatefulWidget {
-  const MinaCompanionApp({super.key, this.apiClient});
+  const MinaCompanionApp({super.key, this.apiClient, this.attachmentPicker});
 
   final MinaApiClient? apiClient;
+  final Future<MinaFileAttachment?> Function()? attachmentPicker;
 
   @override
   State<MinaCompanionApp> createState() => _MinaCompanionAppState();
@@ -163,6 +237,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
                   username: (_user['username'] ?? 'Baba').toString(),
                   onLogout: _logout,
                   onSend: _sendChat,
+                  onPickAttachment: widget.attachmentPicker ?? pickMinaAttachment,
                 )
               : MinaLoginScreen(
                   loading: _loggingIn,
