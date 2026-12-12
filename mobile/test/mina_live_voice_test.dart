@@ -35,11 +35,13 @@ void main() {
     final connector = _FakeVoiceConnector(socket);
     final capture = _FakeVoiceCapture();
     final output = _FakeVoiceOutput();
+    final observedTurns = <MinaVoiceTurn>[];
     final controller = MinaLiveVoiceController(
       apiClient: api,
       socketConnector: connector,
       capture: capture,
       output: output,
+      onTurn: observedTurns.add,
     );
 
     await controller.start(contextMessages: [
