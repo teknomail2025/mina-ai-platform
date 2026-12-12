@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,15 @@ import 'package:mina_companion/src/mina_api_client.dart';
 import 'package:mina_companion/src/secure_token_store.dart';
 
 void main() {
+  test('native bootstrap declares scoped microphone and user-selected file access', () {
+    final script = File('tool/prepare_platforms.dart').readAsStringSync();
+    expect(script, contains('android.permission.RECORD_AUDIO'));
+    expect(script, contains('NSMicrophoneUsageDescription'));
+    expect(script, contains('com.apple.security.device.audio-input'));
+    expect(script, contains('com.apple.security.files.user-selected.read-only'));
+    expect(script, contains('minSdk = 24'));
+  });
+
   testWidgets('Turkish login opens the Mina chat and sends a message', (tester) async {
     final tokenStore = _FakeTokenStore();
     final client = _FakeHttpClient((request) {
