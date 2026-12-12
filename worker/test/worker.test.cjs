@@ -68,7 +68,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       });
     }
     if (target === "https://github.com/login/oauth/access_token") {
-      const payload = JSON.parse(options.body || "{}");
+      const payload = Object.fromEntries(new URLSearchParams(options.body || ""));
       githubTokenRequests.push({ url: target, payload });
       if (fetchOverride) return fetchOverride(target, options);
       if (payload.grant_type === "refresh_token") return new Response(JSON.stringify({ access_token: "ghu_refreshed_test", refresh_token: "ghr_refreshed_test", expires_in: 28800, refresh_token_expires_in: 15897600 }), { status: 200, headers: { "Content-Type": "application/json" } });
