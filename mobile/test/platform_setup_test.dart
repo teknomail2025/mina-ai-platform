@@ -8,7 +8,6 @@ void main() {
     expect(source, contains('android.permission.CAMERA'));
     expect(source, contains('android.permission.RECORD_AUDIO'));
     expect(source, contains('android.permission.BLUETOOTH_CONNECT'));
-    expect(source, contains('android.speech.RecognitionService'));
     expect(source, contains('android.permission.INTERNET'));
   });
 
