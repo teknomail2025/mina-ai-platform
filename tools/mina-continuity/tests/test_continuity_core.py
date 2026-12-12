@@ -1,6 +1,6 @@
 import unittest
 
-from continuity_core import is_usable_handoff, requires_manual_pause
+from continuity_core import is_new_chat_ready, is_usable_handoff, requires_manual_pause
 
 
 class ContinuityCoreTests(unittest.TestCase):
@@ -24,6 +24,12 @@ class ContinuityCoreTests(unittest.TestCase):
 
     def test_handoff_accepts_new_completed_summary(self):
         self.assertTrue(is_usable_handoff(24, 25, False, "Güncel Mina özeti"))
+
+    def test_new_chat_requires_chatgpt_and_reduced_message_count(self):
+        self.assertTrue(is_new_chat_ready(24, 0, "https://chatgpt.com/"))
+        self.assertTrue(is_new_chat_ready(24, 2, "https://chatgpt.com/c/new-id"))
+        self.assertFalse(is_new_chat_ready(24, 24, "https://chatgpt.com/c/old-id"))
+        self.assertFalse(is_new_chat_ready(24, 0, "https://example.com/"))
 
 
 if __name__ == "__main__":
