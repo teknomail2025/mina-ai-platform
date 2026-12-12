@@ -25,6 +25,9 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const liveTokenRequests = [];
   const interactionRequests = [];
   const providerRequests = [];
+  const githubTokenRequests = [];
+  const githubFileStore = new Map();
+  const githubRevocationRequests = [];
   const mockFetch = async (url, options = {}) => {
     const target = String(url);
     if (target.includes("/v1beta/auth_tokens")) {
