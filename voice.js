@@ -152,11 +152,12 @@
         if(currentSessionId!==sessionId||socket!==liveSocket)return;
         let msg;try{msg=JSON.parse(event.data);}catch{return;}
         if(msg.setupComplete){
+          if(active)return;
           if(setupTimer)clearTimeout(setupTimer);setupTimer=null;active=true;muteBtn.disabled=false;
           setStatus("Günlük ses kotası kontrol ediliyor…");
           void consumeLiveMinute(currentSessionId).then(ok=>{
             if(!ok||!active)return;
-            setStatus("Seni dinliyorum…","listening");startMicStream();
+            setStatus("Seni dinliyorum…","listening");startMicStream(currentSessionId);
             liveQuotaTimer=setInterval(()=>{if(currentSessionId===sessionId)void consumeLiveMinute(currentSessionId).then(allowed=>{if(allowed&&currentSessionId===sessionId&&active&&!muted)setStatus("Seni dinliyorum…","listening");});},60000);
           });
           return;
@@ -196,21 +197,23 @@
     }catch(error){if(currentSessionId!==sessionId)return;reportVoiceIncident("Voice startup failed: "+(error?.name||"Error")+": "+(error?.message||"unknown error"),error);setStatus(friendlyVoiceError(error),"error");await cleanup(false,currentSessionId);}
     finally{if(currentSessionId===sessionId){connecting=false;openBtn.disabled=false;}}
   }
-  function startMicStream(){
-    if(!stream||!audioContext||!socket)return;
-    source=audioContext.createMediaStreamSource(stream);
-    processor=audioContext.createScriptProcessor(4096,1,1);
-    const silent=audioContext.createGain();silent.gain.value=0;
-    processor.onaudioprocess=e=>{
-      if(!active||muted||socket.readyState!==WebSocket.OPEN)return;
-      const data=pcmToBase64(e.inputBuffer.getChannelData(0),audioContext.sampleRate);
-      socket.send(JSON.stringify({realtimeInput:{audio:{data,mimeType:"audio/pcm;rate=16000"}}}));
+  function startMicStream(currentSessionId){
+    if(currentSessionId!==sessionId||!stream||!audioContext||!socket)return;
+    const micStream=stream,micAudioContext=audioContext,micSocket=socket;
+    const micSource=micAudioContext.createMediaStreamSource(micStream);
+    const micProcessor=micAudioContext.createScriptProcessor(4096,1,1);
+    const silent=micAudioContext.createGain();silent.gain.value=0;
+    source=micSource;processor=micProcessor;
+    micProcessor.onaudioprocess=e=>{
+      if(currentSessionId!==sessionId||!active||muted||socket!==micSocket||micSocket.readyState!==WebSocket.OPEN)return;
+      const data=pcmToBase64(e.inputBuffer.getChannelData(0),micAudioContext.sampleRate);
+      micSocket.send(JSON.stringify({realtimeInput:{audio:{data,mimeType:"audio/pcm;rate=16000"}}}));
     };
-    source.connect(processor);processor.connect(silent);silent.connect(audioContext.destination);
+    micSource.connect(micProcessor);micProcessor.connect(silent);silent.connect(micAudioContext.destination);
   }
   async function cleanup(hide=true,expectedSessionId=null){
     if(expectedSessionId!==null&&expectedSessionId!==sessionId)return;
-    sessionId++;connecting=false;
+    const cleanupSessionId=++sessionId;connecting=false;
     intentionalClose=true;
     if(setupTimer)clearTimeout(setupTimer);setupTimer=null;
     if(liveQuotaTimer)clearInterval(liveQuotaTimer);liveQuotaTimer=null;
@@ -218,11 +221,15 @@
     try{processor?.disconnect();source?.disconnect();}catch{}
     processor=null;source=null;
     stream?.getTracks().forEach(t=>t.stop());stream=null;
-    if(socket){try{socket.close();}catch{}socket=null;}
-    if(audioContext){try{await audioContext.close();}catch{}audioContext=null;}
+    const closingSocket=socket;socket=null;
+    if(closingSocket){try{closingSocket.close();}catch{}}
+    const closingAudioContext=audioContext;audioContext=null;
     muteBtn.textContent=ui("Mikrofonu kapat");muteBtn.disabled=true;
     if(hide)panel.hidden=true;
     openBtn.disabled=false;
+    if(closingAudioContext){try{await closingAudioContext.close();}catch{}}
+    // An older cleanup must never alter UI or resources belonging to a newer session.
+    if(sessionId!==cleanupSessionId)return;
   }
   window.addEventListener("mina:unauthenticated",()=>cleanup(true));
   openBtn.addEventListener("click",()=>{panel.hidden=false;start();});
