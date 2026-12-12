@@ -927,7 +927,7 @@ export default {
     const parsed=await readJsonLimited(request,8192);
     if(parsed.tooLarge)return json({error:"Dal isteği çok büyük."},413,cors);
     const body=parsed.value||{},owner=body.owner||"",name=body.repo||"",branchName=body.branch||"",baseBranch=body.base_branch||"";
-    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validMinaBranchName(branchName)||baseBranch&&(!/^[A-Za-z0-9._/-]{1,100}$/.test(baseBranch)||baseBranch.includes("..")||baseBranch.startsWith("/")||baseBranch.endsWith("/")))return json({error:"Depo veya Mina çalışma dalı bilgisi geçersiz."},400,cors);
+    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validMinaBranchName(branchName)||baseBranch&&(typeof baseBranch!=="string"||!/^[A-Za-z0-9._/-]{1,100}$/.test(baseBranch)||baseBranch.includes("..")||baseBranch.startsWith("/")||baseBranch.endsWith("/")))return json({error:"Depo veya Mina çalışma dalı bilgisi geçersiz."},400,cors);
     if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
     try{
       const auth=await getGitHubAccessToken(env,env.MINA_DB);
@@ -951,7 +951,7 @@ export default {
     const parsed=await readJsonLimited(request,1_100_000);
     if(parsed.tooLarge)return json({error:"Dosya içeriği 1 MB sınırını aşıyor."},413,cors);
     const body=parsed.value||{},owner=body.owner||"",name=body.repo||"",filePath=body.path||"",branchName=body.branch||"",content=body.content,message=body.message||"",sha=body.sha;
-    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validGitHubFilePath(filePath)||!validMinaBranchName(branchName)||typeof content!=="string"||content.length>1_000_000||!message.trim()||message.length>120||sha!==undefined&&!/^[0-9a-f]{40}$/i.test(sha))return json({error:"Dosya kaydetme isteği geçersiz. Yalnızca Mina çalışma dallarına commit yapılabilir."},400,cors);
+    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validGitHubFilePath(filePath)||!validMinaBranchName(branchName)||typeof content!=="string"||content.length>1_000_000||typeof message!=="string"||!message.trim()||message.length>120||sha!==undefined&&(typeof sha!=="string"||!/^[0-9a-f]{40}$/i.test(sha)))return json({error:"Dosya kaydetme isteği geçersiz. Yalnızca Mina çalışma dallarına commit yapılabilir."},400,cors);
     if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
     try{
       const auth=await getGitHubAccessToken(env,env.MINA_DB);
@@ -967,7 +967,7 @@ export default {
     const parsed=await readJsonLimited(request,16384);
     if(parsed.tooLarge)return json({error:"Pull request açıklaması çok büyük."},413,cors);
     const body=parsed.value||{},owner=body.owner||"",name=body.repo||"",head=body.head||"",base=body.base||"",title=typeof body.title==="string"?body.title.trim():"",description=typeof body.body==="string"?body.body:"";
-    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validMinaBranchName(head)||!/^[A-Za-z0-9._/-]{1,100}$/.test(base)||base.includes("..")||base.startsWith("/")||base.endsWith("/")||head===base||!title||title.length>120||description.length>6000)return json({error:"Pull request bilgileri geçersiz. Kaynak dal Mina çalışma dalı olmalı."},400,cors);
+    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validMinaBranchName(head)||typeof base!=="string"||!/^[A-Za-z0-9._/-]{1,100}$/.test(base)||base.includes("..")||base.startsWith("/")||base.endsWith("/")||head===base||!title||title.length>120||description.length>6000)return json({error:"Pull request bilgileri geçersiz. Kaynak dal Mina çalışma dalı olmalı."},400,cors);
     if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
     try{
       const auth=await getGitHubAccessToken(env,env.MINA_DB);
