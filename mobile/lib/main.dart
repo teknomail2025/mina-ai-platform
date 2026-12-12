@@ -602,7 +602,9 @@ unawaited(_scrollController.animateTo(
         _workspaceVersion = result['version'] as int;
         _workspaceData = snapshot;
       } on MinaApiException catch (error) {
-        if (error.statusCode == 409) _workspaceConflict = true;
+        if (error.statusCode == 409 && mounted) {
+          setState(() => _workspaceConflict = true);
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(error.statusCode == 409
