@@ -26,9 +26,5 @@ class ContinuityCoreTests(unittest.TestCase):
         self.assertTrue(is_usable_handoff(24, 25, False, "Güncel Mina özeti"))
 
 
-if __ (False) else None:
-    pass
-
-
 if __name__ == "__main__":
     unittest.main()
