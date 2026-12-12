@@ -359,6 +359,7 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
       assert.ok(form.get("code_verifier"));
       return new Response(JSON.stringify({access_token:"ghu_test_access_token",refresh_token:"ghr_test_refresh_token",expires_in:60,refresh_token_expires_in:15897600}),{status:200,headers:{"Content-Type":"application/json"}});
     }
+    if(target==="https://api.github.com/applications/Iv1.test-client/grant"){assert.match(options.headers.Authorization,/^Basic /);assert.equal(JSON.parse(options.body).access_token,"ghu_refreshed_access_token");return new Response(null,{status:204});}
     if(target==="https://api.github.com/user")return new Response(JSON.stringify({login:"mina-test-user",id:12345}),{status:200,headers:{"Content-Type":"application/json"}});
     if(target.includes("/user/repos"))return new Response(JSON.stringify([{id:1,full_name:"mina-test-user/demo",private:true,default_branch:"main",html_url:"https://github.com/mina-test-user/demo",permissions:{push:true,pull:true}}]),{status:200,headers:{"Content-Type":"application/json"}});
     if(target.endsWith("/contents"))return new Response(JSON.stringify([{name:"README.md",path:"README.md",type:"file",sha:"file-sha",size:20}]),{status:200,headers:{"Content-Type":"application/json"}});
@@ -411,6 +412,7 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
   assert.equal(pull.data.number,7);
   const disconnect=await call(worker,"/api/github/disconnect",{method:"POST",token,env:githubTestEnv,body:{}});
   assert.equal(disconnect.status,200);
+  assert.equal(disconnect.data.revoked,true);
   const after=await call(worker,"/api/github/status",{token,env:githubTestEnv});
   assert.equal(after.data.connected,false);
   const replay=new Request("https://mina-test.workers.dev/api/github/callback?code=test-authorization-code&state="+encodeURIComponent(state));
