@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
 
 const workerDir = path.resolve(__dirname, "..");
 const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.json"), "utf8"));
@@ -316,6 +317,24 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
   return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubBranchStore, githubPullRequests, githubRevocationRequests, pushDeviceStore, fcmOAuthRequests, fcmRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+}
+
+async function makeTestFcmServiceAccount() {
+  const pair = await webcrypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"]
+  );
+  const der = await webcrypto.subtle.exportKey("pkcs8", pair.privateKey);
+  const base64 = Buffer.from(der).toString("base64");
+  const pem = "-----BEGIN PRIVATE KEY-----\\n" + (base64.match(/.{1,64}/g) || []).join("\\n") + "\\n-----END PRIVATE KEY-----";
+  return JSON.stringify({
+    type: "service_account",
+    project_id: "mina-test-project",
+    private_key_id: "test-key-id",
+    private_key: pem,
+    client_email: "mina-push-test@mina-test-project.iam.gserviceaccount.com"
+  });
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -2102,6 +2121,78 @@ test("GitHub repository API lists only accessible repositories and safely reads 
   assert.equal(file.status, 200);
   assert.equal(file.data.file.content, "Hello");
   assert.equal(file.data.file.sha, "file-test-sha");
+});
+
+test("push registration encrypts Firebase installation IDs and supports removal", async () => {
+  const { worker, pushDeviceStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const serviceAccount = await makeTestFcmServiceAccount();
+  const configured = { ...env, FCM_SERVICE_ACCOUNT_JSON: serviceAccount };
+  const fid = "abcdefghijklmnopqrstuv";
+  const registered = await call(worker, "/api/push/register", {
+    token: login.data.token,
+    method: "POST",
+    env: configured,
+    body: { fid, platform: "android" }
+  });
+  assert.equal(registered.status, 201);
+  assert.equal(registered.data.registered, true);
+  assert.equal(pushDeviceStore.size, 1);
+  const stored = [...pushDeviceStore.values()][0];
+  assert.notEqual(stored.fid_cipher, fid);
+  assert.doesNotMatch(JSON.stringify(stored), new RegExp(fid));
+  const status = await call(worker, "/api/push/status", { token: login.data.token, env: configured });
+  assert.equal(status.data.configured, true);
+  assert.equal(status.data.registered, true);
+  assert.equal(status.data.deviceCount, 1);
+  const removed = await call(worker, "/api/push/unregister", {
+    token: login.data.token,
+    method: "POST",
+    env: configured,
+    body: { fid }
+  });
+  assert.equal(removed.status, 200);
+  assert.equal(pushDeviceStore.size, 0);
+});
+
+test("successful Mina chat sends privacy-safe FCM notifications to registered Android installations", async () => {
+  const { worker, pushDeviceStore, fcmRequests, fcmOAuthRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const serviceAccount = await makeTestFcmServiceAccount();
+  const configured = { ...env, FCM_SERVICE_ACCOUNT_JSON: serviceAccount };
+  const fid = "zyxwvutsrqponmlkjihgfe";
+  const registered = await call(worker, "/api/push/register", {
+    token: login.data.token,
+    method: "POST",
+    env: configured,
+    body: { fid, platform: "android" }
+  });
+  assert.equal(registered.status, 201);
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    env: configured,
+    body: {
+      provider: "gemini",
+      language: "tr",
+      messages: [{ role: "user", content: "Mina, merhaba." }]
+    }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.choices[0].message.content, "Gemini test yanıtı");
+  assert.equal(pushDeviceStore.size, 1);
+  assert.equal(fcmOAuthRequests.length, 1);
+  assert.equal(fcmRequests.length, 1);
+  assert.equal(fcmRequests[0].headers.Authorization, "Bearer test-fcm-access-token");
+  assert.equal(fcmRequests[0].payload.message.token, fid);
+  assert.equal(fcmRequests[0].payload.message.notification.title, "Mina AI");
+  assert.match(fcmRequests[0].payload.message.notification.body, /Mina yeni bir yanıt verdi/);
+  assert.doesNotMatch(JSON.stringify(fcmRequests[0].payload), /Gemini test yanıtı|Mina, merhaba/);
 });
 
 test("GitHub writes are restricted to Mina branches and require explicit create intent or current SHA", async () => {
