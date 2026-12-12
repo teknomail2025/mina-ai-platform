@@ -30,12 +30,10 @@ class MinaFileAttachment {
 class MinaGeneratedImage {
   const MinaGeneratedImage({
     required this.bytes,
-    required this.mimeType,
     this.caption = '',
   });
 
   final Uint8List bytes;
-  final String mimeType;
   final String caption;
 }
 
@@ -247,7 +245,6 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
     final image = result['image'] as Map;
     return MinaGeneratedImage(
       bytes: base64Decode(image['data'] as String),
-      mimeType: image['mimeType'] as String,
       caption: result['caption'] is String ? result['caption'] as String : '',
     );
   }
@@ -675,7 +672,6 @@ unawaited(_scrollController.animateTo(
               ? generated.caption
               : 'İstediğin görseli oluşturdum, Baba.',
           imageBytes: generated.bytes,
-          imageMimeType: generated.mimeType,
         ));
       });
       _scrollToBottom();
@@ -947,14 +943,12 @@ class _ChatMessage {
     required this.content,
     this.attachmentName,
     this.imageBytes,
-    this.imageMimeType,
   });
 
   final String role;
   final String content;
   final String? attachmentName;
   final Uint8List? imageBytes;
-  final String? imageMimeType;
 }
 
 class _MessageBubble extends StatelessWidget {
