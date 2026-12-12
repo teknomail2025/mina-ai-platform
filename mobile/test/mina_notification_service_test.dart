@@ -189,6 +189,7 @@ class _FakePushMessagingAdapter implements MinaPushMessagingAdapter {
   final String fid;
   final bool allowed;
   final StreamController<String> _registered = StreamController<String>.broadcast();
+  final StreamController<void> _opened = StreamController<void>.broadcast();
   int permissionRequests = 0;
   int registerCalls = 0;
   int unregisterCalls = 0;
@@ -196,6 +197,9 @@ class _FakePushMessagingAdapter implements MinaPushMessagingAdapter {
 
   @override
   Stream<String> get onRegistered => _registered.stream;
+
+  @override
+  Stream<void> get onNotificationOpened => _opened.stream;
 
   @override
   Future<bool> requestPermission() async {
