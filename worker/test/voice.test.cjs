@@ -19,6 +19,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   let microphoneConstraints;
   let audioContext;
   let processor;
+  let playbackNodeCount = 0;
   let microphoneStopped = false;
   const moderationRequests = [];
   const completedVoiceTurns = [];
@@ -52,6 +53,8 @@ test("voice moderation preserves every completed utterance and checks them in or
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createScriptProcessor() { processor = { connect() {}, disconnect() {}, onaudioprocess: null }; return processor; }
     createGain() { return { gain: { value: 1 }, connect() {} }; }
+    createBuffer(channels, length) { return { duration: length / 24000, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() { playbackNodeCount++; return { connect() {}, start() {}, stop() {} }; }
   }
   const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, MINA_ADD_VOICE_TURN: (user, assistant) => completedVoiceTurns.push([user, assistant]), WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
@@ -104,7 +107,9 @@ test("voice moderation preserves every completed utterance and checks them in or
   assert.deepEqual(moderationRequests, ["İlk konuşma", "İkinci konuşma"]);
   assert.deepEqual(completedVoiceTurns, [["İlk konuşma", ""], ["İkinci konuşma", ""]]);
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yarım kalan yanıt" } } }) });
-  socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true, outputTranscription: { text: "İptal edilen parça" } } }) });
+  const playbackBeforeInterrupt = playbackNodeCount;
+  socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true, outputTranscription: { text: "İptal edilen parça" }, modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } }) });
+  assert.equal(playbackNodeCount, playbackBeforeInterrupt, "audio chunks in an interruption frame must not start playback");
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Üçüncü konuşma" }, turnComplete: true } }) });
   assert.deepEqual(completedVoiceTurns[2], ["Üçüncü konuşma", ""], "interrupted output must not be attached to the next user turn");
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yeni yanıt" } } }) });
