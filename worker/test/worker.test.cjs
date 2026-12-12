@@ -1610,8 +1610,10 @@ test("Mina discipline does not punish neutral discussion of an insult word", asy
 test("Preview and production Wrangler configs use the tested Gemini Live model", () => {
   const preview = fs.readFileSync(path.join(workerDir, "wrangler.toml"), "utf8");
   const production = fs.readFileSync(path.join(workerDir, "wrangler.production.toml"), "utf8");
+  const root = fs.readFileSync(path.join(workerDir, "..", "wrangler.toml"), "utf8");
   assert.match(preview, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
   assert.match(production, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
+  assert.match(root, /^GEMINI_LIVE_MODEL = "gemini-4-live"$/m);
 });
 
 test("Wrangler declares isolated Worker Preview settings", () => {
