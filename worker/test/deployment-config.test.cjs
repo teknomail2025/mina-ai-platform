@@ -14,6 +14,11 @@ const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 const deploymentDocs = fs.readFileSync(path.join(root, "worker/DEPLOYMENT.md"), "utf8");
 
+test("GitHub OAuth callback is configured only for the production Worker", () => {
+  assert.match(productionConfig, /^GITHUB_APP_CALLBACK_URL = "https:\/\/mina-ai-api\.teknomail2025\.workers\.dev\/api\/github\/callback"$/m);
+  assert.match(productionConfig, /^GITHUB_APP_CALLBACK_URL = ""$/m);
+});
+
 test("GitHub App OAuth migration and least-privilege deployment guidance are present", () => {
   const githubMigration = fs.readFileSync(path.join(root, "worker/migrations/0005_github_app_oauth.sql"), "utf8");
   assert.match(githubMigration, /mina_github_oauth_states/);
