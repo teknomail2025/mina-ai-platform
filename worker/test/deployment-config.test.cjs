@@ -13,6 +13,17 @@ const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 const deploymentDocs = fs.readFileSync(path.join(root, "worker/DEPLOYMENT.md"), "utf8");
+test("GitHub App OAuth deployment docs define least-privilege permissions and encrypted server-side tokens", () => {
+  assert.match(deploymentDocs, /GITHUB_CLIENT_ID/);
+  assert.match(deploymentDocs, /GITHUB_CLIENT_SECRET.*Cloudflare Worker Secret/);
+  assert.match(deploymentDocs, /GITHUB_REDIRECT_URI/);
+  assert.match(deploymentDocs, /Metadata: read-only/);
+  assert.match(deploymentDocs, /Contents: read-only/);
+  assert.match(deploymentDocs, /PKCE S256/);
+  assert.match(deploymentDocs, /encrypted with a key derived from `SESSION_SECRET`/);
+  assert.doesNotMatch(deploymentDocs, /^- `GITHUB_TOKEN`/m);
+});
+
 
 test("Hugging Face deployment docs require a server-side Inference Providers token", () => {
   assert.match(deploymentDocs, /HF_TOKEN.*Make calls to Inference Providers/);
