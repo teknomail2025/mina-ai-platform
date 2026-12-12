@@ -79,6 +79,8 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const preferencesStore = { row: null };
   const workspaceStore = { row: null };
   const disciplineStore = { row: null, events: [] };
+  const loginAttemptStore = new Map();
+  const adminSessionStore = new Map();
   const usageStore = new Map();
   const r2Objects = new Map();
   const mockR2 = {
@@ -104,6 +106,21 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         bind(...values) {
           return {
             first: async () => {
+              if (sql.startsWith("SELECT attempts, window_started_at FROM mina_admin_login_attempts")) {
+                return loginAttemptStore.get(values[0]) || null;
+              }
+              if (sql.startsWith("INSERT INTO mina_admin_login_attempts")) {
+                const [ipHash, windowStart, now, resetBefore] = values;
+                const previous = loginAttemptStore.get(ipHash);
+                const attempts = !previous || previous.window_started_at <= resetBefore ? 1 : previous.attempts + 1;
+                const row = { ip_hash: ipHash, window_started_at: !previous || previous.window_started_at <= resetBefore ? windowStart : previous.window_started_at, attempts, updated_at: now };
+                loginAttemptStore.set(ipHash, row);
+                return { attempts };
+              }
+              if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) {
+                const row = adminSessionStore.get(values[0]);
+                return row && row.revoked_at == null && row.expires_at > values[1] ? { jti: row.jti } : null;
+              }
               if (sql.startsWith("INSERT INTO mina_discipline_state")) {
                 const userId = values[0];
                 const now = values[1];
@@ -139,6 +156,12 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
             },
             all: async () => ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
+              if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) loginAttemptStore.delete(values[0]);
+              else if (sql.startsWith("INSERT INTO mina_admin_sessions")) adminSessionStore.set(values[0], { jti: values[0], expires_at: values[1], revoked_at: values[2], created_at: values[3] });
+              else if (sql.startsWith("UPDATE mina_admin_sessions")) {
+                const row = adminSessionStore.get(values[1]);
+                if (row && row.revoked_at == null) row.revoked_at = values[0];
+              }
               if (sql.startsWith("CREATE TABLE IF NOT EXISTS mina_admin_memory")) memorySchemaCreated = true;
               if (sql.startsWith("UPDATE mina_daily_usage") && sql.includes("used - ?")) {
                 const row=usageStore.get(usageKey(values[2],"file_bytes",values[3]));
@@ -171,10 +194,21 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
           };
         },
         first: async () => {
+          if (sql.startsWith("SELECT attempts, window_started_at FROM mina_admin_login_attempts")) return loginAttemptStore.get(values[0]) || null;
+          if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) {
+            const row = adminSessionStore.get(values[0]);
+            return row && row.revoked_at == null && row.expires_at > values[1] ? { jti: row.jti } : null;
+          }
           if (sql.startsWith("SELECT memory_text FROM mina_admin_memory") && !memorySchemaCreated) throw new Error("no such table: mina_admin_memory");
           return sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
         },
         run: async () => {
+          if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) loginAttemptStore.delete(values[0]);
+          else if (sql.startsWith("INSERT INTO mina_admin_sessions")) adminSessionStore.set(values[0], { jti: values[0], expires_at: values[1], revoked_at: values[2], created_at: values[3] });
+          else if (sql.startsWith("UPDATE mina_admin_sessions")) {
+            const row = adminSessionStore.get(values[1]);
+            if (row && row.revoked_at == null) row.revoked_at = values[0];
+          }
           if (sql.startsWith("CREATE TABLE IF NOT EXISTS mina_admin_memory")) memorySchemaCreated = true;
           return { success: true };
         }
@@ -184,9 +218,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const worker = new Function("minaTraining", "fetch", "handleSelfHealingRequest", "recordSelfHealingIncident", workerSource)(training, mockFetch, selfHealingHandler, selfHealingIncidentRecorder);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
-    const pathname = new URL(request.url).pathname;
-    const needsDisciplineDb = pathname === "/api/files" || pathname === "/api/chat" || pathname === "/api/image" || pathname === "/api/usage" || pathname === "/api/live-minute" || pathname === "/api/live-token" || pathname === "/api/workspace" || pathname === "/api/preferences" || pathname === "/api/discipline/voice-check" || pathname === "/api/discipline/appeal" || pathname.startsWith("/api/admin/discipline");
-    return originalFetch(request, { ...(needsDisciplineDb ? { MINA_DB: mockDb } : {}), MINA_FILES: mockR2, ...bindings });
+    return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
   return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
@@ -195,6 +227,7 @@ async function call(worker, endpoint, options = {}) {
   const headers = new Headers({ Origin: "https://teknomail2025.github.io" });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.token) headers.set("Authorization", "Bearer " + options.token);
+  headers.set("CF-Connecting-IP", options.ip || "203.0.113.10");
   const request = new Request("https://mina-test.workers.dev" + endpoint, {
     method: options.method || (options.body === undefined ? "GET" : "POST"),
     headers,
@@ -362,6 +395,36 @@ test("login rejects an incorrect password", async () => {
   });
   assert.equal(result.status, 401);
   assert.equal(result.data.token, undefined);
+});
+
+test("login throttles ten failed attempts per client IP for fifteen minutes", async () => {
+  const { worker } = createWorker();
+  for (let attempt = 1; attempt <= 9; attempt++) {
+    const result = await call(worker, "/api/auth/login", { method: "POST", ip: "198.51.100.40", body: { username: "Argion", password: "wrong-password" } });
+    assert.equal(result.status, 401);
+  }
+  const blocked = await call(worker, "/api/auth/login", { method: "POST", ip: "198.51.100.40", body: { username: "Argion", password: "wrong-password" } });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.response.headers.get("Retry-After"), "900");
+  const otherIp = await call(worker, "/api/auth/login", { method: "POST", ip: "198.51.100.41", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  assert.equal(otherIp.status, 200);
+});
+
+test("successful login resets failed attempts and logout revokes the server session", async () => {
+  const { worker } = createWorker();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const failed = await call(worker, "/api/auth/login", { method: "POST", ip: "198.51.100.42", body: { username: "Argion", password: "wrong-password" } });
+    assert.equal(failed.status, 401);
+  }
+  const login = await call(worker, "/api/auth/login", { method: "POST", ip: "198.51.100.42", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  assert.equal(login.status, 200);
+  const beforeLogout = await call(worker, "/api/auth/me", { token: login.data.token });
+  assert.equal(beforeLogout.status, 200);
+  const logout = await call(worker, "/api/auth/logout", { method: "POST", token: login.data.token });
+  assert.equal(logout.status, 200);
+  assert.equal(logout.data.logged_out, true);
+  const afterLogout = await call(worker, "/api/auth/me", { token: login.data.token });
+  assert.equal(afterLogout.status, 401);
 });
 
 test("admin can log in and access protected endpoints", async () => {
