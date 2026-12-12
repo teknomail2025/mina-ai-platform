@@ -18,8 +18,7 @@ Future<void> main() async {
     }
     xml = xml.replaceFirstMapped(
       openingTag,
-      (match) => match.group(0)! +
-          '\n    <uses-permission android:name="android.permission.INTERNET" />',
+      (match) => '${match.group(0)}\n    <uses-permission android:name="android.permission.INTERNET" />',
     );
     await manifest.writeAsString(xml);
     stdout.writeln('Prepared Android internet permission.');
@@ -29,19 +28,19 @@ Future<void> main() async {
 
   const entitlement = 'com.apple.security.files.user-selected.read-only';
   for (final name in ['DebugProfile.entitlements', 'Release.entitlements']) {
-    final file = File('macos/Runner/' + name);
+    final file = File('macos/Runner/$name');
     if (!await file.exists()) {
       stdout.writeln('macOS host project is missing; skipping ' + name + '.');
       continue;
     }
     var plist = await file.readAsString();
-    if (plist.contains('<key>' + entitlement + '</key>')) {
-      stdout.writeln(name + ' already allows user-selected read-only files.');
+    if (plist.contains('<key>$entitlement</key>')) {
+      stdout.writeln('$name already allows user-selected read-only files.');
       continue;
     }
     final closingDict = plist.lastIndexOf('</dict>');
     if (closingDict < 0) {
-      stderr.writeln('Could not locate the plist dictionary in ' + name + '.');
+      stderr.writeln('Could not locate the plist dictionary in $name.');
       exitCode = 1;
       return;
     }
@@ -49,6 +48,6 @@ Future<void> main() async {
         '  <true/>\n';
     plist = plist.replaceRange(closingDict, closingDict, entry);
     await file.writeAsString(plist);
-    stdout.writeln('Prepared macOS user-selected read-only file access in ' + name + '.');
+    stdout.writeln('Prepared macOS user-selected read-only file access in $name.');
   }
 }
