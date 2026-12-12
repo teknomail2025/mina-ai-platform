@@ -160,6 +160,106 @@ void main() {
     expect(find.text('guide.pdf'), findsOneWidget);
   });
 
+  testWidgets('generates an image from the Turkish mobile composer', (tester) async {
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/n4kAAAAASUVORK5CYII=';
+    final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
+    final client = _FakeHttpClient((request) {
+      if (request.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/image') {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['prompt'], 'Mor renkli bir uzay kedisi çiz.');
+        return http.Response(
+          jsonEncode({
+            'image': {'mimeType': 'image/png', 'data': pngBase64},
+            'caption': 'Uzay kedisi hazır.',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      throw StateError('Unexpected request: \${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: tokenStore,
+      httpClient: client,
+      platform: 'android',
+    );
+
+    await tester.pumpWidget(MinaCompanionApp(apiClient: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('chat.imageMode')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('chat.composer')),
+      'Mor renkli bir uzay kedisi çiz.',
+    );
+    await tester.tap(find.byKey(const Key('chat.send')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Uzay kedisi hazır.'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+  });
+
+  testWidgets('captures a camera photo and sends it inline without file storage', (tester) async {
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/n4kAAAAASUVORK5CYII=';
+    final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
+    final client = _FakeHttpClient((request) {
+      if (request.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({'authenticated': true, 'user': {'username': 'baba'}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/chat') {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['image']['mimeType'], 'image/png');
+        expect(body['image']['data'], pngBase64);
+        expect(body.containsKey('storedFileId'), isFalse);
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {'message': {'content': 'Fotoğrafını inceledim, Baba.'}}
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      throw StateError('Unexpected request: \${request.url.path}');
+    });
+    final api = MinaApiClient(
+      tokenStore: tokenStore,
+      httpClient: client,
+      platform: 'android',
+    );
+
+    await tester.pumpWidget(MinaCompanionApp(
+      apiClient: api,
+      cameraSupported: true,
+      cameraPicker: () async => MinaFileAttachment(
+        name: 'camera.png',
+        bytes: Uint8List.fromList(base64Decode(pngBase64)),
+        kind: 'image',
+        mimeType: 'image/png',
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('chat.camera')));
+    await tester.pumpAndSettle();
+    expect(find.text('camera.png'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('chat.send')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fotoğrafını inceledim, Baba.'), findsOneWidget);
+  });
+
   testWidgets('logout returns to login and clears the local token', (tester) async {
     final tokenStore = _FakeTokenStore()..token = 'saved-session-token';
     final client = _FakeHttpClient((request) {
