@@ -951,7 +951,8 @@ export default {
     const parsed=await readJsonLimited(request,1_100_000);
     if(parsed.tooLarge)return json({error:"Dosya içeriği 1 MB sınırını aşıyor."},413,cors);
     const body=parsed.value||{},owner=body.owner||"",name=body.repo||"",filePath=body.path||"",branchName=body.branch||"",content=body.content,message=body.message||"",sha=body.sha;
-    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validGitHubFilePath(filePath)||!validMinaBranchName(branchName)||typeof content!=="string"||content.length>1_000_000||typeof message!=="string"||!message.trim()||message.length>120||sha!==undefined&&(typeof sha!=="string"||!/^[0-9a-f]{40}$/i.test(sha)))return json({error:"Dosya kaydetme isteği geçersiz. Yalnızca Mina çalışma dallarına commit yapılabilir."},400,cors);
+    const contentBytes=typeof content==="string"?new TextEncoder().encode(content).byteLength:Infinity;
+    if(parsed.invalid||!validGitHubRepositoryCoordinates(owner,name)||!validGitHubFilePath(filePath)||!validMinaBranchName(branchName)||typeof content!=="string"||content.length>750_000||contentBytes>750_000||typeof message!=="string"||!message.trim()||message.length>120||sha!==undefined&&(typeof sha!=="string"||!/^[0-9a-f]{40}$/i.test(sha)))return json({error:"Dosya kaydetme isteği geçersiz. Yalnızca Mina çalışma dallarına commit yapılabilir."},400,cors);
     if(!env.MINA_DB)return json({error:"GitHub bağlantı deposu yapılandırılmamış."},503,cors);
     try{
       const auth=await getGitHubAccessToken(env,env.MINA_DB);
