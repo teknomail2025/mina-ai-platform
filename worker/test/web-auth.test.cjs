@@ -17,10 +17,10 @@ test("admin login does not opt into persistent storage by default", () => {
 });
 
 test("legacy persistent admin tokens are revoked and no longer read from localStorage", () => {
-  assert.match(authSource, /const legacyPersistentToken=/);
-  assert.match(authSource, /nativeFetch\(API_BASE\+"\\/api\\/auth\\/logout"/);
-  assert.match(authSource, /Authorization:"Bearer "\+legacyPersistentToken/);
-  assert.match(authSource, /const token=\(\)=>\{try\{return sessionStorage\.getItem\(TOKEN_KEY\)\|\|"";\}catch\{return "";\}\}/);
+  assert.ok(authSource.includes("const legacyPersistentToken="));
+  assert.ok(authSource.includes('nativeFetch(API_BASE+"/api/auth/logout"'));
+  assert.ok(authSource.includes('Authorization:"Bearer "+legacyPersistentToken'));
+  assert.ok(authSource.includes('const token=()=>{try{return sessionStorage.getItem(TOKEN_KEY)||"";}catch{return "";}'));
 });
 
 test("static frontend applies a restrictive Content Security Policy", () => {
