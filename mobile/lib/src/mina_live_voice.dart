@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:flutter_soloud/flutter_soloud.dart';
@@ -520,7 +521,7 @@ class _RecordVoiceCapture implements MinaVoiceCapture {
   final AudioRecorder _recorder = AudioRecorder();
 
   @override
-  Future<bool> hasPermission() => _recorder.hasPermission();
+  Future<bool> hasPermission() => Platform.isWindows ? Future.value(true) : _recorder.hasPermission();
 
   @override
   Future<Stream<Uint8List>> startStream() => _recorder.startStream(
