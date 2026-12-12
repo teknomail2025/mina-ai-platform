@@ -39,6 +39,14 @@ class MinaGeneratedImage {
   final String caption;
 }
 
+bool _supportsCamera() {
+  try {
+    return ImagePicker().supportsImageSource(ImageSource.camera);
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<MinaFileAttachment?> pickMinaCameraImage() async {
   final picker = ImagePicker();
   if (!picker.supportsImageSource(ImageSource.camera)) {
@@ -350,7 +358,7 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
                   onPickAttachment: widget.attachmentPicker ?? pickMinaAttachment,
                   onPickCamera: widget.cameraPicker ?? pickMinaCameraImage,
                   cameraSupported: widget.cameraSupported ??
-                      ImagePicker().supportsImageSource(ImageSource.camera),
+                      _supportsCamera(),
                   onGenerateImage: _generateImage,
                 )
               : MinaLoginScreen(
