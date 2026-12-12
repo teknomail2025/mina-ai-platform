@@ -292,6 +292,110 @@ async function call(worker, endpoint, options = {}) {
   return { response, status: response.status, data: await response.json() };
 }
 
+
+const githubTestEnv={
+  GITHUB_APP_CLIENT_ID:"Iv1.test-client",
+  GITHUB_APP_CLIENT_SECRET:"test-github-app-secret",
+  GITHUB_TOKEN_ENCRYPTION_KEY:"github-token-encryption-test-key-0123456789",
+  GITHUB_APP_CALLBACK_URL:"https://mina-ai-api.teknomail2025.workers.dev/api/github/callback",
+  GITHUB_APP_SLUG:"mina-test"
+};
+async function authorizeGithubForTest(worker,fetchEnv=githubTestEnv){
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  assert.equal(login.status,200);
+  const started=await call(worker,"/api/github/connect",{method:"POST",token:login.data.token,env:fetchEnv});
+  assert.equal(started.status,200);
+  const authorization=new URL(started.data.authorizationUrl);
+  const state=authorization.searchParams.get("state");
+  assert.ok(state);
+  const callback=new Request("https://mina-test.workers.dev/api/github/callback?code=test-authorization-code&state="+encodeURIComponent(state));
+  const response=await worker.fetch(callback,{...env,...fetchEnv});
+  assert.equal(response.status,200);
+  return {token:login.data.token,state,authorization,response};
+}
+
+test("GitHub App integration stays disabled without server credentials", async () => {
+  const {worker}=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const status=await call(worker,"/api/github/status",{token:login.data.token});
+  assert.equal(status.status,200);
+  assert.equal(status.data.configured,false);
+  assert.equal(status.data.connected,false);
+  const connect=await call(worker,"/api/github/connect",{method:"POST",token:login.data.token,body:{}});
+  assert.equal(connect.status,503);
+});
+
+test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and scoped repository operations", async () => {
+  const githubCalls=[];
+  const githubFetch=async(url,options={})=>{
+    const target=String(url);githubCalls.push({url:target,options});
+    if(target==="https://github.com/login/oauth/access_token"){
+      const form=new URLSearchParams(options.body||"");
+      assert.equal(form.get("client_id"),githubTestEnv.GITHUB_APP_CLIENT_ID);
+      assert.equal(form.get("client_secret"),githubTestEnv.GITHUB_APP_CLIENT_SECRET);
+      assert.equal(form.get("redirect_uri"),githubTestEnv.GITHUB_APP_CALLBACK_URL);
+      assert.ok(form.get("code_verifier"));
+      return new Response(JSON.stringify({access_token:"ghu_test_access_token",refresh_token:"ghr_test_refresh_token",expires_in:28800,refresh_token_expires_in:15897600}),{status:200,headers:{"Content-Type":"application/json"}});
+    }
+    if(target==="https://api.github.com/user")return new Response(JSON.stringify({login:"mina-test-user",id:12345}),{status:200,headers:{"Content-Type":"application/json"}});
+    if(target.includes("/user/repos"))return new Response(JSON.stringify([{id:1,full_name:"mina-test-user/demo",private:true,default_branch:"main",html_url:"https://github.com/mina-test-user/demo",permissions:{push:true,pull:true}}]),{status:200,headers:{"Content-Type":"application/json"}});
+    if(target.endsWith("/contents"))return new Response(JSON.stringify([{name:"README.md",path:"README.md",type:"file",sha:"file-sha",size:20}]),{status:200,headers:{"Content-Type":"application/json"}});
+    if(target.includes("/contents/")&&options.method==="PUT")return new Response(JSON.stringify({content:{path:"src/test.js",sha:"new-file-sha"},commit:{sha:"new-commit-sha"}}),{status:201,headers:{"Content-Type":"application/json"}});
+    if(target.includes("/contents/"))return new Response(JSON.stringify({name:"README.md",path:"README.md",sha:"file-sha",type:"file",content:btoa("Mina test içeriği")}),{status:200,headers:{"Content-Type":"application/json"}});
+    if(target.includes("/repos/mina-test-user/demo"))return new Response(JSON.stringify({default_branch:"main"}),{status:200,headers:{"Content-Type":"application/json"}});
+    if(target.includes("/git/ref/heads/main"))return new Response(JSON.stringify({object:{sha:"base-commit-sha"}}),{status:200,headers:{"Content-Type":"application/json"}});
+    if(target.endsWith("/git/refs"))return new Response(JSON.stringify({object:{sha:"new-branch-sha"}}),{status:201,headers:{"Content-Type":"application/json"}});
+    if(target.endsWith("/pulls"))return new Response(JSON.stringify({number:7,html_url:"https://github.com/mina-test-user/demo/pull/7",title:"Mina test PR",head:{ref:"mina/test"},base:{ref:"main"}}),{status:201,headers:{"Content-Type":"application/json"}});
+    throw new Error("Unexpected GitHub request in test: "+target);
+  };
+  const {worker,githubOAuthStateStore,get githubConnectionRow}=createWorker(githubFetch);
+  const {token,state,authorization,response}=await authorizeGithubForTest(worker);
+  assert.equal(authorization.searchParams.get("scope"),"offline_access");
+  assert.equal(authorization.searchParams.get("code_challenge_method"),"S256");
+  assert.equal(authorization.searchParams.get("redirect_uri"),githubTestEnv.GITHUB_APP_CALLBACK_URL);
+  assert.match(await response.text(),/GitHub bağlantısı tamamlandı/);
+  assert.equal(githubOAuthStateStore.size,0);
+  assert.ok(githubConnectionRow);
+  assert.doesNotMatch(githubConnectionRow.token_ciphertext,/ghu_test_access_token|ghr_test_refresh_token/);
+  const status=await call(worker,"/api/github/status",{token,env:githubTestEnv});
+  assert.equal(status.status,200);
+  assert.equal(status.data.connected,true);
+  assert.equal(status.data.account,"mina-test-user");
+  assert.equal(status.data.installUrl,"https://github.com/apps/mina-test/installations/new");
+  assert.doesNotMatch(JSON.stringify(status.data),/ghu_|ghr_/);
+  const repositories=await call(worker,"/api/github/repositories",{token,env:githubTestEnv});
+  assert.equal(repositories.status,200);
+  assert.equal(repositories.data.repositories[0].fullName,"mina-test-user/demo");
+  const files=await call(worker,"/api/github/repositories/mina-test-user/demo/contents",{token,env:githubTestEnv});
+  assert.equal(files.status,200);
+  assert.equal(files.data.items[0].path,"README.md");
+  const file=await call(worker,"/api/github/repositories/mina-test-user/demo/contents?path=README.md",{token,env:githubTestEnv});
+  assert.equal(file.status,200);
+  assert.equal(file.data.file.content,"Mina test içeriği");
+  const badPath=await call(worker,"/api/github/repositories/mina-test-user/demo/contents?path=..%2Fsecrets",{token,env:githubTestEnv});
+  assert.equal(badPath.status,400);
+  const branch=await call(worker,"/api/github/repositories/mina-test-user/demo/branches",{method:"POST",token,env:githubTestEnv,body:{branch:"mina/test"}});
+  assert.equal(branch.status,201);
+  assert.equal(branch.data.sha,"new-branch-sha");
+  const mainWrite=await call(worker,"/api/github/repositories/mina-test-user/demo/contents",{method:"PUT",token,env:githubTestEnv,body:{branch:"main",path:"README.md",content:"blocked",message:"No main write"}});
+  assert.equal(mainWrite.status,403);
+  const saved=await call(worker,"/api/github/repositories/mina-test-user/demo/contents",{method:"PUT",token,env:githubTestEnv,body:{branch:"mina/test",path:"src/test.js",content:"export const mina = true;",message:"Add test file"}});
+  assert.equal(saved.status,200);
+  assert.equal(saved.data.commit,"new-commit-sha");
+  const pull=await call(worker,"/api/github/repositories/mina-test-user/demo/pulls",{method:"POST",token,env:githubTestEnv,body:{head:"mina/test",base:"main",title:"Mina test PR",body:"Test only"}});
+  assert.equal(pull.status,201);
+  assert.equal(pull.data.draft,true);
+  assert.equal(pull.data.number,7);
+  const disconnect=await call(worker,"/api/github/disconnect",{method:"POST",token,env:githubTestEnv,body:{}});
+  assert.equal(disconnect.status,200);
+  const after=await call(worker,"/api/github/status",{token,env:githubTestEnv});
+  assert.equal(after.data.connected,false);
+  const replay=new Request("https://mina-test.workers.dev/api/github/callback?code=test-authorization-code&state="+encodeURIComponent(state));
+  const replayResponse=await worker.fetch(replay,{...env,...githubTestEnv});
+  assert.match(await replayResponse.text(),/süresi doldu veya daha önce kullanıldı/);
+  assert.ok(githubCalls.some(call=>call.options.headers?.Authorization==="Bearer ghu_test_access_token"));
+});
+
 test("CORS preflight allows MinaData PUT with authorization", async () => {
   const { worker } = createWorker();
   const request = new Request("https://mina-test.workers.dev/api/memory", {
