@@ -21,14 +21,28 @@ class MinaLiveVoicePanel extends StatefulWidget {
   State<MinaLiveVoicePanel> createState() => _MinaLiveVoicePanelState();
 }
 
-class _MinaLiveVoicePanelState extends State<MinaLiveVoicePanel> {
+class _MinaLiveVoicePanelState extends State<MinaLiveVoicePanel> with WidgetsBindingObserver {
   late final MinaLiveVoiceController _controller = MinaLiveVoiceController(
     apiClient: widget.apiClient,
     onTurn: widget.onTurn,
   );
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _controller.isActive) {
+      unawaited(_controller.stop());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
