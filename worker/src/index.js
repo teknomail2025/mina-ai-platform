@@ -445,7 +445,7 @@ function validGitHubRepositoryCoordinates(owner, name) {
   return /^[A-Za-z0-9-]{1,39}$/.test(owner) && /^[A-Za-z0-9._-]{1,100}$/.test(name);
 }
 function validGitHubFilePath(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 500 && !value.startsWith("/") && !value.includes("\\") && !value.split("/").some(part => !part || part === "." || part === "..");
+  return typeof value === "string" && value.length > 0 && value.length <= 500 && !/[\x00-\x1f\x7f]/.test(value) && !value.startsWith("/") && !value.includes("\\") && !value.split("/").some(part => !part || part === "." || part === "..");
 }
 function utf8ToBase64(value) {
   const bytes = new TextEncoder().encode(value);
