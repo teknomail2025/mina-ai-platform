@@ -1,6 +1,6 @@
 # Mina AI
 
-Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştiren bir yapay zekâ sohbet uygulamasıdır. Ön yüz GitHub Pages, API ise Cloudflare Worker üzerinde çalışır.
+Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştiren bir yapay zekâ sohbet uygulamasıdır. Ön yüz GitHub Pages, API ise Cloudflare Worker üzerinde çalışır. Etkin sohbet sağlayıcıları Gemini, OpenAI ve Anthropic'tir; desteklenmeyen sağlayıcılar arayüzde sunulmaz.
 
 ## Şu anda bulunan özellikler
 
