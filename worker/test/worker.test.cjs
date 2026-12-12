@@ -106,7 +106,9 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
   const preferencesStore = { row: null };
   const workspaceStore = { row: null };
   const disciplineStore = { row: null, events: [] };
-  const loginAttemptStore = new Map();\n  const githubOAuthStateStore = new Map();\n  const githubConnectionStore = new Map();
+  const loginAttemptStore = new Map();
+  const githubOAuthStateStore = new Map();
+  const githubConnectionStore = new Map();
   const adminSessionStore = new Map();
   const usageStore = new Map();
   const r2Objects = new Map();
