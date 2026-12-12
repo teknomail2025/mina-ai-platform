@@ -870,14 +870,17 @@ unawaited(_scrollController.animateTo(
                             tooltip: _imageMode ? 'Sohbet moduna dön' : 'Görsel üret',
                             onPressed: _sending
                                 ? null
-                                : () => setState(() => _imageMode = !_imageMode),
+                                : () => setState(() {
+                                    _imageMode = !_imageMode;
+                                    if (_imageMode) _selectedAttachment = null;
+                                  }),
                             color: _imageMode ? colors.primary : null,
                             icon: const Icon(Icons.image_search_outlined),
                           ),
                           IconButton(
                             key: const Key('chat.attach'),
                             tooltip: 'Dosya ekle',
-                            onPressed: _sending
+                            onPressed: _sending || _imageMode
                                 ? null
                                 : () => unawaited(_pickAttachment()),
                             icon: const Icon(Icons.attach_file),
