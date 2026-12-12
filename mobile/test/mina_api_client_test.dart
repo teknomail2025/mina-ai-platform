@@ -654,7 +654,7 @@ void main() {
             'projects': [],
             'pinnedIds': [],
             'libraryItems': [
-              {'id': 'large', 'name': 'large.txt', 'content': 'x' * 5000001}
+              {'id': 'large', 'name': 'large.txt', 'content': List.filled(5000001, 'x').join()}
             ],
           },
         ),
