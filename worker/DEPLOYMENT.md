@@ -30,7 +30,7 @@ Mina uses a GitHub App user-authorization flow (not a browser-stored personal ac
 
 `https://mina-ai-api.teknomail2025.workers.dev/api/github/callback`
 
-Use `https://teknomail2025.github.io/` as the homepage URL. Enable user authorization during installation. For the current repository-browsing phase, grant only **Metadata: read-only** and **Contents: read-only**. Install the App only on the repositories Mina should be able to view. If repository write/branch/pull-request features are added later, review and explicitly grant the additional permissions at that time; do not grant them pre-emptively.
+Use `https://teknomail2025.github.io/` as the homepage URL. Enable user authorization during installation. For the current repository workflow, grant **Metadata: read-only**, **Contents: read and write**, and **Pull requests: read and write**. Install the App only on repositories Mina should be able to work with. Mina can create only branches prefixed with `mina/`, commit file changes only to those branches, and open pull requests back to the selected base branch; the API rejects direct writes to the default branch.
 
 Configure these Worker settings (never commit credentials):
 
