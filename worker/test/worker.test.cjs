@@ -369,8 +369,6 @@ test("GitHub App OAuth uses PKCE, one-time state, encrypted rotating tokens, and
     if(target.endsWith("/git/refs"))return new Response(JSON.stringify({object:{sha:"new-branch-sha"}}),{status:201,headers:{"Content-Type":"application/json"}});
     if(target.endsWith("/pulls"))return new Response(JSON.stringify({number:7,html_url:"https://github.com/mina-test-user/demo/pull/7",title:"Mina test PR",head:{ref:"mina/test"},base:{ref:"main"}}),{status:201,headers:{"Content-Type":"application/json"}});
     if(target.includes("/repos/mina-test-user/demo"))return new Response(JSON.stringify({default_branch:"main"}),{status:200,headers:{"Content-Type":"application/json"}});
-    if(target.endsWith("/git/refs"))return new Response(JSON.stringify({object:{sha:"new-branch-sha"}}),{status:201,headers:{"Content-Type":"application/json"}});
-    if(target.endsWith("/pulls"))return new Response(JSON.stringify({number:7,html_url:"https://github.com/mina-test-user/demo/pull/7",title:"Mina test PR",head:{ref:"mina/test"},base:{ref:"main"}}),{status:201,headers:{"Content-Type":"application/json"}});
     throw new Error("Unexpected GitHub request in test: "+target);
   };
   const capturedGithubErrors=[];
