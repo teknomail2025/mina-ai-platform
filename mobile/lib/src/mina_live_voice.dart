@@ -48,6 +48,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
     MinaVoiceSocketConnector? socketConnector,
     MinaVoiceCapture? capture,
     MinaVoiceOutput? output,
+    this.onTurn,
   })  : _api = apiClient,
         _socketConnector = socketConnector ?? _WebSocketVoiceConnector(),
         _capture = capture ?? _RecordVoiceCapture(),
@@ -57,6 +58,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
   final MinaVoiceSocketConnector _socketConnector;
   final MinaVoiceCapture _capture;
   final MinaVoiceOutput _output;
+  final ValueChanged<MinaVoiceTurn>? onTurn;
 
   MinaVoiceSocket? _socket;
   StreamSubscription<dynamic>? _socketSub;
@@ -268,8 +270,10 @@ class MinaLiveVoiceController extends ChangeNotifier {
       _pendingInput = '';
       _pendingOutput = '';
       if (inputText.isNotEmpty || outputText.isNotEmpty) {
-        turns.add(MinaVoiceTurn(input: inputText, output: outputText));
+        final turn = MinaVoiceTurn(input: inputText, output: outputText);
+        turns.add(turn);
         if (turns.length > 30) turns.removeAt(0);
+        onTurn?.call(turn);
         _notify();
       }
       final outputBytes = _turnAudioBytes;
