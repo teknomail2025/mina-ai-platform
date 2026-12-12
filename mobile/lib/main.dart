@@ -562,11 +562,11 @@ unawaited(_scrollController.animateTo(
       if (file.kind == 'image') {
         prompt = 'Eklediğim resmi incele ve açıkla.';
       } else if (file.kind == 'pdf') {
-        prompt = 'Ekli PDF belgesi: ' + file.name + '. Belgeyi incele ve özetle.';
+        prompt = 'Ekli PDF belgesi: ${file.name}. Belgeyi incele ve özetle.';
       } else if (file.kind == 'video') {
-        prompt = 'Ekli video: ' + file.name + '. Videoyu analiz et ve özetle.';
+        prompt = 'Ekli video: ${file.name}. Videoyu analiz et ve özetle.';
       } else {
-        prompt = 'Ekli dosya: ' + file.name + '. İçeriğini incele ve açıkla.';
+        prompt = 'Ekli dosya: ${file.name}. İçeriğini incele ve açıkla.';
       }
     }
     setState(() {
@@ -634,7 +634,7 @@ unawaited(_scrollController.animateTo(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('Mina AI', style: TextStyle(fontWeight: FontWeight.w700)),
-                Text('@' + widget.username + ' · Türkçe sohbet', style: const TextStyle(fontSize: 11)),
+                Text('@${widget.username} · Türkçe sohbet', style: const TextStyle(fontSize: 11)),
               ],
             ),
           ],
