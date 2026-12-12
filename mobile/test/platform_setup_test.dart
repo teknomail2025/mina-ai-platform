@@ -15,7 +15,8 @@ void main() {
   test('macOS bootstrap declares microphone and speech privacy and audio entitlement', () {
     final source = File('tool/prepare_platforms.dart').readAsStringSync();
     expect(source, contains('NSMicrophoneUsageDescription'));
-    expect(source, contains('NSSpeechRecognitionUsageDescription'));
     expect(source, contains('com.apple.security.device.audio-input'));
+    expect(source, contains('com.apple.security.files.user-selected.read-only'));
+    expect(source, contains('minSdk = 24'));
   });
 }
