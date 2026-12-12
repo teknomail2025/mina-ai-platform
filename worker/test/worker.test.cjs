@@ -139,6 +139,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
                 return row;
               }
               if (sql.startsWith("SELECT credentials_cipher, github_login")) return githubConnectionStore.get(values[0]) || null;
+              if (sql.startsWith("SELECT user_id FROM mina_github_connections")) return githubConnectionStore.has(values[0]) ? { user_id: values[0] } : null;
               if (sql.startsWith("SELECT attempts, window_started_at FROM mina_admin_login_attempts")) {
                 return loginAttemptStore.get(values[0]) || null;
               }
@@ -150,7 +151,8 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
                 loginAttemptStore.set(ipHash, row);
                 return { attempts };
               }
-              if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) {
+              if (sql.startsWith("SELECT user_id FROM mina_github_connections")) return githubConnectionStore.has(values[0]) ? { user_id: values[0] } : null;
+          if (sql.startsWith("SELECT jti FROM mina_admin_sessions")) {
                 const row = adminSessionStore.get(values[0]);
                 return row && row.revoked_at == null && row.expires_at > values[1] ? { jti: row.jti } : null;
               }
