@@ -1372,6 +1372,9 @@ export default {
     const candidate=parsed?.candidates?.[0];
     const usage=parsed?.usageMetadata||{};
     const generation={duration_ms:Date.now()-generationStartedAt,finish_reason:candidate?.finishReason||null,prompt_tokens:usage.promptTokenCount??null,output_tokens:usage.candidatesTokenCount??null,thinking_tokens:usage.thoughtsTokenCount??null};
+    const pushPromise=sendMinaPushNotifications(env,userId);
+    if(ctx&&typeof ctx.waitUntil==="function")ctx.waitUntil(pushPromise);
+    else await pushPromise;
     return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":provider==="anthropic"?"Anthropic Claude":"Hugging Face",model:provider==="gemini"?model:provider==="huggingface"?(body.model==="advanced"?(env.HF_ADVANCED_MODEL||env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash"):(env.HF_MODEL||"deepseek-ai/DeepSeek-V4.1-Flash")):body.model,requested_model:provider==="gemini"?requestedModel:undefined,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.video?"video":body.image?"vision":routing.task,selection_reason:body.video?"Video analizi":body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
   }catch(e){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,e);return json({error:"Yapay zekâ servisine şu anda bağlanılamadı. Lütfen daha sonra tekrar dene."},502,cors);}
   } catch(error) {
