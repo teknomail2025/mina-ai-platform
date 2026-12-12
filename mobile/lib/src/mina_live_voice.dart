@@ -68,6 +68,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
   final List<MinaVoiceTurn> turns = [];
 
   int _session = 0;
+  Future<void> _eventQueue = Future<void>.value();
   bool _connecting = false;
   bool _active = false;
   bool _muted = false;
@@ -90,6 +91,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
   }) async {
     if (_connecting || _active || _disposed) return;
     final session = ++_session;
+    _eventQueue = Future<void>.value();
     _connecting = true;
     _muted = false;
     _status = 'Mikrofon izni kontrol ediliyor…';
@@ -130,7 +132,11 @@ class MinaLiveVoiceController extends ChangeNotifier {
       }
       final socket = _socket!;
       _socketSub = socket.stream.listen(
-        (event) => unawaited(_handleEvent(event, session)),
+        (event) {
+          _eventQueue = _eventQueue.then((_) => _handleEvent(event, session)).catchError(
+            (Object error) => _fail('Ses verisi işlenemedi. Oturum güvenli biçimde kapatıldı.', session),
+          );
+        },
         onError: (Object error) =>
             unawaited(_fail('Ses bağlantısı kesildi. Tekrar dene.', session)),
         onDone: () {
