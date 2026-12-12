@@ -420,6 +420,7 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
   bool _notificationEnabled = false;
   bool _notificationReady = false;
   bool _notificationBusy = false;
+  StreamSubscription<bool>? _notificationStatusSubscription;
 
   @override
   void initState() {
@@ -431,6 +432,7 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
 
   @override
   void dispose() {
+    unawaited(_notificationStatusSubscription?.cancel() ?? Future<void>.value());
     unawaited(_notificationService?.dispose() ?? Future<void>.value());
     _controller.dispose();
     _scrollController.dispose();
@@ -455,6 +457,9 @@ unawaited(_scrollController.animateTo(
       await service.dispose();
       return;
     }
+    _notificationStatusSubscription = service.onEnabledChanged.listen((enabled) {
+      if (mounted) setState(() => _notificationEnabled = enabled);
+    });
     setState(() {
       _notificationService = service;
       _notificationConfigured = service.isConfigured;
