@@ -82,6 +82,8 @@ void main() {
 
     expect(tokenStore.token, 'mina-test-session-token');
     expect(find.text('Merhaba! Ben Mina. Sana nasıl yardımcı olabilirim?'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mina-attach-image')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mina-microphone')), findsOneWidget);
 
     await tester.enterText(
       find.byKey(const ValueKey('mina-message-input')),
