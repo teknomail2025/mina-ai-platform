@@ -138,6 +138,58 @@ void main() {
       client.close();
     });
 
+    test('requests image generation through the authenticated Turkish Mina API', () async {
+      final imageBytes = [1, 2, 3, 4, 5];
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/image');
+        expect(request.method, 'POST');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['prompt'], 'Mor renkli bir uzay kedisi çiz.');
+        return http.Response(
+          jsonEncode({
+            'image': {
+              'mimeType': 'image/png',
+              'data': base64Encode(imageBytes),
+            },
+            'caption': 'Uzay kedisi hazır.',
+            'model': 'gemini-image-test',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+        platform: 'android',
+      );
+      final result = await client.generateImage(
+        prompt: 'Mor renkli bir uzay kedisi çiz.',
+      );
+      final image = result['image'] as Map;
+      expect(base64Decode(image['data'] as String), imageBytes);
+      expect(result['caption'], 'Uzay kedisi hazır.');
+      client.close();
+    });
+
+    test('rejects invalid image prompts before network access', () async {
+      final httpClient = _FakeHttpClient(
+        (_) => throw StateError('No request should be sent.'),
+      );
+      final client = MinaApiClient(
+        tokenStore: _FakeTokenStore()..token = 'session-token',
+        httpClient: httpClient,
+      );
+      await expectLater(client.generateImage(prompt: '  '), throwsArgumentError);
+      await expectLater(
+        client.generateImage(prompt: 'x' * 4001),
+        throwsArgumentError,
+      );
+      expect(httpClient.requests, isEmpty);
+      client.close();
+    });
+
     test('uploads file bytes as base64 using the authenticated file API', () async {
       final bytes = [0x25, 0x50, 0x44, 0x46, 0x2d];
       final httpClient = _FakeHttpClient((request) {
