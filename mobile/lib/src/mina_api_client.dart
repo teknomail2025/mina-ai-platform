@@ -312,6 +312,48 @@ class MinaApiClient {
     return data;
   }
 
+  Future<Map<String, dynamic>> getPushStatus() async {
+    final response = await _http.get(
+      endpoint('/api/push/status'),
+      headers: await _headersWithToken(),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
+  Future<void> registerPushInstallation({
+    required String fid,
+    required String platform,
+  }) async {
+    final response = await _http.post(
+      endpoint('/api/push/register'),
+      headers: await _headersWithToken(json: true),
+      body: jsonEncode({'fid': fid, 'platform': platform}),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+  }
+
+  Future<void> unregisterPushInstallation({required String fid}) async {
+    final response = await _http.post(
+      endpoint('/api/push/unregister'),
+      headers: await _headersWithToken(json: true),
+      body: jsonEncode({'fid': fid}),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+  }
+
   Future<Map<String, dynamic>> getWorkspace() async {
     final response = await _http.get(
       endpoint('/api/workspace'),
