@@ -290,8 +290,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
       MinaVoiceTurn? completedTurn;
       if (inputText.isNotEmpty || outputText.isNotEmpty) {
         completedTurn = MinaVoiceTurn(input: inputText, output: outputText);
-        turns.add(completedTurn);
-        if (turns.length > 30) turns.removeAt(0);
       }
 
       // Do not expose or play Mina's response until the user's transcript has
@@ -300,6 +298,8 @@ class MinaLiveVoiceController extends ChangeNotifier {
       if (session != _session || !_active) return;
 
       if (completedTurn != null) {
+        turns.add(completedTurn);
+        if (turns.length > 30) turns.removeAt(0);
         onTurn?.call(turns.last);
         _notify();
       }
