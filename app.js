@@ -563,10 +563,108 @@
       ["Görsel üretimi","Gemini görsel modeliyle görsel oluştur","Resim üret",()=>{$("workspaceDialog").hidden=true;$("imageGenerateBtn").click();}],
       ["Kod çalışma alanı","Kod dosyalarını incelet ve düzenlet","Kod alanı",()=>{$("workspaceDialog").hidden=true;$("codeWorkspaceBtn").click();}],
       ["Sesli sohbet","Tarayıcı mikrofonu ve Gemini Live","Sesli sohbet",()=>{$("workspaceDialog").hidden=true;$("voiceModeBtn").click();}],
-      ["GitHub","Bağlantı durumu; OAuth ve depo işlemleri henüz etkin değil","GitHub durumu",()=>{$("workspaceDialog").hidden=true;$("githubBtn").click();}]
+      ["GitHub","GitHub hesabını bağla ve depolarını görüntüle","GitHub çalışma alanı",()=>{$("workspaceDialog").hidden=true;renderGitHubWorkspace();}]
     ];
     entries.forEach(([name,description,label,action])=>{const card=document.createElement("div");card.className="workspace-item";const title=document.createElement("strong");title.textContent=name;const info=document.createElement("small");info.textContent=description;card.append(title,info,workspaceButton(label,action));host.append(card);});
     openWorkspace("Eklentiler",host);
+  }
+
+  async function renderGitHubWorkspace() {
+    const host=document.createElement("div");
+    const status=workspaceNote("GitHub bağlantı durumu kontrol ediliyor…");
+    host.append(status);
+    const content=document.createElement("div");
+    host.append(content);
+    const api=async(path,options={})=>{
+      const response=await fetch(API_BASE+path,{...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(data.error||"GitHub işlemi tamamlanamadı.");
+      return data;
+    };
+    const showError=message=>{content.replaceChildren();content.append(workspaceNote(message));};
+    const showRepositories=async()=>{
+      content.replaceChildren();
+      content.append(workspaceNote("Erişebildiğin depolar yükleniyor…"));
+      try{
+        const data=await api("/api/github/repos");
+        content.replaceChildren();
+        const heading=document.createElement("strong");heading.textContent="GitHub depoların";content.append(heading);
+        if(!data.repositories?.length){content.append(workspaceNote("Erişilebilir depo bulunamadı. GitHub App'in ilgili hesap ve depolara kurulu olduğunu kontrol et."));return;}
+        data.repositories.forEach(repository=>{
+          const card=document.createElement("div");card.className="workspace-item";
+          const title=document.createElement("strong");title.textContent=repository.full_name;
+          const meta=document.createElement("small");meta.textContent=(repository.private?"Özel depo":"Herkese açık depo")+" · Varsayılan dal: "+repository.default_branch+" · "+(repository.permissions?.push?"Yazma izni":"Salt okunur");
+          const open=workspaceButton("Dosyaları görüntüle",()=>showRepositoryContents(repository, ""));
+          card.append(title,meta,open);content.append(card);
+        });
+        if(data.truncated)content.append(workspaceNote("İlk 100 depo gösteriliyor."));
+      }catch(error){showError(error.message||"Depolar yüklenemedi.");}
+    };
+    const showRepositoryContents=async(repository,path)=>{
+      content.replaceChildren();
+      const title=document.createElement("strong");title.textContent=repository.full_name+(path?"/"+path:"");
+      content.append(title);
+      content.append(workspaceButton("Depolara dön",showRepositories));
+      if(path)content.append(workspaceButton("Üst klasör",()=>showRepositoryContents(repository,path.split("/").slice(0,-1).join("/"))));
+      const loading=workspaceNote("Dosyalar yükleniyor…");content.append(loading);
+      try{
+        const query=new URLSearchParams({owner:repository.full_name.split("/")[0],repo:repository.name,path});
+        const data=await api("/api/github/repo/contents?"+query.toString());
+        loading.remove();
+        if(data.items){
+          if(!data.items.length)content.append(workspaceNote("Bu klasör boş."));
+          data.items.forEach(item=>{
+            const button=workspaceButton((item.type==="dir"?"📁 ":"📄 ")+item.name,()=>item.type==="dir"?showRepositoryContents(repository,item.path):showRepositoryFile(repository,item.path));
+            content.append(button);
+          });
+        }else if(data.file){
+          const pre=document.createElement("pre");pre.className="workspace-code-preview";pre.textContent=data.file.content;pre.style.whiteSpace="pre-wrap";pre.style.overflowWrap="anywhere";pre.style.maxHeight="420px";pre.style.overflow="auto";
+          content.append(pre);
+        }
+      }catch(error){loading.textContent=error.message||"Dosyalar yüklenemedi.";}
+    };
+    const showRepositoryFile=async(repository,path)=>{
+      content.replaceChildren();
+      const heading=document.createElement("strong");heading.textContent=repository.full_name+"/"+path;content.append(heading);
+      content.append(workspaceButton("Klasöre dön",()=>showRepositoryContents(repository,path.split("/").slice(0,-1).join("/"))));
+      const loading=workspaceNote("Dosya okunuyor…");content.append(loading);
+      try{
+        const query=new URLSearchParams({owner:repository.full_name.split("/")[0],repo:repository.name,path});
+        const data=await api("/api/github/repo/contents?"+query.toString());
+        loading.remove();
+        const pre=document.createElement("pre");pre.className="workspace-code-preview";pre.textContent=data.file.content;pre.style.whiteSpace="pre-wrap";pre.style.overflowWrap="anywhere";pre.style.maxHeight="420px";pre.style.overflow="auto";content.append(pre);
+      }catch(error){loading.textContent=error.message||"Dosya okunamadı.";}
+    };
+    const refresh=async()=>{
+      try{
+        const data=await api("/api/github/status");
+        status.textContent=data.message||"GitHub bağlantı durumu alındı.";
+        content.replaceChildren();
+        if(!data.configured){
+          content.append(workspaceNote("GitHub App henüz sunucuda yapılandırılmadı. Client ID, Client Secret ve callback adresi eklenmeden bağlantı kurulamaz."));
+          return;
+        }
+        if(!data.connected){
+          content.append(workspaceButton("GitHub hesabını bağla",async()=>{
+            try{
+              const start=await api("/api/github/connect");
+              if(!start.authorizationUrl)throw new Error("GitHub yetkilendirme adresi oluşturulamadı.");
+              location.assign(start.authorizationUrl);
+            }catch(error){showError(error.message||"GitHub bağlantısı başlatılamadı.");}
+          }));
+          return;
+        }
+        const account=document.createElement("p");account.textContent="Bağlı hesap: "+data.username;content.append(account);
+        content.append(workspaceButton("Depolarımı listele",showRepositories));
+        content.append(workspaceButton("GitHub bağlantısını kes",async()=>{
+          if(!confirm("Mina'nın kayıtlı GitHub bağlantısı kaldırılsın mı?"))return;
+          try{await api("/api/github/disconnect",{method:"POST",body:"{}"});await refresh();}
+          catch(error){showError(error.message||"Bağlantı kaldırılamadı.");}
+        }));
+      }catch(error){status.textContent=error.message||"GitHub bağlantı durumu alınamadı.";}
+    };
+    openWorkspace("GitHub",host);
+    await refresh();
   }
 
   function render() { renderList(); renderMessages(); }
@@ -1288,13 +1386,7 @@
     const link = document.createElement("a"); link.href = url; link.download = "mina-code.txt"; link.click();
     URL.revokeObjectURL(url);
   });
-  els.githubBtn.addEventListener("click", async () => {
-    try {
-      const r = await fetch(API_BASE + "/api/github/status");
-      const d = await r.json();
-      alert(uiText(d.connected ? "GitHub sunucu anahtarı tanımlı. Güvenli kullanıcı yetkilendirmesi tamamlandığında depo işlemleri açılacak." : "GitHub bağlantı altyapısı hazırlandı. Güvenli GitHub OAuth bağlantısı ve yetki ayarları sonraki bağlantı aşamasında yapılacak."));
-    } catch { alert(uiText("GitHub bağlantı durumu alınamadı.")); }
-  });
+  els.githubBtn.addEventListener("click",()=>{void renderGitHubWorkspace();});
   $("removeFileBtn").addEventListener("click", () => { attachedFile=null; els.fileChip.hidden=true; els.fileInput.value=""; els.imageInput.value=""; });
   els.fileInput.addEventListener("change", async () => {
     const f=els.fileInput.files?.[0]; if(!f) return;
