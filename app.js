@@ -531,8 +531,8 @@
       }
       statusLine.textContent="Bağlı hesap: @"+status.account;
       host.append(workspaceButton("Bağlantıyı kes",async()=>{
-        if(!confirm("Mina'nın sakladığı GitHub erişim anahtarları silinsin mi? GitHub uygulama izni GitHub hesabından ayrıca kaldırılabilir."))return;
-        try{await githubRequest("/api/github/connection",{method:"DELETE"});renderGitHubWorkspace();}
+        if(!confirm("Mina’nın GitHub bağlantısı kesilsin ve GitHub uygulama yetkisi iptal edilsin mi?"))return;
+        try{const result=await githubRequest("/api/github/connection",{method:"DELETE"});alert(result.providerRevoked?"GitHub uygulama yetkisi iptal edildi.":"Mina’nın yerel erişim bilgileri silindi; GitHub yetkisini hesap ayarlarından da kontrol et.");renderGitHubWorkspace();}
         catch(error){alert(error.message||"GitHub bağlantısı silinemedi.");}
       }));
       const repoLabel=document.createElement("label");repoLabel.textContent="Depo";repoLabel.className="workspace-field-label";
