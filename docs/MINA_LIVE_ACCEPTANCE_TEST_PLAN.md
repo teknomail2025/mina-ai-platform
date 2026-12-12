@@ -76,14 +76,18 @@ The production runner must remain disabled. Do not trigger a production dispatch
 - [ ] Verify patch validation rejects paths outside the six-file allowlist, more than five files, binary changes, mode changes, malformed diffs, duplicate paths, and wrong base commits.
 
 **Phase B — isolated GitHub runner test (currently blocked)**
-The current Worker dispatch URL is hard-coded to `teknomail2025/mina-ai-platform`. Therefore, the existing self-healing API cannot safely target a separate sandbox repository. Do not try to use the current API for a sandbox dispatch, and do not dispatch a synthetic patch to the Mina repository.
 
-Before Phase B can be run, implement and review a separate sandbox-only runner configuration:
-- [ ] Add an explicit repository target setting with a strict allowlist; the staging environment must accept only the dedicated sandbox repository.
-- [ ] Verify the workflow file and signing secret are present in that sandbox repository.
+The Worker code now has a compile-time target fixed to `teknomail2025/mina-ai-platform-sandbox`. Patch generation and runner availability require all of the following: the `SELF_HEALING_SANDBOX_REPOSITORY` environment value must exactly match that repository, `SELF_HEALING_RUNNER_ENABLED` must be `true`, and the GitHub token plus a 32+ character approval-signing secret must be configured. The Worker fetches the source commit and dispatches the workflow only in that sandbox repository; it does not target the Mina repository.
+
+**Current blocker:** A GitHub repository lookup for `teknomail2025/mina-ai-platform-sandbox` returned HTTP 404. Its workflow, repository permissions, and signing secret therefore cannot be verified. Keep the runner disabled. Do not create the repository, add secrets, or dispatch a test until the administrator explicitly approves that setup.
+
+Before Phase B can be run:
+- [ ] Obtain explicit administrator approval to create/provision the dedicated sandbox repository.
+- [ ] Copy and review the runner workflow, validator, source files, and required regression tests in the sandbox repository.
+- [ ] Verify the repository target setting, workflow file, and approval-signing secret are present only in the sandbox.
 - [ ] Use a disposable test branch and synthetic, non-sensitive patch.
-- [ ] Give the test token only the permissions required for that sandbox workflow.
-- [ ] Verify the runner checks out the exact approved SHA, runs validation without write permissions, then creates a review-only PR in the sandbox.
+- [ ] Give the runner token only the permissions required for the sandbox workflow.
+- [ ] Verify the runner checks out the exact approved SHA, validates/tests in an isolated job, then creates a review-only PR in the sandbox.
 - [ ] Verify no merge, release, deployment, or production secret access is possible.
 - [ ] Revoke the temporary token and delete the sandbox branch/PR after evidence is collected.
 
