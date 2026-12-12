@@ -55,14 +55,6 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         status: 200, headers: { "Content-Type": "application/json" }
       });
     }
-    if (target.includes("router.huggingface.co/v1/chat/completions")) {
-      const payload = JSON.parse(options.body || "{}");
-      providerRequests.push({ provider: "huggingface", url: target, headers: options.headers, payload });
-      if (fetchOverride) return fetchOverride(target, options);
-      return new Response(JSON.stringify({ choices: [{ message: { content: "Hugging Face test yanıtı" } }] }), {
-        status: 200, headers: { "Content-Type": "application/json" }
-      });
-    }
     if (target.includes("api.anthropic.com/v1/messages")) {
       const payload = JSON.parse(options.body || "{}");
       providerRequests.push({ provider: "anthropic", url: target, headers: options.headers, payload });
@@ -444,25 +436,12 @@ test("provider readiness distinguishes configured keys and implemented providers
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
   const result = await call(worker, "/api/providers", {
     token: login.data.token,
-    env: { OPENAI_API_KEY: "openai-test-key", ANTHROPIC_API_KEY: "anthropic-test-key", HF_TOKEN: "hf-test-token" }
+    env: { OPENAI_API_KEY: "openai-test-key", ANTHROPIC_API_KEY: "anthropic-test-key" }
   });
   assert.equal(result.status, 200);
-  assert.deepEqual(result.data.providers, { gemini: true, openai: true, anthropic: true, huggingface: true });
-  assert.equal(result.data.configured.huggingface, true);
-  assert.equal(result.data.supported.huggingface, true);
-});
-
-test("configured Hugging Face token enables the implemented chat provider", async () => {
-  const { worker } = createWorker();
-  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
-  const result = await call(worker, "/api/chat", {
-    token: login.data.token,
-    env: { HF_TOKEN: "hf-test-token" },
-    body: { provider: "huggingface", messages: [{ role: "user", content: "Merhaba Mina" }] }
-  });
-  assert.equal(result.status, 200);
-  assert.equal(result.data.provider, "Hugging Face");
-  assert.equal(result.data.choices[0].message.content, "Hugging Face test yanıtı");
+  assert.deepEqual(result.data.providers, { gemini: true, openai: true, anthropic: true });
+  assert.deepEqual(result.data.configured, { gemini: true, openai: true, anthropic: true });
+  assert.deepEqual(result.data.supported, { gemini: true, openai: true, anthropic: true });
 });
 
 test("login rejects an incorrect password", async () => {
@@ -1308,7 +1287,7 @@ test("frontend applies chat capability to the composer and sends capability sett
   assert.match(frontendSource, /MINA_CAPABILITIES\.chat===false/);
   assert.match(frontendSource, /capabilities:\s*MINA_CAPABILITIES/);
   assert.match(frontendSource, /id="minaProviderSelect"/);
-  assert.doesNotMatch(frontendSource, /OPENAI_API_KEY|ANTHROPIC_API_KEY|HF_TOKEN/);
+  assert.doesNotMatch(frontendSource, /OPENAI_API_KEY|ANTHROPIC_API_KEY/);
 });
 
 
@@ -2101,109 +2080,6 @@ test("GitHub endpoints reject unauthenticated access and unsafe repository paths
   assert.equal(disconnected.data.disconnected, true);
 });
 
-test("Hugging Face chat uses the Inference Providers router with Mina system and conversation context", async () => {
-  const { worker, providerRequests } = createWorker();
-  const login = await call(worker, "/api/auth/login", {
-    method: "POST",
-    body: { username: "Argion", password: env.ADMIN_PASSWORD }
-  });
-  const result = await call(worker, "/api/chat", {
-    method: "POST",
-    token: login.data.token,
-    env: { ...env, HF_TOKEN: "test-huggingface-token", HF_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash" },
-    body: {
-      provider: "huggingface",
-      language: "tr",
-      messages: [
-        { role: "user", content: "Önceki soru" },
-        { role: "assistant", content: "Önceki yanıt" },
-        { role: "user", content: "Bana Türkçe cevap ver." }
-      ]
-    }
-  });
-  assert.equal(result.status, 200);
-  assert.equal(result.data.provider, "Hugging Face");
-  assert.equal(result.data.choices[0].message.content, "Hugging Face test yanıtı");
-  assert.equal(providerRequests.length, 1);
-  const request = providerRequests[0];
-  assert.equal(request.url, "https://router.huggingface.co/v1/chat/completions");
-  assert.equal(request.headers.Authorization, "Bearer test-huggingface-token");
-  assert.equal(request.payload.model, "deepseek-ai/DeepSeek-V4.1-Flash");
-  assert.equal(request.payload.messages[0].role, "system");
-  assert.match(request.payload.messages[0].content, /Ana dilin Türkçedir/);
-  assert.deepEqual(request.payload.messages.slice(1).map(message => message.role), ["user", "assistant", "user"]);
-  assert.match(request.payload.messages[2].content, /Önceki yanıt/);
-});
-
-test("Hugging Face chat fails safely when HF_TOKEN is not configured", async () => {
-  const { worker, providerRequests } = createWorker();
-  const login = await call(worker, "/api/auth/login", {
-    method: "POST",
-    body: { username: "Argion", password: env.ADMIN_PASSWORD }
-  });
-  const result = await call(worker, "/api/chat", {
-    token: login.data.token,
-    body: { provider: "huggingface", messages: [{ role: "user", content: "Merhaba Mina." }] }
-  });
-  assert.equal(result.status, 503);
-  assert.match(result.data.error, /sunucuda yapılandırılmamış/);
-  assert.equal(providerRequests.length, 0);
-});
-
-test("Hugging Face rate limits refund the reserved daily chat quota", async () => {
-  const { worker, usageStore, usageKey } = createWorker(
-    async () => new Response(JSON.stringify({ error: { message: "provider rate limit" } }), { status: 429 })
-  );
-  const login = await call(worker, "/api/auth/login", {
-    method: "POST",
-    body: { username: "Argion", password: env.ADMIN_PASSWORD }
-  });
-  const result = await call(worker, "/api/chat", {
-    token: login.data.token,
-    env: { ...env, HF_TOKEN: "test-huggingface-token" },
-    body: { provider: "huggingface", messages: [{ role: "user", content: "Merhaba Mina." }] }
-  });
-  assert.equal(result.status, 429);
-  assert.doesNotMatch(JSON.stringify(result.data), /provider rate limit/);
-  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
-  const dateValues = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
-  const today = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
-  assert.equal(usageStore.get(usageKey("Argion", "chat", today))?.used, 0);
-});
-
-test("Hugging Face advanced model can be configured independently", async () => {
-  const { worker, providerRequests } = createWorker();
-  const login = await call(worker, "/api/auth/login", {
-    method: "POST",
-    body: { username: "Argion", password: env.ADMIN_PASSWORD }
-  });
-  const result = await call(worker, "/api/chat", {
-    method: "POST",
-    token: login.data.token,
-    env: { ...env, HF_TOKEN: "test-huggingface-token", HF_MODEL: "default/model", HF_ADVANCED_MODEL: "advanced/model" },
-    body: { provider: "huggingface", model: "advanced", messages: [{ role: "user", content: "Zor bir konuyu çöz." }] }
-  });
-  assert.equal(result.status, 200);
-  assert.equal(providerRequests[0].payload.model, "advanced/model");
-});
-
-test("Hugging Face provider readiness reflects token configuration and support", async () => {
-  const { worker } = createWorker();
-  const login = await call(worker, "/api/auth/login", {
-    method: "POST",
-    body: { username: "Argion", password: env.ADMIN_PASSWORD }
-  });
-  const missing = await call(worker, "/api/providers", { token: login.data.token });
-  assert.equal(missing.status, 200);
-  assert.equal(missing.data.supported.huggingface, true);
-  assert.equal(missing.data.configured.huggingface, false);
-  const configured = await call(worker, "/api/providers", {
-    token: login.data.token,
-    env: { ...env, HF_TOKEN: "test-huggingface-token" }
-  });
-  assert.equal(configured.data.configured.huggingface, true);
-});
-
 test("chat provider errors never expose raw upstream diagnostics", async () => {
   const secret = "private-upstream-key-should-never-leak";
   const { worker } = createWorker(
@@ -2526,15 +2402,6 @@ test("failed image generation refunds its daily quota and records a self-healing
 });
 
 
-test("web settings allow only configured AI providers and persist provider selection locally", () => {
-  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
-  assert.match(appSource, /const PROVIDER_KEY = "mina-ai-provider-v1"/);
-  assert.match(appSource, /provider:minaProvider==="auto"\?"gemini":minaProvider/);
-  assert.match(appSource, /id="minaProviderSelect"/);
-  assert.match(appSource, /option.disabled=!data.configured\?\.\[key\]/);
-  assert.match(appSource, /localStorage\.setItem\(PROVIDER_KEY,minaProvider\)/);
-});
-
 test("Mina uses Turkish as her native and default response language", () => {
   const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
   const i18nSource = fs.readFileSync(path.join(workerDir, "..", "i18n.js"), "utf8");
@@ -2562,4 +2429,11 @@ test("legacy automatic language preference is migrated to Turkish", () => {
   const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
   assert.match(appSource, /prefs\.language==="auto"/);
   assert.match(appSource, /minaLanguage=prefs\.language==="en"\?"en":"tr"/);
+});
+
+
+test("web chat remains on Gemini and does not expose provider selection", () => {
+  const appSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+  assert.match(appSource, /provider:"gemini"/);
+  assert.doesNotMatch(appSource, /minaProviderSelect|PROVIDER_KEY/);
 });
