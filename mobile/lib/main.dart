@@ -678,52 +678,94 @@ unawaited(_scrollController.animateTo(
                       top: BorderSide(color: Color(0xFFE8E4EF)),
                     ),
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('chat.composer'),
-                          controller: _controller,
-                          minLines: 1,
-                          maxLines: 4,
-                          textCapitalization: TextCapitalization.sentences,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => unawaited(_send()),
-                          decoration: const InputDecoration(
-                            hintText: 'Mina’ya mesaj yaz…',
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 14,
+                      if (_selectedAttachment != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: InputChip(
+                              avatar: Icon(
+                                _selectedAttachment!.kind == 'pdf'
+                                    ? Icons.picture_as_pdf_outlined
+                                    : _selectedAttachment!.kind == 'image'
+                                        ? Icons.image_outlined
+                                        : _selectedAttachment!.kind == 'video'
+                                            ? Icons.video_file_outlined
+                                            : Icons.description_outlined,
+                              ),
+                              label: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 250),
+                                child: Text(
+                                  _selectedAttachment!.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              onDeleted: _sending
+                                  ? null
+                                  : () => setState(() => _selectedAttachment = null),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      SizedBox(
-                        height: 52,
-                        width: 52,
-                        child: FilledButton(
-                          key: const Key('chat.send'),
-                          onPressed: _sending ? null : _send,
-                          style: FilledButton.styleFrom(
-                            padding: EdgeInsets.zero,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(18),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          IconButton(
+                            key: const Key('chat.attach'),
+                            tooltip: 'Dosya ekle',
+                            onPressed: _sending
+                                ? null
+                                : () => unawaited(_pickAttachment()),
+                            icon: const Icon(Icons.attach_file),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              key: const Key('chat.composer'),
+                              controller: _controller,
+                              minLines: 1,
+                              maxLines: 4,
+                              textCapitalization: TextCapitalization.sentences,
+                              textInputAction: TextInputAction.send,
+                              onSubmitted: (_) => unawaited(_send()),
+                              decoration: const InputDecoration(
+                                hintText: 'Mina’ya mesaj yaz…',
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 14,
+                                ),
+                              ),
                             ),
                           ),
-                          child: _sending
-                              ? const SizedBox(
-                                  height: 19,
-                                  width: 19,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.send_rounded),
-                        ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            height: 52,
+                            width: 52,
+                            child: FilledButton(
+                              key: const Key('chat.send'),
+                              onPressed: _sending ? null : _send,
+                              style: FilledButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                              ),
+                              child: _sending
+                                  ? const SizedBox(
+                                      height: 19,
+                                      width: 19,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.send_rounded),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
+                  )
                   ),
                 ),
               ],
