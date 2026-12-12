@@ -75,6 +75,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
     throw new Error("Beklenmeyen dış istek: " + target);
   };
   const memoryStore = { row: null };
+  let memorySchemaCreated = false;
   const preferencesStore = { row: null };
   const workspaceStore = { row: null };
   const disciplineStore = { row: null, events: [] };
@@ -103,6 +104,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         bind(...values) {
           return {
             first: async () => {
+              if (sql.startsWith("SELECT memory_text FROM mina_admin_memory") && !memorySchemaCreated) throw new Error("no such table: mina_admin_memory");
               if (sql.startsWith("INSERT INTO mina_daily_usage") && sql.includes("'file_bytes'")) {
                 const key=usageKey(values[0],"file_bytes",values[1]);
                 const row=usageStore.get(key)||{used:0};
@@ -121,6 +123,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
             },
             all: async () => ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
+              if (sql.startsWith("CREATE TABLE IF NOT EXISTS mina_admin_memory")) memorySchemaCreated = true;
               if (sql.startsWith("UPDATE mina_daily_usage") && sql.includes("used - ?")) {
                 const row=usageStore.get(usageKey(values[2],"file_bytes",values[3]));
                 if(row)row.used=Math.max(0,row.used-values[0]);
@@ -151,7 +154,10 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
             }
           };
         },
-        first: async () => sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row,
+        first: async () => {
+          if (sql.startsWith("SELECT memory_text FROM mina_admin_memory") && !memorySchemaCreated) throw new Error("no such table: mina_admin_memory");
+          return sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
+        },
         run: async () => ({ success: true })
       };
     }
@@ -1413,6 +1419,20 @@ test("voice discipline endpoint records spoken insults and applies escalating re
   assert.equal(second.status, 429);
   assert.equal(second.data.restriction_minutes, 15);
   assert.equal(disciplineStore.row.violation_count, 2);
+});
+
+test("Mina can save the first memory before any prior chat or memory read initializes D1", async () => {
+  const { worker, mockDb } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const saved = await call(worker, "/api/chat", {
+    token: login.data.token,
+    env: { MINA_DB: mockDb },
+    body: { messages: [{ role: "user", content: "Bunu hatırla: İlk hafıza kaydı yeni Mina kurulumunda da çalışmalı." }] }
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.memory_saved, true);
+  const loaded = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
+  assert.match(loaded.data.memory, /İlk hafıza kaydı yeni Mina kurulumunda da çalışmalı/);
 });
 
 test("Mina only saves long-term memory when the user explicitly asks", async () => {
