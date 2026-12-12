@@ -24,11 +24,11 @@ test("GitHub App deployment docs require the exact callback and fine-grained rep
   assert.match(deploymentDocs, /AES-GCM encryption at rest/);
 });
 
-test("Hugging Face deployment docs require a server-side Inference Providers token", () => {
-  assert.match(deploymentDocs, /HF_TOKEN.*Make calls to Inference Providers/);
-  assert.match(deploymentDocs, /HF_MODEL/);
-  assert.match(deploymentDocs, /HF_ADVANCED_MODEL/);
-  assert.match(deploymentDocs, /stored only as a Cloudflare Worker Secret/i);
+test("deployment docs expose only the implemented AI providers", () => {
+  assert.match(deploymentDocs, /GEMINI_API_KEY/);
+  assert.match(deploymentDocs, /OPENAI_API_KEY/);
+  assert.match(deploymentDocs, /ANTHROPIC_API_KEY/);
+  assert.doesNotMatch(deploymentDocs, /HF_TOKEN|HF_MODEL|Hugging Face|Inference Providers/i);
 });
 
 test("repository-root Wrangler config is Preview-only and matches Cloudflare Build service", () => {
