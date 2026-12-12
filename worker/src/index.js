@@ -537,6 +537,8 @@ export default {
    await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/");
    if(env.MINA_DB){
      await ensureAdminAuthSchema(env.MINA_DB);
+     await ensureGitHubOAuthSchema(env.MINA_DB);
+     await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE expires_at <= ?").bind(now).run();
      await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)").bind(now,now-86400).run();
      await env.MINA_DB.prepare("DELETE FROM mina_admin_login_attempts WHERE updated_at <= ?").bind(now-86400).run();
    }
@@ -849,7 +851,7 @@ export default {
       const state=randomBase64Url(32),verifier=randomBase64Url(48),stateHash=await sha256Base64Url(state);
       const verifierCipher=await encryptGitHubCredentials({verifier},env.SESSION_SECRET);
       const now=Math.floor(Date.now()/1000);
-      await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE expires_at <= ?").bind(now).run();
+      await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE user_id = ?").bind(String(env.ADMIN_USERNAME||"admin")).run();
       await env.MINA_DB.prepare("INSERT INTO mina_github_oauth_states (state_hash, user_id, verifier_cipher, expires_at, created_at) VALUES (?, ?, ?, ?, ?)").bind(stateHash,String(env.ADMIN_USERNAME||"admin"),verifierCipher,now+600,now).run();
       const challenge=await sha256Base64Url(verifier);
       const authorize=new URL("https://github.com/login/oauth/authorize");
@@ -892,7 +894,7 @@ export default {
       if(Number(file.size)>500000)return json({error:"Dosya 500 KB sınırını aşıyor."},413,cors);
       const binary=atob(file.content.replace(/\\s/g,""));
       const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
-      const content=new TextDecoder("utf-8",{fatal:false}).decode(bytes);
+      let content;try{content=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}catch{return json({error:"Bu dosya UTF-8 metin dosyası değil; ikili dosyalar düzenleme alanında açılmaz."},415,cors);}
       return json({file:{name:file.name,path:file.path,sha:file.sha,size:file.size,content,html_url:file.html_url,download_url:file.download_url}},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"GitHub dosyası okunamadı. Depo erişimini ve dosya yolunu kontrol et."},502,cors);}
   }
