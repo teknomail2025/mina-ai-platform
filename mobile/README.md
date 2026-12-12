@@ -7,6 +7,10 @@ This Flutter app provides the first usable mobile/desktop client for Mina AI: Tu
 - Android, Windows, and macOS share one Flutter/Dart UI and API client.
 - Session tokens are stored only through the platform secure-storage plugin.
 - Text chat uses the authenticated `/api/chat` route with `language: "tr"`.
+- Android supports camera capture; Android, Windows, and macOS support photo selection through the platform picker.
+- PDF, text, code, CSV, JSON, and MP4/WEBM attachments are uploaded to the authenticated 24-hour R2 file store before analysis.
+- Images are sent directly to the authenticated chat endpoint (JPG/PNG/WEBP, maximum 8 MB); stored files are limited to 10 MB.
+- Failed chat requests attempt to delete their temporary upload; the server also expires stored files automatically.
 - Provider credentials remain on the server; no Gemini or other provider key is shipped in the app.
 - Session restore, failed login, logout, and chat request flows have widget/unit coverage.
 
@@ -16,7 +20,7 @@ Camera capture, microphone/live voice, push notifications, file picking/attachme
 ## Architecture
 - One Flutter codebase for Android, Windows, and macOS.
 - Mina API base URL can be supplied with `--dart-define=MINA_API_BASE=...`; the default points to the existing Mina Worker.
-- The API client uses `/api/auth/login`, `/api/auth/me`, `/api/auth/logout`, and `/api/chat`.
+- The API client uses `/api/auth/login`, `/api/auth/me`, `/api/auth/logout`, `/api/chat`, and the temporary `/api/files` upload/delete endpoints.
 - The mobile client sends Turkish as the default language and uses the configured server-side Gemini provider.
 - The server remains the authority for authorization, discipline, quotas, provider routing, and user data.
 
@@ -51,5 +55,5 @@ Windows builds require Windows + Visual Studio C++ desktop workload; macOS build
 - Keep all real provider credentials in server-side secret storage.
 - Use HTTPS for non-local API endpoints.
 - The app never stores session tokens in plain preferences or Dart source.
-- Camera, microphone, notification, and file permissions are not requested by this text-chat release.
+- Native file access is limited to user-selected files. The bootstrap helper adds macOS read-only file-selection entitlements; Android uses the system picker and camera intent. No microphone or notification permission is requested.
 - Native builds are CI validation only; no app-store release or production deployment is performed.
