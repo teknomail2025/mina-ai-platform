@@ -4,7 +4,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 from playwright.sync_api import sync_playwright
-from continuity_core import is_usable_handoff, requires_manual_pause
+from continuity_core import is_new_chat_ready, is_usable_handoff, requires_manual_pause
 
 ROOT = Path.home() / "MinaContinuity"
 EDGE_PROFILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "Microsoft" / "Edge" / "User Data"
@@ -184,6 +184,7 @@ class Runner:
             + summary + "\n",
             encoding="utf-8",
         )
+        previous_url = self.page.url
         clicked = False
         for selector in NEW_CHAT:
             try:
@@ -196,14 +197,27 @@ class Runner:
                 pass
         if not clicked:
             self.page.goto("https://chatgpt.com/", wait_until="domcontentloaded")
-        self.page.wait_for_timeout(1600)
+        new_chat_deadline = time.time() + 20
+        new_chat_ready = False
+        while time.time() < new_chat_deadline and not self.stop_event.is_set():
+            current_count = self.page.locator(ASSISTANT).count()
+            if is_new_chat_ready(before_count, current_count, self.page.url) and visible(self.page, COMPOSER):
+                new_chat_ready = True
+                break
+            self.wait(0.5)
+        if self.stop_event.is_set():
+            return
+        if not new_chat_ready:
+            self.log("Yeni sohbet doğrulanamadı; devir özeti eski sohbete gönderilmedi.")
+            self.status("Yeni sohbet doğrulanamadı")
+            return
         self.send(
             "Mina AI projesine kaldığımız yerden devam et. Önceki oturum devri aşağıdadır. "
             "GitHub commit, PR ve CI durumunu doğrula; test edilmemiş işi tamamlanmış sayma. "
             "Üretime deploy etme, PR birleştirme, ücretli API çağrısı veya gerçek self-healing çalıştırma.\n\n"
             + summary
         )
-        self.log("Yeni sohbet açıldı ve devir özeti gönderildi.")
+        self.log("Yeni sohbet doğrulandı; devir özeti gönderildi.")
 
 class UI:
     def __init__(self, root):
