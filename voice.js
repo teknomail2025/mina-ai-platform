@@ -112,7 +112,8 @@
       stream=microphoneStream;
       // Request the short-lived Live token only after microphone permission is granted.
       // This prevents a slow permission prompt from expiring the token's new-session window.
-      const tokenResponse=await fetch(API_BASE+"/api/live-token",{method:"POST"});
+      const liveContext=typeof window.MINA_GET_LIVE_CONTEXT==="function"?window.MINA_GET_LIVE_CONTEXT():[];
+      const tokenResponse=await fetch(API_BASE+"/api/live-token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:liveContext})});
       if(currentSessionId!==sessionId)return;
       const tokenData=await tokenResponse.json().catch(()=>({}));
       if(currentSessionId!==sessionId)return;
