@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mina_companion/main.dart';
 import 'package:mina_companion/src/mina_api_client.dart';
 import 'package:mina_companion/src/secure_token_store.dart';
