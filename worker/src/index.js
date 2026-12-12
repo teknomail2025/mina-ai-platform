@@ -923,8 +923,8 @@ export default {
     if(parsed.tooLarge)return json({error:"GitHub dosya düzenleme isteği çok büyük."},413,cors);
     const body=parsed.value||{};
     const owner=body.owner||"",repo=body.repo||"",filePath=body.path||"",content=body.content,sha=body.sha||"",message=body.message||"",fileBranch=body.branch||"";
-    if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||typeof content!=="string"||new TextEncoder().encode(content).byteLength>500000||typeof message!=="string"||!message.trim()||message.length>200||typeof sha!=="string"||sha.length>100||!validMinaBranchName(fileBranch))return json({error:"Dosya içeriği, Mina çalışma dalı veya commit bilgileri geçersiz. En fazla 500 KB metin gönderilebilir."},400,cors);
-    if(!sha&&!body.createNew)return json({error:"Var olan dosyayı güncellemek için GitHub dosya SHA değeri gerekli. Yeni dosya oluştururken createNew=true gönder."},409,cors);
+    if(parsed.invalid||!validGitHubRepoPart(owner)||!validGitHubRepoPart(repo)||!validGitHubPath(filePath)||typeof content!=="string"||new TextEncoder().encode(content).byteLength>500000||typeof message!=="string"||!message.trim()||message.length>200||typeof sha!=="string"||sha!==""&&!/^[0-9a-f]{40}$/i.test(sha)||!validMinaBranchName(fileBranch))return json({error:"Dosya içeriği, Mina çalışma dalı veya commit bilgileri geçersiz. En fazla 500 KB metin gönderilebilir."},400,cors);
+    if(!sha&&body.createNew!==true)return json({error:"Var olan dosyayı güncellemek için GitHub dosya SHA değeri gerekli. Yeni dosya oluştururken createNew=true gönder."},409,cors);
     try{
       const userId=String(env.ADMIN_USERNAME||"admin");
       const repository=await callGitHubApi(env,userId,"/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo));
