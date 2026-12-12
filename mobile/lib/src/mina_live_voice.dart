@@ -108,7 +108,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
     _notify();
 
     try {
-      if (!await _capture.hasPermission()) {
+      if (!await _capture.hasPermission().timeout(const Duration(seconds: 10))) {
         throw const MinaApiException(
           403,
           'Mikrofon izni verilmedi. Cihaz ayarlarından izin verip tekrar dene.',
@@ -322,7 +322,7 @@ class MinaLiveVoiceController extends ChangeNotifier {
     try {
       await _api.consumeLiveMinute();
       if (session != _session) return;
-      final stream = await _capture.startStream();
+      final stream = await _capture.startStream().timeout(const Duration(seconds: 15));
       if (session != _session) {
         await _capture.stop();
         return;
@@ -492,8 +492,13 @@ class _WebSocketVoiceConnector implements MinaVoiceSocketConnector {
   @override
   Future<MinaVoiceSocket> connect(Uri uri) async {
     final channel = WebSocketChannel.connect(uri);
-    await channel.ready;
-    return _WebSocketVoiceSocket(channel);
+    try {
+      await channel.ready.timeout(const Duration(seconds: 20));
+      return _WebSocketVoiceSocket(channel);
+    } catch (_) {
+      await channel.sink.close();
+      rethrow;
+    }
   }
 }
 
