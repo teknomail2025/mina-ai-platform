@@ -271,13 +271,20 @@ async function callGeminiWithFallback(env, initialModel, payload, models=getGemi
   if (!response && lastError) throw lastError;
   return { response, model: selectedModel };
 }
+function getSystemInstruction(payload){
+  const parts=payload?.systemInstruction?.parts;
+  const instruction=Array.isArray(parts)?parts.map(part=>typeof part?.text==="string"?part.text:"").filter(Boolean).join("\n\n"):"";
+  return instruction||SYSTEM_PROMPT;
+}
 async function callOpenAI(env,model,payload){
-  const messages=[{role:"system",content:SYSTEM_PROMPT},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}))];
+  const systemInstruction=getSystemInstruction(payload);
+  const messages=[{role:"system",content:systemInstruction},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}))];
   return fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"gpt-4.1":"gpt-4.1-mini",messages,temperature:0.7,max_tokens:1800})});
 }
 async function callAnthropic(env,model,payload){
+  const systemInstruction=getSystemInstruction(payload);
   const messages=payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}));
-  return fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":env.ANTHROPIC_API_KEY,"anthropic-version":"2023-06-01","Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"claude-sonnet-4-5":"claude-haiku-4-5",max_tokens:1800,system:SYSTEM_PROMPT,messages})});
+  return fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":env.ANTHROPIC_API_KEY,"anthropic-version":"2023-06-01","Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"claude-sonnet-4-5":"claude-haiku-4-5",max_tokens:1800,system:systemInstruction,messages})});
 }
 
 const AUTH_TOKEN_TTL_SECONDS = 8 * 60 * 60;
