@@ -561,12 +561,18 @@ class MinaChatScreen extends StatefulWidget {
     required this.onLogout,
     required this.onSend,
     required this.onPickAttachment,
+    required this.onPickCamera,
+    required this.cameraSupported,
+    required this.onGenerateImage,
   });
 
   final String username;
   final Future<void> Function() onLogout;
   final Future<String> Function(List<Map<String, String>> messages, MinaFileAttachment? file) onSend;
   final Future<MinaFileAttachment?> Function() onPickAttachment;
+  final Future<MinaFileAttachment?> Function() onPickCamera;
+  final bool cameraSupported;
+  final Future<MinaGeneratedImage> Function(String prompt) onGenerateImage;
 
   @override
   State<MinaChatScreen> createState() => _MinaChatScreenState();
@@ -583,6 +589,7 @@ class _MinaChatScreenState extends State<MinaChatScreen> {
   ];
   bool _sending = false;
   MinaFileAttachment? _selectedAttachment;
+  bool _imageMode = false;
 
   @override
   void dispose() {
@@ -621,7 +628,68 @@ unawaited(_scrollController.animateTo(
     }
   }
 
+  Future<void> _pickCamera() async {
+    if (_sending || !widget.cameraSupported) return;
+    try {
+      final file = await widget.onPickCamera();
+      if (file != null && mounted) {
+        setState(() => _selectedAttachment = file);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error is MinaApiException
+              ? error.message
+              : 'Kamera açılamadı. İzinleri ve cihaz desteğini kontrol et.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _generateImage() async {
+    final prompt = _controller.text.trim();
+    if (prompt.isEmpty || _sending) return;
+    setState(() {
+      _messages.add(_ChatMessage(role: 'user', content: prompt));
+      _sending = true;
+      _imageMode = false;
+      _controller.clear();
+    });
+    _scrollToBottom();
+    try {
+      final generated = await widget.onGenerateImage(prompt);
+      if (!mounted) return;
+      setState(() {
+        _messages.add(_ChatMessage(
+          role: 'assistant',
+          content: generated.caption.isNotEmpty
+              ? generated.caption
+              : 'İstediğin görseli oluşturdum, Baba.',
+          imageBytes: generated.bytes,
+          imageMimeType: generated.mimeType,
+        ));
+      });
+      _scrollToBottom();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error is MinaApiException
+              ? error.message
+              : 'Görsel üretilemedi. Tekrar dene.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
   Future<void> _send() async {
+    if (_imageMode) {
+      await _generateImage();
+      return;
+    }
     final text = _controller.text.trim();
     final file = _selectedAttachment;
     if ((text.isEmpty && file == null) || _sending) return;
