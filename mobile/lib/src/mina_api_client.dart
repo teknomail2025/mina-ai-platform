@@ -256,7 +256,7 @@ class MinaApiClient {
       endpoint('/api/live-token'),
       headers: headers,
       body: jsonEncode({'messages': messages}),
-    );
+    ).timeout(const Duration(seconds: 20));
     final data = _decode(response);
     if (response.statusCode < 200 ||
         response.statusCode >= 300 ||
@@ -275,7 +275,7 @@ class MinaApiClient {
       endpoint('/api/live-minute'),
       headers: headers,
       body: jsonEncode({}),
-    );
+    ).timeout(const Duration(seconds: 15));
     final data = _decode(response);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       if (response.statusCode == 401) await _tokenStore.clear();
@@ -299,7 +299,7 @@ class MinaApiClient {
       endpoint('/api/discipline/voice-check'),
       headers: headers,
       body: jsonEncode({'text': value}),
-    );
+    ).timeout(const Duration(seconds: 15));
     final data = _decode(response);
     if (response.statusCode == 429 && data['restricted'] == true) {
       return data;
