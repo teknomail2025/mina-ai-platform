@@ -188,7 +188,7 @@
     "Çalışma modu": "Operating mode",
     "Mina otomatik yönetim": "Mina automatic management",
     "Mina'nın iletişim dili": "Mina's communication languages",
-    "Türkçe ve İngilizce": "Turkish and English",
+    "Türkçe ana dil · Diğer diller ikincil": "Turkish native language · Other languages secondary",
     "Karakter": "Personality",
     "Samimi · Zeki · Yardımsever": "Friendly · Intelligent · Helpful",
     "Arayüz dili": "Interface language",
