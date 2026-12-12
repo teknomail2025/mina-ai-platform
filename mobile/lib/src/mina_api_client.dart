@@ -184,6 +184,40 @@ class MinaApiClient {
     return data;
   }
 
+  Future<Map<String, dynamic>> generateImage({
+    required String prompt,
+  }) async {
+    final value = prompt.trim();
+    if (value.isEmpty || value.length > 4000) {
+      throw ArgumentError.value(prompt, 'prompt', 'Image prompts must be 1 to 4000 characters.');
+    }
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/image'),
+      headers: headers,
+      body: jsonEncode({'prompt': value}),
+    );
+    final data = _decode(response);
+    final image = data['image'];
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        image is! Map ||
+        image['data'] is! String ||
+        !['image/png', 'image/jpeg', 'image/webp'].contains(image['mimeType'])) {
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    try {
+      final bytes = base64Decode(image['data'] as String);
+      if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
+        throw const FormatException('Image size is invalid.');
+      }
+    } on FormatException {
+      throw const MinaApiException(502, 'Görsel verisi geçersiz.');
+    }
+    return data;
+  }
+
   Future<Map<String, dynamic>> currentUser() async {
     final response = await _http.get(
       endpoint('/api/auth/me'),
