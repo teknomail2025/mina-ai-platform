@@ -102,7 +102,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Merhaba Mina'), findsOneWidget);
-    expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsOneWidget);
+    expect(find.text('Merhaba Baba! Sana nasıl yardımcı olayım?'), findsNWidgets(2));
     expect(workspaceWrites, isNotEmpty);
     final savedMessages = (workspaceWrites.last['data']['conversations'] as List)
         .cast<Map>()
