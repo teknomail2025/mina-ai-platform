@@ -22,9 +22,11 @@ The Worker must receive these secrets through Cloudflare Worker Secrets (never c
 
 Optional provider integrations, only when intentionally enabled:
 
+Hugging Face chat uses the OpenAI-compatible Inference Providers endpoint. The default model is `deepseek-ai/DeepSeek-V4.1-Flash`; optionally set the non-secret Worker variables `HF_MODEL` and `HF_ADVANCED_MODEL` to model IDs available to the Hugging Face Inference Providers account. The model IDs are configuration, not credentials. The web settings page exposes only providers whose server-side secrets are configured.
+
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
-- `HF_TOKEN`
+- `HF_TOKEN` (Hugging Face fine-grained User Access Token with the `Make calls to Inference Providers` permission; stored only as a Cloudflare Worker Secret)
 - `GITHUB_TOKEN`
 
 ## Self-healing safeguards
