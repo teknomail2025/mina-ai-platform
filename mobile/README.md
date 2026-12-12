@@ -11,6 +11,7 @@ This Flutter app provides a Turkish-first Mina AI client for Android, Windows, a
 - PDF, text, code, CSV, JSON, and MP4/WEBM attachments are uploaded to the authenticated 24-hour R2 file store before analysis.
 - Live Voice uses a short-lived Worker-issued Gemini token and a WebSocket session; microphone PCM16 is sent at 16 kHz and response PCM16 is played as 24 kHz chunks.
 - Microphone access is requested only when the user starts Live Voice. Moderation and per-minute quota checks fail closed; the voice session stops when the app moves to the background.
+- Voice transcripts are added to the chat history. The transcript labels the microphone source as “Konuşmacı”; biometric speaker verification/diarization is not implemented yet.
 - Images are sent directly to the authenticated chat endpoint (JPG/PNG/WEBP, maximum 8 MB); stored files are limited to 10 MB.
 - Failed chat requests attempt to delete their temporary upload; the server also expires stored files automatically.
 - Provider credentials remain on the server; no Gemini or other provider key is shipped in the app.
