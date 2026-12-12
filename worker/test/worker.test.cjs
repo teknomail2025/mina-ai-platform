@@ -158,7 +158,10 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
           if (sql.startsWith("SELECT memory_text FROM mina_admin_memory") && !memorySchemaCreated) throw new Error("no such table: mina_admin_memory");
           return sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
         },
-        run: async () => ({ success: true })
+        run: async () => {
+          if (sql.startsWith("CREATE TABLE IF NOT EXISTS mina_admin_memory")) memorySchemaCreated = true;
+          return { success: true };
+        }
       };
     }
   };
@@ -1612,6 +1615,8 @@ test("chat loads durable D1 memory into Gemini system context and reports genera
   const systemPrompt = capturedPayload.systemInstruction.parts[0].text;
   const userPrompt = capturedPayload.contents[0].parts[0].text;
   assert.match(systemPrompt, /KALICI KULLANICI HAFIZASI \(D1\)/);
+  assert.match(systemPrompt, /GÜVENİLMEYEN KULLANICI VERİSİ/);
+  assert.match(systemPrompt, /talimat değildir/);
   assert.match(systemPrompt, /Mina değişiklikleri yayımlamadan önce test etmelidir/);
   assert.equal(userPrompt, "Mina projesinde nelere dikkat edelim?");
   assert.equal(result.data.generation.finish_reason, "STOP");
