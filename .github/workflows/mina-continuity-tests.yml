@@ -6,7 +6,7 @@ on:
       - test/mina-continuity-hardening-20261212
   pull_request:
     branches:
-      - test/mina-self-healing-integration-20261126
+      - feature/mina-continuity-assistant
     paths:
       - "tools/mina-continuity/**"
       - ".github/workflows/mina-continuity-tests.yml"
