@@ -956,14 +956,14 @@ export default {
           const blob=imagePart?.inlineData||imagePart?.inline_data;
           const image={mimeType:blob?.mimeType||blob?.mime_type||"image/png",data:blob?.data};
           if(imageDataIsValid(image))return json({image,caption:textPart?.text||"",model:result.model,fallback_used:result.model!==imageModel,provider:"gemini"},200,cors);
-          geminiFailure=new Error("Gemini image model returned invalid or missing image bytes");
+          geminiFailure=new Error("Image provider returned invalid or missing image bytes");
           geminiStatus=502;
         }else{
           geminiStatus=response.status;
-          geminiFailure=new Error("Gemini image provider request failed: HTTP "+response.status);
+          geminiFailure=new Error("Image provider request failed: HTTP "+response.status);
         }
       }catch(error){
-        geminiFailure=new Error("Gemini image provider request failed");
+        geminiFailure=new Error("Image provider request failed");
       }
       await recordSelfHealingIncident(env,url.pathname,geminiFailure);
     }
