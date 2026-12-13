@@ -632,10 +632,10 @@ export default {
       return json({error:"Google canlı ses bağlantısı kurulamadı. Biraz sonra tekrar dene."},502,cors);
     }
     const upstream=upstreamResponse.webSocket;
-    upstream.accept();
+    upstream.accept({allowHalfOpen:true});
     const pair=new WebSocketPair();
     const client=pair[0],server=pair[1];
-    server.accept();
+    server.accept({allowHalfOpen:true});
     let closed=false;
     let statusTimer=null;
     const finish=async(code=1000,reason="")=>{
