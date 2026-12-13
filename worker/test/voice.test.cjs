@@ -217,6 +217,7 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   };
   let socket;
   let microphoneStopped = false;
+  let playbackNodeCount = 0;
   const track = { enabled: true, stop() { microphoneStopped = true; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   const fetch = async url => {
@@ -238,6 +239,8 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
     createGain() { return { gain: { value: 0 }, connect() {} }; }
+    createBuffer(channels, length) { return { duration: length / 24000, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() { playbackNodeCount++; return { connect() {}, start() {}, stop() {} }; }
   }
   const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
@@ -253,6 +256,7 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Test konuşması" }, modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] }, turnComplete: true } }) });
   for (let i = 0; i < 30 && !microphoneStopped; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(microphoneStopped, true, "microphone must stop if the safety endpoint returns an error");
+  assert.equal(playbackNodeCount, 0, "Mina audio must never play when transcript moderation fails");
   assert.equal(element("liveVoiceStatus").textContent, "Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.");
   assert.equal(element("liveVoice").hidden, false, "keep the panel visible so the user can read the safety error");
 });
