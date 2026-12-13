@@ -31,6 +31,9 @@ new_sqlite_classes = ["MinaLiveQuotaSession"]
 
 [previews]
 
+[previews.ai]
+binding = "AI"
+
 [[previews.durable_objects.bindings]]
 name = "MINA_LIVE_SESSIONS"
 class_name = "MinaLiveQuotaSession"
