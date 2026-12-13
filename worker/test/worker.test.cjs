@@ -1557,7 +1557,7 @@ test("Live WebSocket gateway rejects missing upgrades, invalid tickets, and fore
   const { worker } = createWorker();
   const noUpgrade = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=" + "A".repeat(43), {
     headers: { Origin: env.ALLOWED_ORIGINS.split(",")[0] }
-  }));
+  }), { ...env }));
   assert.equal(noUpgrade.status, 426);
 
   const invalidTicket = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=short", {
