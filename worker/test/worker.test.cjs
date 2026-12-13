@@ -1851,14 +1851,13 @@ test("Live voice token endpoint uses the configured Live model ID", async () => 
 });
 
 test("Live voice quota errors use the configured minute limit instead of a hard-coded value", async () => {
-  const { worker, liveTokenRequests } = createWorker();
+  const { worker, liveTokenRequests, usageStore, usageKey } = createWorker();
   const login = await call(worker, "/api/auth/login", {
     method: "POST",
     body: { username: "Argion", password: env.ADMIN_PASSWORD }
   });
   const config = { LIVE_MINUTES_DAILY_LIMIT: "1" };
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const { usageStore, usageKey } = createWorker();
   const quotaFixture = usageKey("Argion", "live_minutes", day);
   usageStore.set(quotaFixture, { used: 1 });
   const blockedToken = await call(worker, "/api/live-token", {
