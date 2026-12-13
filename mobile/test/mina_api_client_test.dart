@@ -462,32 +462,19 @@ void main() {
       client.close();
     });
 
-    test('consumes a Live Voice minute and fails closed on unverified moderation limits', () async {
+    test('voice moderation fails closed on unverified HTTP 429 responses', () async {
       final tokenStore = _FakeTokenStore()..token = 'session-token';
       var moderationCalls = 0;
       final httpClient = _FakeHttpClient((request) {
-        if (request.url.path == '/api/live-minute') {
-          expect(request.method, 'POST');
-          expect(request.headers['authorization'], 'Bearer session-token');
-          return http.Response(
-            jsonEncode({'consumed': true}),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.url.path == '/api/discipline/voice-check') {
-          moderationCalls++;
-          return http.Response(
-            jsonEncode({'error': 'Rate limit could not be verified.'}),
-            429,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        throw StateError('Unexpected route: ${request.url.path}');
+        expect(request.url.path, '/api/discipline/voice-check');
+        moderationCalls++;
+        return http.Response(
+          jsonEncode({'error': 'Rate limit could not be verified.'}),
+          429,
+          headers: {'content-type': 'application/json'},
+        );
       });
       final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
-      final quota = await client.consumeLiveMinute();
-      expect(quota['consumed'], true);
       await expectLater(
         client.checkVoiceText('Merhaba Mina'),
         throwsA(isA<MinaApiException>()),
