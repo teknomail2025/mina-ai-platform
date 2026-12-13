@@ -185,19 +185,22 @@ test("self-healing runner readiness verifies the exact active GitHub Actions wor
     SELF_HEALING_APPROVAL_SECRET: "test-approval-secret-that-is-at-least-32-chars"
   };
   let calls = 0;
+  let responseStatus = 200;
   t.mock.method(globalThis, "fetch", async url => {
     calls++;
     assert.equal(String(url), "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml");
-    return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), {
-      status: 200, headers: { "Content-Type": "application/json" }
-    });
+    return responseStatus === 200
+      ? new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), {
+          status: 200, headers: { "Content-Type": "application/json" }
+        })
+      : new Response("missing", { status: responseStatus });
   });
   assert.deepEqual(await checkSelfHealingRunnerWorkflow(configured), { state: "active", active: true });
   assert.equal(calls, 1);
   assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, SELF_HEALING_RUNNER_ENABLED: "false" }), { state: "disabled", active: false });
   assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, GITHUB_ACTIONS_TOKEN: "" }), { state: "token_missing", active: false });
   assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, SELF_HEALING_APPROVAL_SECRET: "short" }), { state: "approval_secret_missing", active: false });
-  t.mock.method(globalThis, "fetch", async () => new Response("missing", { status: 404 }));
+  responseStatus = 404;
   assert.deepEqual(await checkSelfHealingRunnerWorkflow(configured), { state: "missing", active: false });
 });
 
