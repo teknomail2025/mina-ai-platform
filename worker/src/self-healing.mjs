@@ -30,6 +30,13 @@ export async function checkSelfHealingRunnerWorkflow(env) {
     const workflow = await response.json();
     if (workflow?.path !== ".github/workflows/mina-self-healing-runner.yml") return { state: "mismatch", active: false };
     if (workflow?.state !== "active") return { state: "inactive", active: false };
+    const sourceResponse = await fetch(
+      "https://raw.githubusercontent.com/" + SELF_HEALING_RUNNER_REPOSITORY + "/main/.github/workflows/mina-self-healing-runner.yml",
+      { signal: AbortSignal.timeout(8000) }
+    );
+    if (!sourceResponse.ok) return { state: "unavailable", active: false };
+    const source = await sourceResponse.text();
+    if (!source.includes("# MINA_SELF_HEALING_WORKFLOW_VERSION: 2")) return { state: "outdated", active: false };
     return { state: "active", active: true };
   } catch {
     return { state: "unavailable", active: false };
