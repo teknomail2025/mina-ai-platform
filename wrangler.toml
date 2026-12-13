@@ -18,7 +18,19 @@ IMAGE_GENERATION_DAILY_LIMIT = "10"
 IMAGE_ANALYSIS_DAILY_LIMIT = "30"
 LIVE_MINUTES_DAILY_LIMIT = "30"
 VIDEO_ANALYSIS_DAILY_LIMIT = "10"
+[[durable_objects.bindings]]
+name = "MINA_LIVE_SESSIONS"
+class_name = "MinaLiveQuotaSession"
+
+[[migrations]]
+tag = "v1-live-quota"
+new_sqlite_classes = ["MinaLiveQuotaSession"]
+
 [previews]
+
+[[previews.durable_objects.bindings]]
+name = "MINA_LIVE_SESSIONS"
+class_name = "MinaLiveQuotaSession"
 
 [previews.vars]
 ALLOWED_ORIGINS = "https://teknomail2025.github.io,http://localhost:8000,http://127.0.0.1:8000"
