@@ -1,40 +1,39 @@
 # Mina companion app
 
-This Flutter app provides a Turkish-first Mina AI client for Android, Windows, and macOS: secure sign-in, text chat, photo capture/selection, document upload, and logout. It uses the same Mina Worker API as the web client.
+Mina'nın Android, Windows ve macOS için Türkçe öncelikli Flutter istemcisidir. Web istemcisiyle aynı Cloudflare Worker API'sini ve yönetici hesabına bağlı D1 çalışma alanını kullanır.
 
-## Included in this phase
-- Turkish-first Material 3 login and chat screens.
-- Android, Windows, and macOS share one Flutter/Dart UI and API client.
-- Session tokens are stored only through the platform secure-storage plugin.
-- Text chat uses the authenticated `/api/chat` route with `language: "tr"`.
-- Android supports camera capture; Android, Windows, and macOS support photo selection through the platform picker.
-- PDF, text, code, CSV, JSON, and MP4/WEBM attachments are uploaded to the authenticated 24-hour R2 file store before analysis.
-- Live Voice uses a short-lived Worker-issued Gemini token and a WebSocket session; microphone PCM16 is sent at 16 kHz and response PCM16 is played as 24 kHz chunks.
-- Microphone access is requested only when the user starts Live Voice. Moderation and per-minute quota checks fail closed; the voice session stops when the app moves to the background.
-- Voice transcripts are added to the chat history. The transcript labels the microphone source as “Konuşmacı”; biometric speaker verification/diarization is not implemented yet.
-- Images are sent directly to the authenticated chat endpoint (JPG/PNG/WEBP, maximum 8 MB); stored files are limited to 10 MB.
-- Failed chat requests attempt to delete their temporary upload; the server also expires stored files automatically.
-- Provider credentials remain on the server; no Gemini or other provider key is shipped in the app.
-- Session restore, failed login, logout, and chat request flows have widget/unit coverage.
+## Bu aşamada bulunanlar
 
-## Still to implement
-Push notifications, offline chat history, store signing, and production app publishing remain. Camera capture is currently Android-only; Windows and macOS can select existing images. DOCX extraction is not enabled in the mobile client.
+- Türkçe varsayılan arayüz ve Türkçe sohbet isteği.
+- Android, Windows ve macOS için ortak Flutter arayüzü ve API istemcisi.
+- Yönetici oturumu açma, oturumu geri yükleme ve çıkış.
+- Oturum belirteçleri yalnızca platformun güvenli depolama eklentisinde saklanır.
+- Sohbet geçmişini D1 bulut çalışma alanından yükleme; yeni sohbet oluşturma ve geçmiş sohbetler arasında geçiş.
+- Kullanıcı, Mina ve Live Voice konuşma kayıtlarını bulut çalışma alanına sürüm kontrollü olarak kaydetme. Sürüm çakışmasında otomatik üzerine yazma yapılmaz; kullanıcı açıkça yeniden yüklemeyi onaylamalıdır.
+- JPG/PNG/WEBP görsel seçimi (en fazla 8 MB); Android'de kamera ile fotoğraf çekme.
+- PDF, metin, kod, CSV, JSON ve MP4/WEBM dosyalarını kimlik doğrulamalı, geçici R2 dosya deposuna yükleme. Geçici dosyalar sunucu tarafından 24 saat sonra temizlenir.
+- Live Voice: Worker tarafından verilen kısa ömürlü, tek kullanımlık oturum bileti; Gemini Live WebSocket trafiği Worker üzerinden proxy edilir. Google sağlayıcı anahtarı mobil uygulamaya gönderilmez.
+- Mikrofon izni yalnızca kullanıcı Live Voice başlattığında istenir. Sesli görüşmede moderasyon başarısız olursa oturum güvenli biçimde durdurulur; sesli görüşme uygulama arka plana geçtiğinde sonlandırılır.
+- Sesli konuşma dökümlerini sohbet geçmişine ekleme. Kaynak etiketi “Konuşmacı”dır; biyometrik konuşmacı doğrulama ve konuşmacı ayrıştırma henüz yoktur.
+- Başarısız sohbet isteğinde geçici dosya yüklemesini silmeyi deneme; sunucu tarafında süre sonu temizliği yedek korumadır.
+- Sağlayıcı kimlik bilgileri yalnızca sunucuda tutulur.
 
-## Architecture
-- One Flutter codebase for Android, Windows, and macOS.
-- Mina API base URL can be supplied with `--dart-define=MINA_API_BASE=...`; the default points to the existing Mina Worker.
-- The API client uses `/api/auth/login`, `/api/auth/me`, `/api/auth/logout`, `/api/chat`, and the temporary `/api/files` upload/delete endpoints.
-- The mobile client sends Turkish as the default language and uses the configured server-side Gemini provider.
-- The server remains the authority for authorization, discipline, quotas, provider routing, and user data.
+## Henüz tamamlanmayanlar
 
-## One-command local bootstrap
-Install the stable Flutter SDK and the native toolchain for the target OS.
+Push bildirimleri, çevrimdışı sohbet geçmişi, biyometrik konuşmacı tanıma, mağaza imzalama ve üretim uygulama yayını henüz tamamlanmamıştır. Kamera ile fotoğraf çekme Android'de kullanılabilir; Windows ve macOS'ta kullanıcı mevcut fotoğraf dosyasını seçebilir. Mobil istemcide DOCX metin çıkarımı henüz etkin değildir.
 
-Linux/macOS:
-```sh
-cd mobile
-sh scripts/bootstrap.sh
-```
+## Mimari
+
+- Tek Flutter kod tabanı: Android, Windows ve macOS.
+- API adresi `--dart-define=MINA_API_BASE=...` ile değiştirilebilir; varsayılan adres mevcut Mina Worker'dır.
+- Temel uç noktalar: `/api/auth/login`, `/api/auth/me`, `/api/auth/logout`, `/api/chat`, `/api/files`, `/api/workspace`, `/api/live-token` ve `/api/live-session`.
+- Sohbet dili istemci tarafından `tr` olarak gönderilir. Ana dil Türkçedir.
+- Yetkilendirme, disiplin, kota, sağlayıcı yönlendirmesi ve kalıcı kullanıcı verilerinde sunucu otoritedir.
+- Çalışma alanı güncellemelerinde sürüm numarası kullanılır; HTTP 409 çakışmasında otomatik son-yazan-kazan davranışı uygulanmaz.
+
+## Yerel kurulum
+
+Flutter SDK ve hedef işletim sisteminin yerel derleme araçlarını kurduktan sonra:
 
 Windows PowerShell:
 ```powershell
@@ -42,21 +41,28 @@ cd mobile
 .\scripts\bootstrap.ps1
 ```
 
-The script generates the Android, Windows, and macOS host projects, resolves packages, runs static analysis, and runs unit/widget tests.
+Linux/macOS:
+```sh
+cd mobile
+sh scripts/bootstrap.sh
+```
 
-## Native debug builds
-Run on the matching native host:
+Betik Android, Windows ve macOS ana projelerini oluşturur, paketleri çözer, statik analizi ve birim/widget testlerini çalıştırır.
+
+## Yerel hata ayıklama derlemeleri
+
 ```sh
 flutter build apk --debug
 flutter build windows --debug
 flutter build macos --debug
 ```
 
-Windows builds require Windows + Visual Studio C++ desktop workload; macOS builds require macOS + Xcode. Android builds require Android SDK and Java 17 or newer.
+Windows derlemeleri Windows ve Visual Studio C++ masaüstü iş yükü; macOS derlemeleri macOS ve Xcode; Android derlemeleri Android SDK ve Java 17 veya üstünü gerektirir.
 
-## Security
-- Keep all real provider credentials in server-side secret storage.
-- Use HTTPS for non-local API endpoints.
-- The app never stores session tokens in plain preferences or Dart source.
-- Native file access is limited to user-selected files. The bootstrap helper adds macOS read-only file-selection and microphone entitlements plus the microphone usage description; Android adds `RECORD_AUDIO` and asks at voice start. Windows microphone privacy is controlled by Windows settings. No notification permission is requested.
-- Native builds are CI validation only; no app-store release or production deployment is performed.
+## Güvenlik ve doğrulama sınırları
+
+- Gerçek sağlayıcı anahtarlarını yalnızca sunucu tarafındaki gizli değişkenlerde tutun.
+- Yerel olmayan API adresleri HTTPS kullanmalıdır.
+- Oturum belirteçleri düz metin uygulama tercihlerinde veya kaynak kodda saklanmaz.
+- Yerel CI testleri gerçek cihaz mikrofonunu, gerçek Gemini Live oturumunu veya mağaza dağıtımını doğrulamaz.
+- Henüz Android APK mağaza paketi imzalanmamış ve üretim mağazalarına yayımlanmamıştır.
