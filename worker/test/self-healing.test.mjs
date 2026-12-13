@@ -172,7 +172,7 @@ test("repair UI keeps patch generation disabled until the runner and approved pr
 test("patch generation remains disabled until the trusted GitHub runner is explicitly enabled", async () => {
   const fs = await import("node:fs");
   const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
-  assert.match(worker, /SELF_HEALING_RUNNER_REPOSITORY === SANDBOX_RUNNER_REPOSITORY/);
+  assert.match(worker, /env\?\.SELF_HEALING_RUNNER_REPOSITORY === SELF_HEALING_RUNNER_REPOSITORY/);
   assert.match(worker, /SELF_HEALING_RUNNER_ENABLED === "true"/);
 });
 
@@ -188,7 +188,7 @@ test("runner approval signature binds proposal, source, exact patch and expires 
 
 
 
-test("self-healing runner is hard-bound to the dedicated main repository repository", () => {
+test("self-healing runner is hard-bound to the main repository", () => {
   assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true" }), false);
   assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform" }), false);
   assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_RUNNER_REPOSITORY: "attacker/other" }), false);
