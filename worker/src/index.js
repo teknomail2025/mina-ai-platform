@@ -926,7 +926,6 @@ export default {
     }catch(e){return json({error:"Steam araması yapılamadı."},502,cors);}
   }
   if(url.pathname==="/api/image"&&request.method==="POST"){
-    if(!env.GEMINI_API_KEY) return json({error:"Görsel üretimi için GEMINI_API_KEY henüz tanımlı değil."},503,cors);
     const parsedImage=await readJsonLimited(request,8192);
     if(parsedImage.tooLarge)return json({error:"Görsel isteği çok büyük."},413,cors);
     if(parsedImage.invalid)return json({error:"Geçersiz JSON."},400,cors);
@@ -934,6 +933,7 @@ export default {
     if(!body||typeof body!=="object")return json({error:"Geçersiz görsel isteği."},400,cors);
     const prompt=typeof body.prompt==="string"?body.prompt.trim():"";
     if(!prompt||prompt.length>4000) return json({error:"Görsel açıklaması boş veya çok uzun."},400,cors);
+    if(!env.GEMINI_API_KEY&&!env.AI)return json({error:"Görsel üretimi için Gemini API anahtarı veya Cloudflare Workers AI bağlantısı gerekli."},503,cors);
     const userId=String(env.ADMIN_USERNAME||"admin");
     if(!env.MINA_DB)return json({error:"Görsel üretim kotası için D1 veritabanı bağlantısı gerekli."},503,cors);
     const models=getGeminiModels(env);
@@ -942,19 +942,60 @@ export default {
     try{quota=await reserveDailyUsage(env.MINA_DB,userId,"image_generation",env);}
     catch(error){return json({error:"Görsel üretim kotası kontrol edilemedi."},503,cors);}
     if(!quota.allowed)return json({error:"Günlük görsel üretim limitin doldu. Yarın tekrar deneyebilirsin.",quota:{used:quota.used,limit:quota.limit,remaining:0,day:quota.day}},429,cors);
-    try{
-      const result=await callGeminiWithFallback(env,imageModel,{contents:[{role:"user",parts:[{text:"Create a high-quality image based on this request. "+prompt}]}],generationConfig:{responseModalities:["TEXT","IMAGE"],imageConfig:{aspectRatio:"1:1",imageSize:"1K"}}},models,[models.imageFallback,models.imageSecondaryFallback]);
-      const r=result.response;
-      const raw=await r.text();let d={};try{d=JSON.parse(raw);}catch{}
-      if(!r.ok){await refundDailyUsage(env.MINA_DB,userId,"image_generation",quota.day);await recordSelfHealingIncident(env,url.pathname,new Error("Image provider request failed: HTTP "+r.status));return json({error:geminiProviderFailure(r.status,"Görsel üretimi"),provider_status:r.status},502,cors);}
-      const parts=d.candidates?.[0]?.content?.parts||[];
-      const imagePart=parts.find(p=>p.inlineData?.data||p.inline_data?.data);
-      const textPart=parts.find(p=>p.text);
-      const blob=imagePart?.inlineData||imagePart?.inline_data;
-      const image={mimeType:blob?.mimeType||blob?.mime_type||"image/png",data:blob?.data};
-      if(!imageDataIsValid(image)){await refundDailyUsage(env.MINA_DB,userId,"image_generation",quota.day);await recordSelfHealingIncident(env,url.pathname,new Error("Image provider returned invalid or missing image bytes"));return json({error:"Görsel modeli geçerli PNG, JPG veya WEBP verisi döndürmedi. Lütfen isteği yeniden dene.",},502,cors);}
-      return json({image,caption:textPart?.text||"",model:result.model,fallback_used:result.model!==imageModel},200,cors);
-    }catch(e){await refundDailyUsage(env.MINA_DB,userId,"image_generation",quota.day);await recordSelfHealingIncident(env,url.pathname,e);return json({error:"Görsel üretim servisine bağlanılamadı."},502,cors);}
+    let geminiStatus=null,geminiFailure=null;
+    if(env.GEMINI_API_KEY){
+      try{
+        const result=await callGeminiWithFallback(env,imageModel,{contents:[{role:"user",parts:[{text:"Create a high-quality image based on this request. "+prompt}]}],generationConfig:{responseModalities:["TEXT","IMAGE"],imageConfig:{aspectRatio:"1:1",imageSize:"1K"}}},models,[models.imageFallback,models.imageSecondaryFallback]);
+        const response=result.response;
+        const raw=await response.text();let data={};try{data=JSON.parse(raw);}catch{}
+        if(response.ok){
+          const parts=data.candidates?.[0]?.content?.parts||[];
+          const imagePart=parts.find(part=>part.inlineData?.data||part.inline_data?.data);
+          const textPart=parts.find(part=>part.text);
+          const blob=imagePart?.inlineData||imagePart?.inline_data;
+          const image={mimeType:blob?.mimeType||blob?.mime_type||"image/png",data:blob?.data};
+          if(imageDataIsValid(image))return json({image,caption:textPart?.text||"",model:result.model,fallback_used:result.model!==imageModel,provider:"gemini"},200,cors);
+          geminiFailure=new Error("Gemini image model returned invalid or missing image bytes");
+          geminiStatus=502;
+        }else{
+          geminiStatus=response.status;
+          geminiFailure=new Error("Gemini image provider request failed: HTTP "+response.status);
+        }
+      }catch(error){
+        geminiFailure=new Error("Gemini image provider request failed");
+      }
+      await recordSelfHealingIncident(env,url.pathname,geminiFailure);
+    }
+    if(env.AI){
+      try{
+        const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{
+          prompt:prompt.slice(0,2048),
+          steps:4,
+          width:1024,
+          height:1024
+        });
+        const image={mimeType:"image/jpeg",data:generated?.image};
+        if(!imageDataIsValid(image))throw new Error("Cloudflare Workers AI returned invalid image bytes");
+        return json({
+          image,
+          caption:"",
+          model:"@cf/black-forest-labs/flux-1-schnell",
+          fallback_used:true,
+          provider:"cloudflare_workers_ai"
+        },200,cors);
+      }catch(error){
+        const message=String(error?.message||"");
+        const allocationExceeded=error?.code===3036||/3036|account limited|daily free allocation/i.test(message);
+        await recordSelfHealingIncident(env,url.pathname,new Error("Cloudflare Workers AI image fallback failed"));
+        await refundDailyUsage(env.MINA_DB,userId,"image_generation",quota.day);
+        if(allocationExceeded)return json({error:"Cloudflare Workers AI günlük ücretsiz görsel kotası doldu. Kota yenilendiğinde tekrar deneyebilirsin.",provider:"cloudflare_workers_ai"},429,cors);
+        if(geminiStatus)return json({error:geminiProviderFailure(geminiStatus,"Görsel üretimi"),provider_status:geminiStatus},502,cors);
+        return json({error:"Görsel üretim servisi şu anda yanıt vermiyor."},502,cors);
+      }
+    }
+    await refundDailyUsage(env.MINA_DB,userId,"image_generation",quota.day);
+    if(geminiStatus)return json({error:geminiProviderFailure(geminiStatus,"Görsel üretimi"),provider_status:geminiStatus},502,cors);
+    return json({error:"Görsel üretim servisi şu anda yapılandırılmamış."},503,cors);
   }
   if(url.pathname==="/api/github/oauth/start"&&request.method==="POST"){
     if(!env.MINA_DB||!env.SESSION_SECRET||!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET||!env.GITHUB_REDIRECT_URI)return json({error:"GitHub App bağlantısı henüz yapılandırılmadı. Client ID, Client Secret ve callback URL sunucuya eklenmeli."},503,cors);
