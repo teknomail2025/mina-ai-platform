@@ -644,7 +644,7 @@ export default {
       if(statusTimer!==null)clearInterval(statusTimer);
       try{upstream.close(code===1000?1000:1011,reason.slice(0,100));}catch{}
       try{server.close(code,reason.slice(0,100));}catch{}
-      try{await internalRequest("/end",{ticket,reason:reason==="Günlük canlı ses kotası doldu."?"quota_exhausted":"ended"});}catch{}
+      try{await internalRequest("/end",{ticket,reason:reason==="Günlük canlı ses kotası doldu."?"quota_exhausted":reason.includes("süresi doldu")?"expired":"ended"});}catch{}
     };
     server.addEventListener("message",event=>{
       if(closed)return;
@@ -659,7 +659,7 @@ export default {
     upstream.addEventListener("close",()=>{void finish(1011,"Google canlı ses bağlantısı kapandı.");});
     server.addEventListener("error",()=>{void finish(1011,"Canlı ses bağlantı hatası.");});
     upstream.addEventListener("error",()=>{void finish(1011,"Google canlı ses bağlantı hatası.");});
-    statusTimer=setInterval(async()=>{
+    if(!closed)statusTimer=setInterval(async()=>{
       if(closed)return;
       try{
         const statusResponse=await internalRequest("/status?ticket="+encodeURIComponent(ticket));
