@@ -129,7 +129,7 @@ test("Live quota alarm catches up delayed executions and schedules from the orig
   Date.now = () => now;
   try {
     const startedAt = now;
-    const ticket = await initialize(session, "H".repeat(43), startedAt + 10 * MINUTE_MS);
+    const ticket = await initialize(session, "H".repeat(43), startedAt + 10 * 60_000);
     await session.fetch(request("/claim", "POST", { ticket }));
     now = startedAt + 125_000;
     await session.fetch(request("/status?ticket=" + ticket));
