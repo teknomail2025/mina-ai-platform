@@ -271,6 +271,17 @@ async function callGeminiVideoWithFallback(env, initialModel, payload, models=ge
   if(!response&&lastError)throw lastError;
   return {response,model:selectedModel};
 }
+function interactionOutputText(interaction){
+  if(typeof interaction?.output_text==="string"&&interaction.output_text.trim())return interaction.output_text.trim();
+  const steps=Array.isArray(interaction?.steps)?interaction.steps:[];
+  return steps
+    .filter(step=>step?.type==="model_output"&&Array.isArray(step.content))
+    .flatMap(step=>step.content)
+    .filter(block=>block?.type==="text"&&typeof block.text==="string")
+    .map(block=>block.text)
+    .join("")
+    .trim();
+}
 function geminiProviderFailure(status, operation="Gemini") {
   const label=String(operation||"Gemini");
   if(status===429)return label+": Google Gemini API kotası veya istek hız sınırı doldu (HTTP 429). Google AI Studio projesinin faturalandırma ve model kotalarını kontrol et.";
@@ -1359,7 +1370,7 @@ export default {
     const raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
     if(!upstream.ok){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,new Error("AI provider request failed: "+provider+" HTTP "+upstream.status+"; model="+model));return json({error:provider==="gemini"?geminiProviderFailure(upstream.status,body.video?"Video analizi":"Sohbet"):"Yapay zekâ sağlayıcısı isteği reddetti.",provider_status:upstream.status,requested_model:requestedModel,last_model:model},upstream.status===429?429:502,cors);}
     const parts=parsed?.candidates?.[0]?.content?.parts||[];
-    const answer=(body.video&&provider==="gemini"?(typeof parsed.output_text==="string"?parsed.output_text:""):provider==="gemini"?parts.map(p=>p.text||"").join(""):provider==="openai"?(parsed.choices?.[0]?.message?.content||""):(parsed.content||[]).map(p=>p.text||"").join("")).trim();
+    const answer=(body.video&&provider==="gemini"?interactionOutputText(parsed):provider==="gemini"?parts.map(p=>p.text||"").join(""):provider==="openai"?(parsed.choices?.[0]?.message?.content||""):(parsed.content||[]).map(p=>p.text||"").join("")).trim();
     if(!answer){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,new Error("AI provider returned an empty answer: "+provider+"; model="+model));return json({error:"Yapay zekâ sağlayıcısı boş yanıt döndürdü. Lütfen tekrar dene."},502,cors);}
     const sources=(parsed?.candidates?.[0]?.groundingMetadata?.groundingChunks||[]).map(x=>x.web).filter(x=>x?.uri).slice(0,8).map(x=>({title:x.title||x.uri,url:x.uri}));
     const candidate=parsed?.candidates?.[0];
