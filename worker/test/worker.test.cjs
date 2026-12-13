@@ -104,6 +104,11 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       }
       return new Response(JSON.stringify({ type: "file", name: "test.txt", path: "src/test.txt", sha: "file-test-sha", size: 5, content: "SGVsbG8=\n", html_url: "https://github.com/mina-test-user/demo/blob/main/src/test.txt" }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
+    if (target === "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1" || target === "https://api.openai.com/v1/models" || target === "https://api.anthropic.com/v1/models") {
+      providerRequests.push({ url: target, options });
+      if (fetchOverride) return fetchOverride(target, options);
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     if (target.includes(":generateContent")) {
       requestedModels.push(target);
       const payload = JSON.parse(options.body || "{}");
@@ -1555,6 +1560,66 @@ test("frontend exposes discipline appeal and admin review controls", () => {
   assert.match(frontendSource, /submitDisciplineAppeal/);
   assert.match(frontendSource, /approveDisciplineAppeal/);
   assert.match(frontendSource, /rejectDisciplineAppeal/);
+});
+
+test("admin provider connectivity check reports API reachability without leaking credentials", async () => {
+  const observed = [];
+  const { worker, providerRequests } = createWorker(async (target, options) => {
+    observed.push({ target, options });
+    if (target.includes("generativelanguage.googleapis.com")) return new Response(JSON.stringify({ models: [] }), { status: 200 });
+    if (target === "https://api.openai.com/v1/models") return new Response(JSON.stringify({ error: { message: "private auth detail" } }), { status: 401 });
+    return new Response(JSON.stringify({ error: { message: "private rate detail" } }), { status: 429 });
+  });
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/admin/system/providers/check", {
+    method: "POST",
+    token: login.data.token,
+    env: {
+      GEMINI_API_KEY: "private-gemini-secret",
+      OPENAI_API_KEY: "private-openai-secret",
+      ANTHROPIC_API_KEY: "private-anthropic-secret"
+    },
+    body: {}
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.checks.gemini.status, "reachable");
+  assert.equal(result.data.checks.openai.status, "auth_rejected");
+  assert.equal(result.data.checks.openai.httpStatus, 401);
+  assert.equal(result.data.checks.anthropic.status, "rate_limited");
+  assert.equal(result.data.checks.anthropic.httpStatus, 429);
+  assert.equal(observed.length, 3);
+  assert.ok(observed.every(item => item.options.method === "GET"));
+  assert.ok(observed.every(item => item.options.signal));
+  assert.equal(observed.find(item => item.target.includes("generativelanguage"))?.options.headers["x-goog-api-key"], "private-gemini-secret");
+  assert.equal(observed.find(item => item.target.includes("api.openai.com"))?.options.headers.Authorization, "Bearer private-openai-secret");
+  assert.equal(observed.find(item => item.target.includes("api.anthropic.com"))?.options.headers["x-api-key"], "private-anthropic-secret");
+  assert.doesNotMatch(JSON.stringify(result.data), /private-gemini-secret|private-openai-secret|private-anthropic-secret|private auth detail|private rate detail/);
+  assert.match(result.data.limitations, /üretimi/);
+  assert.equal(providerRequests.length, 3);
+});
+
+test("admin provider connectivity check skips providers without configured keys", async () => {
+  const { worker, providerRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/admin/system/providers/check", {
+    method: "POST",
+    token: login.data.token,
+    env: { GEMINI_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" },
+    body: {}
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.data.checks, {
+    gemini: { status: "not_configured", httpStatus: null },
+    openai: { status: "not_configured", httpStatus: null },
+    anthropic: { status: "not_configured", httpStatus: null }
+  });
+  assert.equal(providerRequests.length, 0);
 });
 
 test("Live WebSocket gateway rejects missing upgrades, invalid tickets, and foreign browser origins", async () => {
