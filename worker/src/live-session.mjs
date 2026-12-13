@@ -157,8 +157,12 @@ export class MinaLiveQuotaSession {
     if (session.active && body.refundInitial === true && session.billedMinutes === 1 && session.usageDay && this.env.MINA_DB) {
       await refundMinute(this.env.MINA_DB, session.userId, session.usageDay);
     }
+    if (session.active === true) {
+      session.reason = ["upstream_failed", "quota_exhausted", "expired", "proxy_disconnected"].includes(body.reason)
+        ? body.reason
+        : "ended";
+    }
     session.active = false;
-    session.reason = body.reason === "upstream_failed" ? "upstream_failed" : "ended";
     session.token = "";
     await this.state.storage.put(SESSION_KEY, session);
     await this.state.storage.deleteAlarm();
