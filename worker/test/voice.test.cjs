@@ -64,7 +64,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   const navigator = { mediaDevices: { getUserMedia: async constraints => { microphoneConstraints = constraints; return microphoneStream; } } };
   const context = {
     window, document, navigator, fetch, WebSocket: FakeWebSocket,
-    AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console,
+    AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console,
     btoa: value => Buffer.from(value, "binary").toString("base64"),
     atob: value => Buffer.from(value, "base64").toString("binary")
   };
@@ -94,11 +94,17 @@ test("voice moderation preserves every completed utterance and checks them in or
   const audioFrame = JSON.parse(socket.lastSent);
   assert.equal(audioFrame.realtimeInput.audio.mimeType, "audio/pcm;rate=16000");
   assert.ok(audioFrame.realtimeInput.audio.data);
+  const unmoderatedPcm = Buffer.from([1, 2, 3, 4]).toString("base64");
+  socket.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { data: unmoderatedPcm } }] } } }) });
+  assert.equal(playbackNodeCount, 0, "provider audio must remain buffered before the user transcript is moderated");
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "İlk " } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "konuşma" } } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Mina yanıtı" } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
   for (let i = 0; i < 20 && moderationRequests.length === 0; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(moderationRequests, ["İlk konuşma"]);
+  assert.deepEqual(completedVoiceTurns, [], "neither user nor assistant transcript may be exposed before moderation");
+  assert.equal(playbackNodeCount, 0, "buffered audio must not play while moderation is pending");
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "İkinci konuşma" } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
   await new Promise(resolve => setImmediate(resolve));
@@ -106,15 +112,19 @@ test("voice moderation preserves every completed utterance and checks them in or
   firstModerationResolve();
   for (let i = 0; i < 20 && moderationRequests.length < 2; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(moderationRequests, ["İlk konuşma", "İkinci konuşma"]);
-  assert.deepEqual(completedVoiceTurns, [["İlk konuşma", ""], ["İkinci konuşma", ""]]);
+  assert.deepEqual(completedVoiceTurns[0], ["İlk konuşma", "Mina yanıtı"], "transcripts are released only after moderation succeeds");
+  assert.equal(playbackNodeCount, 1, "buffered provider audio is released only after moderation succeeds");
+  assert.deepEqual(completedVoiceTurns, [["İlk konuşma", "Mina yanıtı"], ["İkinci konuşma", ""]]);
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yarım kalan yanıt" } } }) });
   const playbackBeforeInterrupt = playbackNodeCount;
   socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true, outputTranscription: { text: "İptal edilen parça" }, modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } }) });
   assert.equal(playbackNodeCount, playbackBeforeInterrupt, "audio chunks in an interruption frame must not start playback");
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Üçüncü konuşma" }, turnComplete: true } }) });
+  for (let i = 0; i < 20 && completedVoiceTurns.length < 3; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(completedVoiceTurns[2], ["Üçüncü konuşma", ""], "interrupted output must not be attached to the next user turn");
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yeni yanıt" } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
+  for (let i = 0; i < 20 && completedVoiceTurns.length < 4; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(completedVoiceTurns[3], ["", "Yeni yanıt"], "the next completed assistant turn must contain only its own transcript");
   assert.equal(completedVoiceTurns.some(turn => turn.includes("Yarım kalan yanıt") || turn.includes("İptal edilen parça")), false);
   const staleSocket = socket;
@@ -155,7 +165,7 @@ test("closing live voice while microphone permission is pending stops the late s
   const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: () => new Promise(resolve => { resolvePermission = resolve; }) } };
-  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
   vm.runInNewContext(source, context, { filename: "voice.js" });
   for (const handler of element("voiceModeBtn").handlers.click) handler();
   for (let i = 0; i < 20 && !resolvePermission; i++) await new Promise(resolve => setImmediate(resolve));
@@ -187,7 +197,7 @@ test("muting while microphone permission is pending disables the track when it a
   const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: () => new Promise(resolve => { resolvePermission = resolve; }) } };
-  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
   vm.runInNewContext(source, context, { filename: "voice.js" });
   for (const handler of element("voiceModeBtn").handlers.click) handler();
   for (let i = 0; i < 20 && !resolvePermission; i++) await new Promise(resolve => setImmediate(resolve));
@@ -214,6 +224,8 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   };
   let socket;
   let microphoneStopped = false;
+  let playbackNodeCount = 0;
+  const completedVoiceTurns = [];
   const track = { enabled: true, stop() { microphoneStopped = true; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   const fetch = async url => {
@@ -235,11 +247,13 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
     createGain() { return { gain: { value: 0 }, connect() {} }; }
+    createBuffer(channels, length) { return { duration: length / 24000, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() { playbackNodeCount++; return { connect() {}, start() {}, stop() {} }; }
   }
-  const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
+  const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, MINA_ADD_VOICE_TURN: (user, assistant) => completedVoiceTurns.push([user, assistant]), WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: async () => stream } };
-  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
   vm.runInNewContext(source, context, { filename: "voice.js" });
   for (const handler of element("voiceModeBtn").handlers.click) await handler();
   for (let i = 0; i < 20 && !socket; i++) await new Promise(resolve => setImmediate(resolve));
@@ -247,9 +261,13 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   socket.onopen();
   socket.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
   for (let i = 0; i < 20 && !element("liveVoiceStatus").textContent.includes("dinliyorum"); i++) await new Promise(resolve => setImmediate(resolve));
-  socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Test konuşması" }, turnComplete: true } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { data: Buffer.from([1, 2, 3, 4]).toString("base64") } }] } } }) });
+  assert.equal(playbackNodeCount, 0, "unmoderated provider audio must not play");
+  socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Test konuşması" }, outputTranscription: { text: "Mina yanıtı" }, turnComplete: true } }) });
   for (let i = 0; i < 30 && !microphoneStopped; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(microphoneStopped, true, "microphone must stop if the safety endpoint returns an error");
+  assert.equal(playbackNodeCount, 0, "restricted or unverified turns must never play buffered audio");
+  assert.deepEqual(completedVoiceTurns, [], "restricted or unverified transcripts must never reach conversation history");
   assert.equal(element("liveVoiceStatus").textContent, "Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.");
   assert.equal(element("liveVoice").hidden, false, "keep the panel visible so the user can read the safety error");
 });
@@ -300,7 +318,7 @@ test("a stale moderation response from a closed voice session cannot close its r
     tracks.push(track);
     return { getTracks: () => [track], getAudioTracks: () => [track] };
   } } };
-  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
   vm.runInNewContext(source, context, { filename: "voice.js" });
   const click = id => element(id).handlers.click.forEach(handler => handler());
   click("voiceModeBtn");
