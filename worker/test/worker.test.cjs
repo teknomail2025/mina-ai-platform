@@ -42,6 +42,10 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         headers: { "Content-Type": "application/json" }
       });
     }
+    if (target.includes("/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained")) {
+      if (fetchOverride) return fetchOverride(target, options);
+      return { status: 502, webSocket: null };
+    }
     if (target.includes("/v1beta/interactions")) {
       const payload = JSON.parse(options.body || "{}");
       interactionRequests.push({ url: target, headers: options.headers, payload });
@@ -1569,6 +1573,116 @@ test("Live WebSocket gateway rejects missing upgrades, invalid tickets, and fore
     headers: { Origin: "https://attacker.example", Upgrade: "websocket" }
   }), { ...env });
   assert.equal(foreignOrigin.status, 403);
+});
+
+test("Live Worker gateway proxies Gemini WebSocket frames and terminates immediately when quota expires", async () => {
+  class FakeSocket {
+    constructor() { this.listeners = new Map(); this.sent = []; this.peer = null; this.closed = false; }
+    accept(options) { this.accepted = true; this.acceptOptions = options; }
+    addEventListener(name, callback) {
+      const list = this.listeners.get(name) || [];
+      list.push(callback);
+      this.listeners.set(name, list);
+    }
+    emit(name, event = {}) {
+      for (const callback of this.listeners.get(name) || []) callback(event);
+    }
+    send(data) {
+      if (this.closed) throw new Error("socket closed");
+      this.sent.push(data);
+      this.peer?.emit("message", { data });
+    }
+    close(code = 1000, reason = "") {
+      if (this.closed) return;
+      this.closed = true;
+      this.closeInfo = { code, reason };
+      this.emit("close", this.closeInfo);
+      if (this.peer && !this.peer.closed) {
+        this.peer.closed = true;
+        this.peer.closeInfo = this.closeInfo;
+        this.peer.emit("close", this.closeInfo);
+      }
+    }
+  }
+  class FakeWebSocketPair {
+    constructor() {
+      const client = new FakeSocket();
+      const server = new FakeSocket();
+      client.peer = server;
+      server.peer = client;
+      this[0] = client;
+      this[1] = server;
+    }
+  }
+  const upstream = new FakeSocket();
+  const { worker, liveSessionStore } = createWorker((url, options) => {
+    assert.match(url, /BidiGenerateContentConstrained/);
+    assert.equal(options.headers.Upgrade, "websocket");
+    return { status: 101, webSocket: upstream };
+  });
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const issued = await call(worker, "/api/live-token", {
+    method: "POST",
+    token: login.data.token,
+    body: {}
+  });
+  assert.equal(issued.status, 200);
+  const ticket = issued.data.ticket;
+  const nativeResponse = global.Response;
+  const nativePair = global.WebSocketPair;
+  global.WebSocketPair = FakeWebSocketPair;
+  global.Response = class extends nativeResponse {
+    constructor(body, init = {}) {
+      if (init.status === 101 && init.webSocket) {
+        const response = new nativeResponse(null, { status: 200 });
+        Object.defineProperty(response, "status", { value: 101 });
+        Object.defineProperty(response, "webSocket", { value: init.webSocket });
+        return response;
+      }
+      return new nativeResponse(body, init);
+    }
+  };
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  let client;
+  try {
+    const response = await worker.fetch(new Request(
+      "https://mina-test.workers.dev/api/live-session?ticket=" + encodeURIComponent(ticket),
+      { headers: { Origin: env.ALLOWED_ORIGINS.split(",")[0], Upgrade: "websocket" } }
+    ), { ...env });
+    assert.equal(response.status, 101);
+    client = response.webSocket;
+    assert.equal(upstream.accepted, true);
+    assert.equal(upstream.acceptOptions.allowHalfOpen, true);
+
+    client.send("client-audio-frame");
+    for (let i = 0; i < 20 && upstream.sent.length === 0; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(upstream.sent, ["client-audio-frame"]);
+
+    let received = null;
+    client.addEventListener("message", event => { received = event.data; });
+    upstream.emit("message", { data: "gemini-audio-frame" });
+    assert.equal(received, "gemini-audio-frame");
+
+    const session = liveSessionStore.get(ticket);
+    session.active = false;
+    session.reason = "quota_exhausted";
+    now += 5001;
+    client.send("must-not-forward");
+    for (let i = 0; i < 30 && !client.closed; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(client.closed, true, "the client socket must close when the server-side quota lease expires");
+    assert.deepEqual(upstream.sent, ["client-audio-frame"], "frames after quota exhaustion must never reach Google");
+  } finally {
+    if (client && !client.closed) client.close(1000, "test cleanup");
+    Date.now = originalNow;
+    global.Response = nativeResponse;
+    if (nativePair === undefined) delete global.WebSocketPair;
+    else global.WebSocketPair = nativePair;
+  }
 });
 
 test("live voice token provider failures are recorded for self-healing", async () => {
