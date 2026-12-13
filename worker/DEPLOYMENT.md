@@ -40,16 +40,17 @@ Mina's GitHub workspace can list repositories accessible to the user token, read
 
 ## Self-healing safeguards
 
-Self-healing patch generation and isolated runner dispatch must remain disabled until the dedicated sandbox repository and its runner workflow have been independently created, secured, and tested. The `.github/workflows/mina-self-healing-runner.yml` file in this repository is a guarded reference template: its jobs refuse to run unless the workflow is installed in the exact `teknomail2025/mina-ai-platform-sandbox` repository.
+Self-healing patch generation and isolated runner dispatch must remain disabled until the main repository's workflow, repository permissions, and approval secrets have been reviewed and configured. The workflow is stored at `.github/workflows/mina-self-healing-runner.yml` in this repository and runs only when dispatched in the exact `teknomail2025/mina-ai-platform` repository.
 
-The code recognizes these optional Worker secrets/settings:
+The code recognizes these optional Worker settings/secrets:
 
-- `GITHUB_ACTIONS_TOKEN`
-- `SELF_HEALING_APPROVAL_SECRET` (at least 32 characters)
-- `SELF_HEALING_SANDBOX_REPOSITORY` (must exactly match `teknomail2025/mina-ai-platform-sandbox`)
+- `GITHUB_ACTIONS_TOKEN` (fine-grained token with Actions: write for this repository, used only to dispatch the workflow)
+- `SELF_HEALING_APPROVAL_SECRET` (at least 32 characters; same value as GitHub Actions secret `MINA_SELF_HEALING_APPROVAL_SECRET`)
+- `SELF_HEALING_RUNNER_REPOSITORY` (must exactly match `teknomail2025/mina-ai-platform`)
 - `SELF_HEALING_RUNNER_ENABLED` (keep unset or `false` until explicit security review and owner approval)
 
-Do not enable the runner as part of initial deployment. Patch execution is separately hard-disabled.
+The validation job runs on a disposable GitHub-hosted runner with read-only repository permissions and no application secrets. It verifies the short-lived HMAC approval, checks the pinned source commit, applies the allowlisted patch, runs tests and Wrangler dry-run, and uploads only the validated patch artifact. A separate job receives narrowly scoped contents/pull-request write permissions and creates a review-only PR; it does not execute generated source code. The workflow never merges or deploys repairs. Do not enable the runner as part of initial deployment. Patch execution and automatic code changes remain hard-disabled.
+
 
 ## Cloudflare resources
 
