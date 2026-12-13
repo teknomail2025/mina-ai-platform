@@ -26,9 +26,9 @@ async function ensureUsageSchema(db) {
   usageSchemaReady = true;
 }
 
-async function reserveMinute(db, userId, env) {
+async function reserveMinute(db, userId, env, billAt = Date.now()) {
   await ensureUsageSchema(db);
-  const day = usageDay();
+  const day = usageDay(billAt);
   const limit = dailyLimit(env);
   const now = Date.now();
   const row = await db.prepare(
@@ -194,27 +194,42 @@ export class MinaLiveQuotaSession {
       await this.state.storage.deleteAlarm();
       return;
     }
-    let quota;
-    try { quota = await reserveMinute(this.env.MINA_DB, session.userId, this.env); }
-    catch {
+    const startedAt = Number(session.startedAt);
+    if (!Number.isSafeInteger(startedAt) || startedAt <= 0) {
       session.active = false;
-      session.reason = "quota_unavailable";
+      session.reason = "invalid_session_clock";
       session.token = "";
       await this.state.storage.put(SESSION_KEY, session);
       await this.state.storage.deleteAlarm();
       return;
     }
-    if (!quota.allowed) {
-      session.active = false;
-      session.reason = "quota_exhausted";
-      session.token = "";
-      await this.state.storage.put(SESSION_KEY, session);
-      await this.state.storage.deleteAlarm();
-      return;
+    const requiredMinutes = Math.floor(Math.max(0, Date.now() - startedAt) / MINUTE_MS) + 1;
+    let billedMinutes = Number(session.billedMinutes) || 1;
+    while (billedMinutes < requiredMinutes) {
+      const minuteStartsAt = startedAt + billedMinutes * MINUTE_MS;
+      let quota;
+      try { quota = await reserveMinute(this.env.MINA_DB, session.userId, this.env, minuteStartsAt); }
+      catch {
+        session.active = false;
+        session.reason = "quota_unavailable";
+        session.token = "";
+        await this.state.storage.put(SESSION_KEY, session);
+        await this.state.storage.deleteAlarm();
+        return;
+      }
+      if (!quota.allowed) {
+        session.active = false;
+        session.reason = "quota_exhausted";
+        session.token = "";
+        await this.state.storage.put(SESSION_KEY, session);
+        await this.state.storage.deleteAlarm();
+        return;
+      }
+      billedMinutes += 1;
+      session.billedMinutes = billedMinutes;
+      session.usageDay = quota.day;
     }
-    session.billedMinutes = (Number(session.billedMinutes) || 0) + 1;
-    session.usageDay = quota.day;
     await this.state.storage.put(SESSION_KEY, session);
-    await this.state.storage.setAlarm(Math.min(Date.now() + MINUTE_MS, session.expiresAt));
+    await this.state.storage.setAlarm(Math.min(startedAt + billedMinutes * MINUTE_MS, session.expiresAt));
   }
 }
