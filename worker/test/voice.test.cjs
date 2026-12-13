@@ -222,6 +222,8 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   };
   let socket;
   let microphoneStopped = false;
+  let playbackNodeCount = 0;
+  const completedVoiceTurns = [];
   const track = { enabled: true, stop() { microphoneStopped = true; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   const fetch = async url => {
@@ -243,8 +245,10 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
     createGain() { return { gain: { value: 0 }, connect() {} }; }
+    createBuffer(channels, length) { return { duration: length / 24000, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() { playbackNodeCount++; return { connect() {}, start() {}, stop() {} }; }
   }
-  const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
+  const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, MINA_ADD_VOICE_TURN: (user, assistant) => completedVoiceTurns.push([user, assistant]), WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: async () => stream } };
   const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
@@ -255,9 +259,13 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   socket.onopen();
   socket.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
   for (let i = 0; i < 20 && !element("liveVoiceStatus").textContent.includes("dinliyorum"); i++) await new Promise(resolve => setImmediate(resolve));
-  socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Test konuşması" }, turnComplete: true } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { data: Buffer.from([1, 2, 3, 4]).toString("base64") } }] } } }) });
+  assert.equal(playbackNodeCount, 0, "unmoderated provider audio must not play");
+  socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Test konuşması" }, outputTranscription: { text: "Mina yanıtı" }, turnComplete: true } }) });
   for (let i = 0; i < 30 && !microphoneStopped; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(microphoneStopped, true, "microphone must stop if the safety endpoint returns an error");
+  assert.equal(playbackNodeCount, 0, "restricted or unverified turns must never play buffered audio");
+  assert.deepEqual(completedVoiceTurns, [], "restricted or unverified transcripts must never reach conversation history");
   assert.equal(element("liveVoiceStatus").textContent, "Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.");
   assert.equal(element("liveVoice").hidden, false, "keep the panel visible so the user can read the safety error");
 });
