@@ -122,6 +122,41 @@ test("Live quota alarm bills elapsed minutes and closes at the configured daily 
   }
 });
 
+test("Live quota alarm catches up delayed executions and schedules from the original session clock", async () => {
+  const { session, env, storage } = setup(5);
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  try {
+    const startedAt = now;
+    const ticket = await initialize(session, "H".repeat(43), startedAt + 10 * MINUTE_MS);
+    await session.fetch(request("/claim", "POST", { ticket }));
+    now = startedAt + 125_000;
+    await session.fetch(request("/status?ticket=" + ticket));
+    await session.alarm();
+
+    const state = await storage.get("live-session");
+    assert.equal(state.active, true);
+    assert.equal(state.billedMinutes, 3, "late alarms must bill every elapsed minute, not just one");
+    assert.equal(env.MINA_DB.used("admin"), 3);
+    assert.equal(storage.alarmAt, startedAt + 180_000, "the next alarm must stay aligned to the session clock");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("Concurrent Live ticket claims reserve only one initial minute", async () => {
+  const { session, env } = setup(5);
+  const ticket = await initialize(session, "I".repeat(43));
+  const results = await Promise.all([
+    session.fetch(request("/claim", "POST", { ticket })),
+    session.fetch(request("/claim", "POST", { ticket }))
+  ]);
+  const statuses = results.map(result => result.status).sort();
+  assert.deepEqual(statuses, [200, 410]);
+  assert.equal(env.MINA_DB.used("admin"), 1);
+});
+
 test("Live quota alarm stops charging when the Worker proxy heartbeat disappears", async () => {
   const { session, env, storage } = setup(5);
   const originalNow = Date.now;
