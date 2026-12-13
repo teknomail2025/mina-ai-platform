@@ -700,6 +700,29 @@ export default {
     return new Response(null,{status:101,webSocket:client});
   }
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  if(url.pathname==="/api/admin/system/providers/check"&&request.method==="POST"){
+    const specs={
+      gemini:{key:env.GEMINI_API_KEY,url:"https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",headers:()=>({"x-goog-api-key":env.GEMINI_API_KEY})},
+      openai:{key:env.OPENAI_API_KEY,url:"https://api.openai.com/v1/models",headers:()=>({"Authorization":"Bearer "+env.OPENAI_API_KEY})},
+      anthropic:{key:env.ANTHROPIC_API_KEY,url:"https://api.anthropic.com/v1/models",headers:()=>({"x-api-key":env.ANTHROPIC_API_KEY,"anthropic-version":"2023-06-01"})}
+    };
+    const checks={};
+    await Promise.all(Object.entries(specs).map(async([name,spec])=>{
+      if(!spec.key){checks[name]={status:"not_configured",httpStatus:null};return;}
+      try{
+        const response=await fetch(spec.url,{method:"GET",headers:spec.headers(),signal:AbortSignal.timeout(10_000)});
+        checks[name]={status:response.ok?"reachable":response.status===401||response.status===403?"auth_rejected":response.status===429?"rate_limited":"unavailable",httpStatus:response.status};
+      }catch(error){
+        checks[name]={status:error?.name==="TimeoutError"||error?.name==="AbortError"?"timeout":"unavailable",httpStatus:null};
+      }
+    }));
+    return json({
+      checks,
+      testedAt:new Date().toISOString(),
+      scope:"API kimlik doğrulaması ve model listeleme erişimi",
+      limitations:"Bu test model üretimi, görsel/video üretimi veya Gemini Live WebSocket oturumunu doğrulamaz."
+    },200,{...cors,"Cache-Control":"no-store"});
+  }
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
 
