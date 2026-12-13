@@ -182,7 +182,8 @@ function safeIncident(row) {
 
 export async function handleSelfHealingRequest(request, url, env, cors, json, readJsonLimited) {
   const path = url.pathname;
-  const route = path === "/api/admin/self-healing/status"
+  const route = path === "/api/admin/system/audit"
+    || path === "/api/admin/self-healing/status"
     || path === "/api/admin/self-healing/report"
     || path === "/api/admin/self-healing/incidents"
     || path === "/api/admin/self-healing/diagnose"
@@ -193,6 +194,103 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
 
   try {
     await ensureSelfHealingSchema(env.MINA_DB);
+    if (path === "/api/admin/system/audit" && request.method === "GET") {
+      let databaseReady = false;
+      try {
+        const probe = await env.MINA_DB.prepare("SELECT 1 AS ok").first();
+        databaseReady = Number(probe?.ok) === 1;
+      } catch {}
+      let fileStorageReady = false;
+      if (env.MINA_FILES && typeof env.MINA_FILES.list === "function") {
+        try {
+          await env.MINA_FILES.list({ limit: 1 });
+          fileStorageReady = true;
+        } catch {}
+      }
+      const adminAuth = {
+        usernameConfigured: typeof env.ADMIN_USERNAME === "string" && env.ADMIN_USERNAME.length > 0,
+        passwordReady: typeof env.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length >= 12,
+        sessionSecretReady: typeof env.SESSION_SECRET === "string" && env.SESSION_SECRET.length >= 32
+      };
+      adminAuth.ready = adminAuth.usernameConfigured && adminAuth.passwordReady && adminAuth.sessionSecretReady && databaseReady;
+      const githubConfigured = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_REDIRECT_URI);
+      let githubConnection = "unknown";
+      try {
+        const connection = await env.MINA_DB.prepare("SELECT user_id FROM mina_github_connections WHERE user_id = ?").bind(String(env.ADMIN_USERNAME || "admin")).first();
+        githubConnection = connection ? "connected" : "not_connected";
+      } catch {}
+      const providers = {
+        gemini: { configured: !!env.GEMINI_API_KEY, connectivity: "not_tested" },
+        openai: { configured: !!env.OPENAI_API_KEY, connectivity: "not_tested" },
+        anthropic: { configured: !!env.ANTHROPIC_API_KEY, connectivity: "not_tested" }
+      };
+      const readLimit = (key, fallback) => {
+        const raw = env[key];
+        if (raw === undefined || raw === null || String(raw).trim() === "") return { value: fallback, source: "default" };
+        const value = Number(raw);
+        return Number.isSafeInteger(value) && value >= 1 && value <= 10000
+          ? { value, source: "configured" }
+          : { value: fallback, source: "invalid_defaulted" };
+      };
+      const limits = {
+        chat: readLimit("CHAT_DAILY_LIMIT", 100),
+        imageGeneration: readLimit("IMAGE_GENERATION_DAILY_LIMIT", 10),
+        imageAnalysis: readLimit("IMAGE_ANALYSIS_DAILY_LIMIT", 30),
+        liveMinutes: readLimit("LIVE_MINUTES_DAILY_LIMIT", 30),
+        videoAnalysis: readLimit("VIDEO_ANALYSIS_DAILY_LIMIT", 10)
+      };
+      const runnerWorkflow = await checkSelfHealingRunnerWorkflow(env);
+      const approvalSecretReady = typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32;
+      const runnerReady = runnerWorkflow.active && isSelfHealingRunnerConfigured(env) && approvalSecretReady;
+      const checks = {
+        database: { status: databaseReady ? "ready" : "unavailable" },
+        fileStorage: { status: fileStorageReady ? "ready" : env.MINA_FILES ? "unavailable" : "not_configured" },
+        adminAuth: { status: adminAuth.ready ? "ready" : "incomplete", ...adminAuth },
+        providers,
+        github: {
+          status: !githubConfigured ? "not_configured" : githubConnection === "connected" ? "connected" : "configured_not_connected",
+          appConfigured: githubConfigured,
+          connection: githubConnection
+        },
+        selfHealing: {
+          status: runnerReady ? "ready" : runnerWorkflow.state,
+          incidentCapture: databaseReady,
+          aiDiagnosisConfigured: !!env.GEMINI_API_KEY,
+          runnerWorkflowState: runnerWorkflow.state,
+          approvalSecretReady,
+          patchExecution: false,
+          automaticCodeChanges: false,
+          approvalRequired: true
+        }
+      };
+      const warnings = [];
+      if (!databaseReady) warnings.push("D1 veritabanı erişilemiyor.");
+      if (!fileStorageReady) warnings.push(env.MINA_FILES ? "R2 deposuna erişilemiyor." : "R2 deposu yapılandırılmamış.");
+      if (!adminAuth.ready) warnings.push("Yönetici oturum güvenliği eksik yapılandırılmış.");
+      if (!providers.gemini.configured) warnings.push("Gemini API anahtarı eksik.");
+      if (!providers.openai.configured) warnings.push("OpenAI API anahtarı yapılandırılmamış.");
+      if (!providers.anthropic.configured) warnings.push("Anthropic API anahtarı yapılandırılmamış.");
+      if (!githubConfigured) warnings.push("GitHub App entegrasyonu yapılandırılmamış.");
+      if (!runnerReady) warnings.push("Kendi kendini onarma izole runner'ı hazır değil: " + runnerWorkflow.state + ".");
+      if (Object.values(limits).some(item => item.source === "invalid_defaulted")) warnings.push("Geçersiz günlük kota ayarı bulundu; varsayılan değer kullanılıyor.");
+      return json({
+        auditedAt: Date.now(),
+        overall: !databaseReady || !adminAuth.ready ? "critical" : warnings.length ? "needs_attention" : "configuration_ready",
+        checks,
+        models: {
+          chat: env.GEMINI_MODEL || "gemini-3.8-flash",
+          advanced: env.GEMINI_COMPLEX_MODEL || env.GEMINI_MODEL || "gemini-3.8-flash",
+          fallback: env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite",
+          secondaryFallback: env.GEMINI_SECONDARY_FALLBACK_MODEL || "gemini-3.1-flash-lite",
+          image: env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-2.1",
+          live: env.GEMINI_LIVE_MODEL || "gemini-3.8-live"
+        },
+        limits,
+        providerConnectivityTested: false,
+        warnings
+      }, 200, { ...cors, "Cache-Control": "no-store" });
+    }
+
     if (path === "/api/admin/self-healing/status" && request.method === "GET") {
       const runnerWorkflow = await checkSelfHealingRunnerWorkflow(env);
       const approvalReady = typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32;
