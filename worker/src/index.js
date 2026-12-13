@@ -1099,13 +1099,7 @@ export default {
     return json({ok:false,violation:true,restricted:true,violation_count:result.count,restriction_minutes:result.minutes,restricted_until:result.restrictedUntil,error:"Saygısız iletişim nedeniyle "+result.minutes+" dakika sesli ve yazılı sohbet kısıtlaması uygulandı."},429,cors);
   }
   if(url.pathname==="/api/live-minute"&&request.method==="POST"){
-    if(!env.MINA_DB)return json({error:"Canlı ses kotası için D1 veritabanı bağlantısı gerekli."},503,cors);
-    const userId=String(env.ADMIN_USERNAME||"admin");
-    try{
-      const quota=await reserveDailyUsage(env.MINA_DB,userId,"live_minutes",env);
-      if(!quota.allowed)return json({error:"Günlük "+quota.limit+" dakikalık canlı ses limitin doldu. Yarın tekrar deneyebilirsin.",quota:{used:quota.used,limit:quota.limit,remaining:0}},429,cors);
-      return json({ok:true,usedMinutes:quota.used,remainingMinutes:quota.remaining,limitMinutes:quota.limit,day:quota.day},200,{...cors,"Cache-Control":"no-store"});
-    }catch(error){return json({error:"Canlı ses kullanım kotası kontrol edilemedi."},503,cors);}
+    return json({error:"Eski dakika bildirim uç noktası kapatıldı. Canlı ses kotası sunucu tarafındaki WebSocket oturumundan otomatik hesaplanır."},410,cors);
   }
   if(url.pathname==="/api/live-token"&&request.method==="POST"){
     const liveContextBody=request.body?await readJsonLimited(request,120_000):{value:{}};
