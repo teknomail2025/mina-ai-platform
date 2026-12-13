@@ -143,7 +143,11 @@ function fakeIncident(overrides = {}) {
   };
 }
 
-test("status endpoint reports configured capabilities without exposing secrets", async () => {
+test("status endpoint reports configured capabilities without exposing secrets", async t => {
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.equal(String(url), "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml");
+    return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
   const db = new MemoryD1();
   const response = await callHandler({
     db,
@@ -162,6 +166,8 @@ test("status endpoint reports configured capabilities without exposing secrets",
   assert.equal(data.aiDiagnosis, true);
   assert.equal(data.patchGeneration, true);
   assert.equal(data.isolatedTestRunner, true);
+  assert.equal(data.runnerWorkflowEnabled, true);
+  assert.equal(data.runnerWorkflowState, "active");
   assert.equal(data.approvalRequired, true);
   assert.equal(data.patchExecution, false);
   assert.equal(data.automaticCodeChanges, false);
