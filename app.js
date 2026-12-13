@@ -1158,10 +1158,11 @@
         const response=await fetch(API_BASE+"/api/admin/system/audit",{cache:"no-store"});
         const data=await response.json().catch(()=>({}));
         if(!response.ok)throw new Error(data.error||"Sistem denetimi tamamlanamadı.");
-        const labels={ready:"Hazır",unavailable:"Erişilemiyor",configured:"Anahtar tanımlı · erişim testi yapılmadı",not_configured:"Yapılandırılmamış",incomplete:"Eksik yapılandırma",configured_not_connected:"Ayarlı, GitHub hesabı bağlı değil",connection_unknown:"GitHub bağlantı durumu doğrulanamadı",connected:"Bağlı",not_tested:"API bağlantısı henüz test edilmedi",active:"Etkin",server_metered:"Sunucu tarafından denetleniyor",disabled:"Devre dışı",missing:"Bulunamadı",outdated:"Eski sürüm",access_denied:"Erişim reddedildi"};
+        const labels={ready:"Hazır",unavailable:"Erişilemiyor",configured:"Anahtar tanımlı · erişim testi yapılmadı",not_configured:"Yapılandırılmamış",incomplete:"Eksik yapılandırma",configured_not_connected:"Ayarlı, GitHub hesabı bağlı değil",connection_unknown:"GitHub bağlantı durumu doğrulanamadı",connected:"Bağlı",not_tested:"API bağlantısı henüz test edilmedi",active:"Etkin",server_metered:"Sunucu tarafından denetleniyor",binding_configured:"Bağlı · model çağrısı yapılmadı",disabled:"Devre dışı",missing:"Bulunamadı",outdated:"Eski sürüm",access_denied:"Erişim reddedildi"};
         const rows=[
           ["D1 veritabanı",data.checks?.database?.status],
           ["Canlı ses kotası",data.checks?.liveVoice?.status],
+          ["Ücretsiz görsel yedeği",data.checks?.imageGenerationFallback?.status],
           ["R2 dosya deposu",data.checks?.fileStorage?.status],
           ["Yönetici oturumu",data.checks?.adminAuth?.status],
           ["Gemini",data.checks?.providers?.gemini?.configured?"configured":"not_configured"],
@@ -1187,7 +1188,7 @@
         const data=await response.json().catch(()=>({}));
         if(!response.ok)throw new Error(data.error||"Sağlayıcı bağlantı testi başarısız.");
         const labels={reachable:"Erişilebilir",not_configured:"Yapılandırılmamış",auth_rejected:"Kimlik doğrulama reddedildi",rate_limited:"İstek sınırına ulaşıldı",timeout:"Zaman aşımı",unavailable:"Erişilemiyor"};
-        const names={gemini:"Google Gemini",openai:"OpenAI",anthropic:"Anthropic Claude"};
+        const names={gemini:"Google Gemini",openai:"OpenAI",anthropic:"Anthropic Claude",cloudflareWorkersAi:"Cloudflare Workers AI"};
         const lines=Object.entries(names).map(([key,name])=>name+": "+(labels[data.checks?.[key]?.status]||"Bilinmiyor")+(data.checks?.[key]?.httpStatus?" (HTTP "+data.checks[key].httpStatus+")":""));
         lines.push(data.limitations||"Bu test gerçek model üretimini doğrulamaz.");
         summary.textContent=lines.join("\n");
