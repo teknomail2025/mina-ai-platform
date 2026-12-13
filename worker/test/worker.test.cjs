@@ -9,7 +9,7 @@ const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.j
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
-  .replace(/^export \\{ MinaLiveQuotaSession \\} from "\\.\\/live-session\\.mjs";\\s*/m, "")
+  .replace(/^export \{ MinaLiveQuotaSession \} from "\.\/live-session\.mjs";\s*/m, "")
   .replace("export default {", "return {");
 
 const env = {
@@ -1599,7 +1599,8 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.equal(login.status, 200);
   const result = await call(worker, "/api/live-token", { token: login.data.token, method: "POST" });
   assert.equal(result.status, 200);
-  assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);\n  assert.equal(result.data.token, undefined, "Google ephemeral tokens must never be exposed to browsers or mobile clients");
+  assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);
+  assert.equal(result.data.token, undefined, "Google ephemeral tokens must never be exposed to browsers or mobile clients");
   assert.equal(result.data.model, "models/gemini-3.8-live");
   assert.equal(liveTokenRequests.length, 1);
   assert.equal(liveTokenRequests[0].headers["x-goog-api-key"], env.GEMINI_API_KEY);
@@ -2323,7 +2324,8 @@ test("live voice token is administrator-only and issues a one-use short-lived to
     body: {}
   });
   assert.equal(result.status, 200);
-  assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);\n  assert.equal(result.data.token, undefined, "Google ephemeral tokens must remain server-side");
+  assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);
+  assert.equal(result.data.token, undefined, "Google ephemeral tokens must remain server-side");
   assert.equal(result.data.model, "models/gemini-3.8-live");
   assert.equal(liveTokenRequests.length, 1);
   const payload = liveTokenRequests[0].payload;
