@@ -94,11 +94,17 @@ test("voice moderation preserves every completed utterance and checks them in or
   const audioFrame = JSON.parse(socket.lastSent);
   assert.equal(audioFrame.realtimeInput.audio.mimeType, "audio/pcm;rate=16000");
   assert.ok(audioFrame.realtimeInput.audio.data);
+  const unmoderatedPcm = Buffer.from([1, 2, 3, 4]).toString("base64");
+  socket.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { data: unmoderatedPcm } }] } } }) });
+  assert.equal(playbackNodeCount, 0, "provider audio must remain buffered before the user transcript is moderated");
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "İlk " } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "konuşma" } } }) });
+  socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Mina yanıtı" } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
   for (let i = 0; i < 20 && moderationRequests.length === 0; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(moderationRequests, ["İlk konuşma"]);
+  assert.deepEqual(completedVoiceTurns, [], "neither user nor assistant transcript may be exposed before moderation");
+  assert.equal(playbackNodeCount, 0, "buffered audio must not play while moderation is pending");
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "İkinci konuşma" } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
   await new Promise(resolve => setImmediate(resolve));
@@ -106,6 +112,8 @@ test("voice moderation preserves every completed utterance and checks them in or
   firstModerationResolve();
   for (let i = 0; i < 20 && moderationRequests.length < 2; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(moderationRequests, ["İlk konuşma", "İkinci konuşma"]);
+  assert.deepEqual(completedVoiceTurns[0], ["İlk konuşma", "Mina yanıtı"], "transcripts are released only after moderation succeeds");
+  assert.equal(playbackNodeCount, 1, "buffered provider audio is released only after moderation succeeds");
   assert.deepEqual(completedVoiceTurns, [["İlk konuşma", ""], ["İkinci konuşma", ""]]);
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yarım kalan yanıt" } } }) });
   const playbackBeforeInterrupt = playbackNodeCount;
