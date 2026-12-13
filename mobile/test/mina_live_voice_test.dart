@@ -16,7 +16,7 @@ void main() {
         expect(body['messages'], [
           {'role': 'user', 'content': 'Önceki mesaj'},
         ]);
-        return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+        return _json({'ticket': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'model': 'models/gemini-live'});
       }
       if (request.url.path == '/api/live-minute') {
         return _json({'consumed': true});
@@ -48,7 +48,7 @@ void main() {
       {'role': 'user', 'content': 'Önceki mesaj'},
     ]);
     expect(controller.isConnecting, isTrue);
-    expect(connector.uri?.queryParameters['access_token'], 'temporary-live-token');
+    expect(connector.uri?.queryParameters['ticket'], 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
     final setup = jsonDecode(socket.sent.single) as Map;
     expect(setup['setup']['model'], 'models/gemini-live');
     expect(setup['setup']['generationConfig']['responseModalities'], ['AUDIO']);
@@ -104,7 +104,7 @@ void main() {
 
   test('Live Voice mute pauses microphone capture and unmute resumes it', () async {
     final httpClient = _FakeHttpClient((request) {
-      if (request.url.path == '/api/live-token') return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      if (request.url.path == '/api/live-token') return _json({'ticket': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'model': 'models/gemini-live'});
       if (request.url.path == '/api/live-minute') return _json({'consumed': true});
       throw StateError('Unexpected route: ${request.url.path}');
     });
@@ -140,7 +140,7 @@ void main() {
 
   test('Live Voice stops if captured speech cannot be transcribed for moderation', () async {
     final httpClient = _FakeHttpClient((request) {
-      if (request.url.path == '/api/live-token') return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      if (request.url.path == '/api/live-token') return _json({'ticket': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'model': 'models/gemini-live'});
       if (request.url.path == '/api/live-minute') return _json({'consumed': true});
       throw StateError('Unexpected route: ${request.url.path}');
     });
@@ -175,7 +175,7 @@ void main() {
   test('Live voice fails closed when transcript moderation is unavailable', () async {
     final httpClient = _FakeHttpClient((request) {
       if (request.url.path == '/api/live-token') {
-        return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+        return _json({'ticket': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'model': 'models/gemini-live'});
       }
       if (request.url.path == '/api/live-minute') return _json({'consumed': true});
       if (request.url.path == '/api/discipline/voice-check') {
@@ -247,7 +247,7 @@ void main() {
 
   test('interrupted Live Voice frames clear queued audio and never replay stale chunks', () async {
     final httpClient = _FakeHttpClient((request) {
-      if (request.url.path == '/api/live-token') return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      if (request.url.path == '/api/live-token') return _json({'ticket': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'model': 'models/gemini-live'});
       if (request.url.path == '/api/live-minute') return _json({'consumed': true});
       throw StateError('Unexpected route: ${request.url.path}');
     });
@@ -289,7 +289,7 @@ void main() {
   });
   test('Live voice never plays buffered audio when moderation restricts the transcript', () async {
     final httpClient = _FakeHttpClient((request) {
-      if (request.url.path == '/api/live-token') return _json({'token': 'temporary-live-token', 'model': 'models/gemini-live'});
+      if (request.url.path == '/api/live-token') return _json({'ticket': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'model': 'models/gemini-live'});
       if (request.url.path == '/api/live-minute') return _json({'consumed': true});
       if (request.url.path == '/api/discipline/voice-check') return _json({'restricted': true, 'error': 'Sesli iletişim kısıtlandı.'}, status: 429);
       throw StateError('Unexpected route: ${request.url.path}');
