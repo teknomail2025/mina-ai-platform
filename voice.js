@@ -81,6 +81,31 @@
     if(error?.name==="NotReadableError")return "Mikrofon başka bir uygulama tarafından kullanılıyor veya açılamıyor.";
     return error?.message||"Sesli sohbet başlatılamadı.";
   }
+  function pcmToBase64(float32, inputRate) {
+    const ratio=inputRate/16000, length=Math.floor(float32.length/ratio), pcm=new Int16Array(length);
+    for(let i=0;i<length;i++){const sample=float32[Math.floor(i*ratio)]||0;pcm[i]=Math.max(-1,Math.min(1,sample))*32767;}
+    const bytes=new Uint8Array(pcm.buffer); let binary="";
+    for(let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+0x8000,bytes.length)));
+    return btoa(binary);
+  }
+  function stopPlayback(){ playing.forEach(p=>{try{p.stop();}catch{}});playing=[];nextPlayTime=0; }
+  function playPcm(base64,currentSessionId) {
+    if(currentSessionId!==sessionId||!audioContext)return;
+    const playbackContext=audioContext;
+    const binary=atob(base64), pcm=new Int16Array(binary.length/2);
+    for(let i=0;i<pcm.length;i++) pcm[i]=(binary.charCodeAt(i*2)&255)|(binary.charCodeAt(i*2+1)<<8);
+    const buffer=playbackContext.createBuffer(1,pcm.length,24000), channel=buffer.getChannelData(0);
+    for(let i=0;i<pcm.length;i++) channel[i]=pcm[i]/32768;
+    const node=playbackContext.createBufferSource();node.buffer=buffer;node.connect(playbackContext.destination);
+    const start=Math.max(playbackContext.currentTime+0.03,nextPlayTime);node.start(start);nextPlayTime=start+buffer.duration;
+    playing.push(node);node.onended=()=>{playing=playing.filter(x=>x!==node);if(currentSessionId===sessionId&&!playing.length&&active)setStatus("Seni dinliyorum…","listening");};
+    setStatus("Mina konuşuyor…","speaking");
+  }
+  async function failVoice(message,currentSessionId) {
+    if(currentSessionId!==sessionId)return;
+    setStatus(message,"error");
+    await cleanup(false,currentSessionId);
+  }
   async function start() {
     if(active||connecting)return;
     lastUnexpectedCloseCode=0;
