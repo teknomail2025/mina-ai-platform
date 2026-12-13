@@ -52,14 +52,14 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
     }
     if (target.includes("api.openai.com/v1/chat/completions")) {
       const payload = JSON.parse(options.body || "{}");
-      providerRequests.push({ provider: "openai", url: target, headers: options.headers, payload });
+      providerRequests.push({ provider: "openai", url: target, headers: options.headers, payload, signal: options.signal });
       return new Response(JSON.stringify({ choices: [{ message: { content: "OpenAI test yanıtı" } }] }), {
         status: 200, headers: { "Content-Type": "application/json" }
       });
     }
     if (target.includes("api.anthropic.com/v1/messages")) {
       const payload = JSON.parse(options.body || "{}");
-      providerRequests.push({ provider: "anthropic", url: target, headers: options.headers, payload });
+      providerRequests.push({ provider: "anthropic", url: target, headers: options.headers, payload, signal: options.signal });
       return new Response(JSON.stringify({ content: [{ type: "text", text: "Anthropic test yanıtı" }] }), {
         status: 200, headers: { "Content-Type": "application/json" }
       });
@@ -1815,6 +1815,31 @@ test("all configured chat providers receive Mina role, language, and durable mem
     assert.match(system, /Kullanıcı kalıcı yanıt dili tercihini İngilizce olarak seçti/, provider);
     assert.match(system, /Baba ile Mina Türkçe konuşmalı ve değişiklikleri test etmelidir/, provider);
     assert.match(request.payload.messages?.[1]?.content || request.payload.messages?.[0]?.content || "", /Explain the current Mina project\./, provider);
+  }
+});
+
+test("OpenAI and Anthropic apply task-aware model routing and bounded request timeouts", async () => {
+  for (const provider of ["openai", "anthropic"]) {
+    const { worker, providerRequests } = createWorker();
+    const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+    const coding = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: { [provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]: "provider-test-key" },
+      body: { provider, messages: [{ role: "user", content: "Bu JavaScript fonksiyonundaki bug hatasını düzelt ve kodu refactor et." }] }
+    });
+    assert.equal(coding.status, 200, provider);
+    assert.equal(providerRequests[0].payload.model, provider === "openai" ? "gpt-4.1" : "claude-sonnet-4-5", provider);
+    assert.ok(providerRequests[0].signal instanceof AbortSignal, provider + " request must have an AbortSignal timeout");
+    assert.equal(providerRequests[0].signal.aborted, false, provider);
+
+    const fast = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: { [provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]: "provider-test-key" },
+      body: { provider, model: "fast", messages: [{ role: "user", content: "Bu JavaScript fonksiyonundaki bug hatasını düzelt." }] }
+    });
+    assert.equal(fast.status, 200, provider);
+    assert.equal(providerRequests[1].payload.model, provider === "openai" ? "gpt-4.1-mini" : "claude-haiku-4-5", provider);
+    assert.ok(providerRequests[1].signal instanceof AbortSignal, provider);
   }
 });
 
