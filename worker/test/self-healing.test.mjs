@@ -193,5 +193,4 @@ test("self-healing runner is hard-bound to the main repository", () => {
   assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform" }), true);
   assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_RUNNER_REPOSITORY: "attacker/other" }), false);
   assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "false", SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform" }), false);
-  assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform" }), true);
 });
