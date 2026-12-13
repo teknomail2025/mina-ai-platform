@@ -1098,7 +1098,18 @@
         $("selfHealingCaptureStatus").textContent=system.incidentCapture?"Etkin":"Kapalı";
         $("selfHealingAiStatus").textContent=system.aiDiagnosis?"Etkin":"API anahtarı eksik";
         selfHealingRunnerReady=system.patchGeneration===true&&system.isolatedTestRunner===true;
-        $("selfHealingPatchStatus").textContent=selfHealingRunnerReady?"Hazır · kod değişikliği yine kapalı":"Kapalı · GitHub Actions yapılandırması gerekli";
+        const runnerStateLabels={
+          disabled:"Onarım runner'ı henüz etkinleştirilmedi",
+          token_missing:"GITHUB_ACTIONS_TOKEN eksik",
+          approval_secret_missing:"SELF_HEALING_APPROVAL_SECRET eksik veya kısa",
+          missing:"GitHub Actions iş akışı ana depoda bulunamadı",
+          inactive:"GitHub Actions iş akışı devre dışı",
+          access_denied:"GitHub Actions erişimi reddedildi",
+          mismatch:"GitHub Actions iş akışı yolu doğrulanamadı",
+          unavailable:"GitHub Actions durumu kontrol edilemedi",
+          active:"Hazır · kod değişikliği yine kapalı"
+        };
+        $("selfHealingPatchStatus").textContent=selfHealingRunnerReady?runnerStateLabels.active:(!system.aiDiagnosis?"GEMINI_API_KEY eksik":(runnerStateLabels[system.runnerWorkflowState]||"GitHub Actions ayarları doğrulanamadı"));
         const incidentSelect=$("selfHealingIncidentSelect");
         const selectedIncident=incidentSelect.value;
         incidentSelect.replaceChildren(new Option("Bir hata kaydı seç…",""));
