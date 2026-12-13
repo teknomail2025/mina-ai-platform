@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, parsePatchOutput, createRunnerApprovalSignature, isSandboxRunnerConfigured } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, parsePatchOutput, createRunnerApprovalSignature, isSelfHealingRunnerConfigured } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -88,8 +88,8 @@ test("isolated repair workflow tests without secrets and creates only a review p
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
   const validator = fs.readFileSync(new URL("../scripts/validate_self_healing_patch.py", import.meta.url), "utf8");
   assert.match(workflow, /workflow_dispatch:/);
-  assert.match(workflow, /if: github\.repository == 'teknomail2025\/mina-ai-platform-sandbox'/);
-  assert.equal((workflow.match(/if: github\.repository == 'teknomail2025\/mina-ai-platform-sandbox'/g) || []).length, 2, "both self-healing jobs must be sandbox-only");
+  assert.match(workflow, /if: github\.repository == 'teknomail2025\/mina-ai-platform-main repository'/);
+  assert.equal((workflow.match(/if: github\.repository == 'teknomail2025\/mina-ai-platform-main repository'/g) || []).length, 2, "both self-healing jobs must be main-repository-only");
   assert.match(workflow, /validate-and-test:[\s\S]*?permissions:\s*contents: read/);
   assert.match(workflow, /create-review-pull-request:[\s\S]*?permissions:\s*contents: write\s*pull-requests: write/);
   assert.ok(workflow.includes("node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)"));
@@ -172,7 +172,7 @@ test("repair UI keeps patch generation disabled until the runner and approved pr
 test("patch generation remains disabled until the trusted GitHub runner is explicitly enabled", async () => {
   const fs = await import("node:fs");
   const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
-  assert.match(worker, /SELF_HEALING_SANDBOX_REPOSITORY === SANDBOX_RUNNER_REPOSITORY/);
+  assert.match(worker, /SELF_HEALING_RUNNER_REPOSITORY === SANDBOX_RUNNER_REPOSITORY/);
   assert.match(worker, /SELF_HEALING_RUNNER_ENABLED === "true"/);
 });
 
@@ -188,10 +188,10 @@ test("runner approval signature binds proposal, source, exact patch and expires 
 
 
 
-test("self-healing runner is hard-bound to the dedicated sandbox repository", () => {
-  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true" }), false);
-  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform" }), false);
-  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_REPOSITORY: "attacker/other" }), false);
-  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "false", SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox" }), false);
-  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox" }), true);
+test("self-healing runner is hard-bound to the dedicated main repository repository", () => {
+  assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true" }), false);
+  assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform" }), false);
+  assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_RUNNER_REPOSITORY: "attacker/other" }), false);
+  assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "false", SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform" }), false);
+  assert.equal(isSelfHealingRunnerConfigured({ SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform" }), true);
 });
