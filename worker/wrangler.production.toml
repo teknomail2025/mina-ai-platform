@@ -31,7 +31,19 @@ bucket_name = "mina-temporary-files"
 [triggers]
 crons = ["*/15 * * * *"]
 
+[[durable_objects.bindings]]
+name = "MINA_LIVE_SESSIONS"
+class_name = "MinaLiveQuotaSession"
+
+[[migrations]]
+tag = "v1-live-quota"
+new_sqlite_classes = ["MinaLiveQuotaSession"]
+
 [previews]
+
+[[previews.durable_objects.bindings]]
+name = "MINA_LIVE_SESSIONS"
+class_name = "MinaLiveQuotaSession"
 
 [previews.vars]
 ALLOWED_ORIGINS = "https://teknomail2025.github.io,http://localhost:8000,http://127.0.0.1:8000"
