@@ -952,17 +952,13 @@ test("image analysis enforces its configured daily request limit", async () => {
   assert.equal(requestedModels.length,30);
 });
 
-test("Live voice enforces its configured server-counted minute limit", async () => {
-  const { worker }=createWorker();
-  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
-  for(let minute=0;minute<30;minute++){
-    const result=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
-    assert.equal(result.status,200);
-    assert.equal(result.data.usedMinutes,minute+1);
-  }
-  const blocked=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
-  assert.equal(blocked.status,429);
-  assert.equal(blocked.data.quota.remaining,0);
+test("legacy client-reported Live minute endpoint is disabled and cannot consume quota", async () => {
+  const { worker, usageStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/live-minute", { method: "POST", token: login.data.token, body: {} });
+  assert.equal(result.status, 410);
+  assert.match(result.data.error, /sunucu tarafındaki WebSocket oturumundan otomatik hesaplanır/);
+  assert.equal(usageStore.size, 0);
 });
 
 test("daily 100 MB file quota is enforced at R2 upload time", async () => {
@@ -1861,16 +1857,10 @@ test("Live voice quota errors use the configured minute limit instead of a hard-
     body: { username: "Argion", password: env.ADMIN_PASSWORD }
   });
   const config = { LIVE_MINUTES_DAILY_LIMIT: "1" };
-  const firstMinute = await call(worker, "/api/live-minute", {
-    method: "POST", token: login.data.token, env: config, body: {}
-  });
-  assert.equal(firstMinute.status, 200);
-  const blockedMinute = await call(worker, "/api/live-minute", {
-    method: "POST", token: login.data.token, env: config, body: {}
-  });
-  assert.equal(blockedMinute.status, 429);
-  assert.match(blockedMinute.data.error, /1 dakikalık/);
-  assert.doesNotMatch(blockedMinute.data.error, /10 dakikalık/);
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const { usageStore, usageKey } = createWorker();
+  const quotaFixture = usageKey("Argion", "live_minutes", day);
+  usageStore.set(quotaFixture, { used: 1 });
   const blockedToken = await call(worker, "/api/live-token", {
     method: "POST", token: login.data.token, env: config, body: {}
   });
@@ -2631,20 +2621,14 @@ test("browser voice handoff exports only the latest eight short text messages", 
   assert.match(voiceSource, /body:JSON\.stringify\(\{messages:liveContext\}\)/);
 });
 
-test("live voice token is not issued after the daily live-minute quota is exhausted", async () => {
-  const { worker, liveTokenRequests } = createWorker();
+test("live voice token is not issued after the Durable Object daily quota is exhausted", async () => {
+  const { worker, liveTokenRequests, usageStore, usageKey } = createWorker();
   const login = await call(worker, "/api/auth/login", {
     method: "POST",
     body: { username: "Argion", password: env.ADMIN_PASSWORD }
   });
-  for (let minute = 0; minute < 30; minute++) {
-    const result = await call(worker, "/api/live-minute", {
-      method: "POST",
-      token: login.data.token,
-      body: {}
-    });
-    assert.equal(result.status, 200);
-  }
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  usageStore.set(usageKey("Argion", "live_minutes", day), { used: 30 });
   const blocked = await call(worker, "/api/live-token", {
     method: "POST",
     token: login.data.token,
