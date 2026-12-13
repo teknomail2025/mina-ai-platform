@@ -1,4 +1,5 @@
 name: Mina self-healing isolated repair
+# MINA_SELF_HEALING_WORKFLOW_VERSION: 2
 
 on:
   workflow_dispatch:
