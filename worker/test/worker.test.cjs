@@ -1666,6 +1666,7 @@ test("Live Worker gateway proxies Gemini WebSocket frames and terminates immedia
     let received = null;
     client.addEventListener("message", event => { received = event.data; });
     upstream.emit("message", { data: "gemini-audio-frame" });
+    for (let i = 0; i < 20 && received === null; i++) await new Promise(resolve => setImmediate(resolve));
     assert.equal(received, "gemini-audio-frame");
 
     const session = liveSessionStore.get(ticket);
