@@ -31,6 +31,9 @@ bucket_name = "mina-temporary-files"
 [triggers]
 crons = ["*/15 * * * *"]
 
+[ai]
+binding = "AI"
+
 [[durable_objects.bindings]]
 name = "MINA_LIVE_SESSIONS"
 class_name = "MinaLiveQuotaSession"
