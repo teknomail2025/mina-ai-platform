@@ -202,7 +202,7 @@
             if(completedInput||completedOutput)window.MINA_ADD_VOICE_TURN?.(completedInput,completedOutput);
             if(completedOutput)transcript.textContent=ui("Mina: ")+completedOutput;
             for(const chunk of completedAudio){
-              if(currentSessionId!==sessionId||!active)return;
+              if(currentSessionId!==sessionId||!active||completedOutputGeneration!==outputGeneration)return;
               playPcm(chunk,currentSessionId);
             }
             if(!completedAudio.length&&!playing.length)setStatus("Seni dinliyorum…","listening");
