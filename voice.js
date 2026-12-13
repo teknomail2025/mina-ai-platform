@@ -34,7 +34,9 @@
       const data=await response.json().catch(()=>({}));
       if(currentSessionId!==sessionId)return {ok:false,stale:true,warning:null};
       if(!response.ok||response.status===429||data.restricted){
-        const message=data.error||"Sesli iletişim güvenlik kontrolünden geçemedi.";
+        const message=data.restricted
+          ?(data.error||"Sesli iletişim geçici olarak kısıtlandı.")
+          :"Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.";
         setStatus(message,"error");
         await cleanup(false,currentSessionId);
         return {ok:false,warning:null};
