@@ -925,6 +925,36 @@ test("image generation enforces its configured daily request limit", async () =>
   assert.equal(requestedModels.length,10);
 });
 
+test("Cloudflare Workers AI Flux fallback uses only supported inputs when Gemini is unavailable", async () => {
+  const { worker, requestedModels } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const calls = [];
+  const result = await call(worker, "/api/image", {
+    method: "POST",
+    token: login.data.token,
+    env: {
+      GEMINI_API_KEY: "",
+      AI: {
+        async run(model, input) {
+          calls.push({ model, input });
+          return { image: "/9j/" };
+        }
+      }
+    },
+    body: { prompt: "A small test image" }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.provider, "cloudflare_workers_ai");
+  assert.equal(result.data.model, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(result.data.image.mimeType, "image/jpeg");
+  assert.equal(result.data.image.data, "/9j/");
+  assert.deepEqual(calls, [{
+    model: "@cf/black-forest-labs/flux-1-schnell",
+    input: { prompt: "A small test image", steps: 4 }
+  }]);
+  assert.equal(requestedModels.length, 0, "Gemini must not be called when its key is absent");
+});
+
 test("normal AI requests enforce the configured daily chat quota", async () => {
   const { worker, requestedModels } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
