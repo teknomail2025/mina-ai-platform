@@ -609,7 +609,7 @@ export default {
     if(request.headers.get("Upgrade")!=="websocket")return json({error:"WebSocket bağlantısı gerekli."},426,cors);
     const origin=request.headers.get("Origin")||"";
     const allowedOrigins=String(env.ALLOWED_ORIGINS||"").split(",").map(value=>value.trim()).filter(Boolean);
-    if(!allowedOrigins.includes(origin)&&origin!=="http://localhost:8000"&&origin!=="http://127.0.0.1:8000")return json({error:"Bu kaynaktan canlı ses bağlantısına izin verilmiyor."},403,cors);
+    if(origin&&!allowedOrigins.includes(origin)&&origin!=="http://localhost:8000"&&origin!=="http://127.0.0.1:8000")return json({error:"Bu kaynaktan canlı ses bağlantısına izin verilmiyor."},403,cors);
     const ticket=url.searchParams.get("ticket")||"";
     if(!/^[A-Za-z0-9_-]{40,100}$/.test(ticket))return json({error:"Canlı ses bağlantı bileti geçersiz."},401,cors);
     if(!env.MINA_LIVE_SESSIONS)return json({error:"Sunucu tarafı canlı ses oturum denetimi yapılandırılmamış."},503,cors);
