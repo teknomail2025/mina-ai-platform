@@ -1553,6 +1553,24 @@ test("frontend exposes discipline appeal and admin review controls", () => {
   assert.match(frontendSource, /rejectDisciplineAppeal/);
 });
 
+test("Live WebSocket gateway rejects missing upgrades, invalid tickets, and foreign browser origins", async () => {
+  const { worker } = createWorker();
+  const noUpgrade = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=" + "A".repeat(43), {
+    headers: { Origin: "https://teknomail2025.github.io" }
+  }));
+  assert.equal(noUpgrade.status, 426);
+
+  const invalidTicket = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=short", {
+    headers: { Origin: "https://teknomail2025.github.io", Upgrade: "websocket" }
+  }));
+  assert.equal(invalidTicket.status, 401);
+
+  const foreignOrigin = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=" + "B".repeat(43), {
+    headers: { Origin: "https://attacker.example", Upgrade: "websocket" }
+  }));
+  assert.equal(foreignOrigin.status, 403);
+});
+
 test("live voice token provider failures are recorded for self-healing", async () => {
   const incidents=[];
   const { worker }=createWorker(
