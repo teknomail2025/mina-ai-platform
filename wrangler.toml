@@ -18,6 +18,9 @@ IMAGE_GENERATION_DAILY_LIMIT = "10"
 IMAGE_ANALYSIS_DAILY_LIMIT = "30"
 LIVE_MINUTES_DAILY_LIMIT = "30"
 VIDEO_ANALYSIS_DAILY_LIMIT = "10"
+[ai]
+binding = "AI"
+
 [[durable_objects.bindings]]
 name = "MINA_LIVE_SESSIONS"
 class_name = "MinaLiveQuotaSession"
