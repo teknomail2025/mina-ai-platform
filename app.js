@@ -981,7 +981,7 @@
         <button type="button" class="settings-action secondary" id="refreshDiscipline">Disiplin kaydını yenile</button>
       </section>
       <section class="settings-section" data-settings-key="data">
-        <h3>Sohbetler ve veriler</h3><p>Sohbetler, projeler ve kitaplık bu tarayıcıda saklanır; MinaData hafızası yönetici hesabınla güvenli şekilde eşitlenir. Tarayıcı verilerini temizlemeden önce yerel verileri dışa aktar.</p>
+        <h3>Sohbetler ve veriler</h3><p>Sohbetler, projeler ve kitaplık yönetici hesabınla D1 bulut çalışma alanında sürüm kontrollü biçimde eşitlenir. Tarayıcıda yerel önbellek tutulur; çakışmalarda otomatik üzerine yazma yapılmaz.</p>
         <div class="settings-actions"><button type="button" class="settings-action" id="exportMinaData">Mina verilerini dışa aktar</button><button type="button" class="settings-action secondary" id="openClearChats">Sohbet geçmişini yönet</button></div>
         <small class="settings-status" id="dataExportStatus" aria-live="polite"></small>
       </section>
@@ -1013,6 +1013,11 @@
         <div class="settings-info-row"><strong>Hata yakalama</strong><span id="selfHealingCaptureStatus">Kontrol ediliyor…</span></div>
         <div class="settings-info-row"><strong>AI teşhisi</strong><span id="selfHealingAiStatus">Kontrol ediliyor…</span></div>
         <div class="settings-info-row"><strong>Otomatik kod değişikliği</strong><span id="selfHealingPatchStatus">Kapalı</span></div>
+        <div class="settings-info-row"><strong>Genel sistem denetimi</strong><span id="minaSystemAuditStatus">Henüz çalıştırılmadı</span></div>
+        <div class="settings-status" id="minaSystemAuditSummary" aria-live="polite">D1, R2, yönetici güvenliği, AI sağlayıcı ayarları ve onarım altyapısı henüz denetlenmedi.</div>
+        <button type="button" class="settings-action secondary" id="runMinaSystemAudit">Temel sistem ayarlarını denetle</button>
+        <button type="button" class="settings-action secondary" id="runMinaProviderConnectivityCheck">Sağlayıcı API erişimini test et</button>
+        <div class="settings-status" id="minaProviderConnectivitySummary" aria-live="polite">Sağlayıcı API erişimi henüz çağrı yapılarak test edilmedi.</div>
         <label class="settings-control-label" for="selfHealingIncidentSelect">Hata kayıtları</label>
         <select id="selfHealingIncidentSelect" class="settings-select"><option value="">Hata kayıtları yükleniyor…</option></select>
         <div class="settings-info-row"><strong>Seçili hata</strong><span id="selfHealingIncidentDetails">Henüz kayıt yok.</span></div>
@@ -1098,7 +1103,19 @@
         $("selfHealingCaptureStatus").textContent=system.incidentCapture?"Etkin":"Kapalı";
         $("selfHealingAiStatus").textContent=system.aiDiagnosis?"Etkin":"API anahtarı eksik";
         selfHealingRunnerReady=system.patchGeneration===true&&system.isolatedTestRunner===true;
-        $("selfHealingPatchStatus").textContent=selfHealingRunnerReady?"Hazır · kod değişikliği yine kapalı":"Kapalı · GitHub Actions yapılandırması gerekli";
+        const runnerStateLabels={
+          disabled:"Onarım runner'ı henüz etkinleştirilmedi",
+          token_missing:"GITHUB_ACTIONS_TOKEN eksik",
+          approval_secret_missing:"SELF_HEALING_APPROVAL_SECRET eksik veya kısa",
+          missing:"GitHub Actions iş akışı ana depoda bulunamadı",
+          outdated:"GitHub Actions iş akışı eski sürüm; güncelleme gerekli",
+          inactive:"GitHub Actions iş akışı devre dışı",
+          access_denied:"GitHub Actions erişimi reddedildi",
+          mismatch:"GitHub Actions iş akışı yolu doğrulanamadı",
+          unavailable:"GitHub Actions durumu kontrol edilemedi",
+          active:"Hazır · kod değişikliği yine kapalı"
+        };
+        $("selfHealingPatchStatus").textContent=selfHealingRunnerReady?runnerStateLabels.active:(!system.aiDiagnosis?"GEMINI_API_KEY eksik":(runnerStateLabels[system.runnerWorkflowState]||"GitHub Actions ayarları doğrulanamadı"));
         const incidentSelect=$("selfHealingIncidentSelect");
         const selectedIncident=incidentSelect.value;
         incidentSelect.replaceChildren(new Option("Bir hata kaydı seç…",""));
@@ -1134,6 +1151,50 @@
           : `${incidentCount} hata kaydı · ${proposalCount} teşhis önerisi. Kod değişikliği ve yayın kapalı.`;
       }catch(error){status.textContent=error.message||"Kendi kendini onarma bilgileri alınamadı.";}
     };
+    const runMinaSystemAudit=async()=>{
+      const status=$("minaSystemAuditStatus"),summary=$("minaSystemAuditSummary"),button=$("runMinaSystemAudit");
+      status.textContent="Denetleniyor…";summary.textContent="Sunucu ve depolama bağlantıları kontrol ediliyor…";button.disabled=true;
+      try{
+        const response=await fetch(API_BASE+"/api/admin/system/audit",{cache:"no-store"});
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(data.error||"Sistem denetimi tamamlanamadı.");
+        const labels={ready:"Hazır",unavailable:"Erişilemiyor",configured:"Anahtar tanımlı · erişim testi yapılmadı",not_configured:"Yapılandırılmamış",incomplete:"Eksik yapılandırma",configured_not_connected:"Ayarlı, GitHub hesabı bağlı değil",connection_unknown:"GitHub bağlantı durumu doğrulanamadı",connected:"Bağlı",not_tested:"API bağlantısı henüz test edilmedi",active:"Etkin",server_metered:"Sunucu tarafından denetleniyor",binding_configured:"Bağlı · model çağrısı yapılmadı",disabled:"Devre dışı",missing:"Bulunamadı",outdated:"Eski sürüm",access_denied:"Erişim reddedildi"};
+        const rows=[
+          ["D1 veritabanı",data.checks?.database?.status],
+          ["Canlı ses kotası",data.checks?.liveVoice?.status],
+          ["Ücretsiz görsel yedeği",data.checks?.imageGenerationFallback?.status],
+          ["R2 dosya deposu",data.checks?.fileStorage?.status],
+          ["Yönetici oturumu",data.checks?.adminAuth?.status],
+          ["Gemini",data.checks?.providers?.gemini?.configured?"configured":"not_configured"],
+          ["OpenAI",data.checks?.providers?.openai?.configured?"configured":"not_configured"],
+          ["Anthropic",data.checks?.providers?.anthropic?.configured?"configured":"not_configured"],
+          ["GitHub",data.checks?.github?.status],
+          ["Kendi kendini onarma",data.checks?.selfHealing?.status]
+        ];
+        const lines=rows.map(([name,value])=>name+": "+(labels[value]||value||"Bilinmiyor"));
+        if(data.warnings?.length)lines.push("Uyarılar: "+data.warnings.join(" "));
+        lines.push("Not: AI sağlayıcılarının API erişimi bu denetimde çağrı yapılarak test edilmedi.");
+        summary.textContent=lines.join("\n");
+        status.textContent=data.overall==="configuration_ready_not_live_tested"?"Ayarlar hazır · API bağlantıları test edilmedi":data.overall==="configuration_ready"?"Yapılandırma hazır":data.overall==="critical"?"Kritik eksikler var":"Dikkat gerektiren eksikler var";
+      }catch(error){status.textContent="Denetim başarısız";summary.textContent=error.message||"Sistem denetimi yapılamadı.";}
+      finally{button.disabled=false;}
+    };
+    $("runMinaSystemAudit").addEventListener("click",runMinaSystemAudit);
+    $("runMinaProviderConnectivityCheck").addEventListener("click",async()=>{
+      const button=$("runMinaProviderConnectivityCheck"),summary=$("minaProviderConnectivitySummary");
+      button.disabled=true;summary.textContent="Sağlayıcı API erişimleri kontrol ediliyor…";
+      try{
+        const response=await fetch(API_BASE+"/api/admin/system/providers/check",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(data.error||"Sağlayıcı bağlantı testi başarısız.");
+        const labels={reachable:"Erişilebilir",not_configured:"Yapılandırılmamış",auth_rejected:"Kimlik doğrulama reddedildi",rate_limited:"İstek sınırına ulaşıldı",timeout:"Zaman aşımı",unavailable:"Erişilemiyor"};
+        const names={gemini:"Google Gemini",openai:"OpenAI",anthropic:"Anthropic Claude",cloudflareWorkersAi:"Cloudflare Workers AI"};
+        const lines=Object.entries(names).map(([key,name])=>name+": "+(labels[data.checks?.[key]?.status]||"Bilinmiyor")+(data.checks?.[key]?.httpStatus?" (HTTP "+data.checks[key].httpStatus+")":""));
+        lines.push(data.limitations||"Bu test gerçek model üretimini doğrulamaz.");
+        summary.textContent=lines.join("\n");
+      }catch(error){summary.textContent=error.message||"Sağlayıcı bağlantı testi tamamlanamadı.";}
+      finally{button.disabled=false;}
+    });
     $("refreshSelfHealing").addEventListener("click",refreshSelfHealing);
     $("diagnoseSelfHealingIncident").addEventListener("click",async()=>{
       const incidentId=$("selfHealingIncidentSelect").value;

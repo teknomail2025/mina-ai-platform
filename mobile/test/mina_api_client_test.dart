@@ -32,6 +32,17 @@ void main() {
       expect(() => client.endpoint('/admin'), throwsArgumentError);
       client.close();
     });
+
+    test('builds a secure Worker WebSocket URL from a one-time live ticket', () {
+      final client = MinaApiClient(tokenStore: _FakeTokenStore());
+      const ticket = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+      expect(
+        client.liveSessionUri(ticket).toString(),
+        'wss://mina-ai-api.teknomail2025.workers.dev/api/live-session?ticket=$ticket',
+      );
+      expect(() => client.liveSessionUri('short'), throwsArgumentError);
+      client.close();
+    });
   });
 
   group('MinaApiClient authentication', () {
@@ -136,6 +147,34 @@ void main() {
         {'role': 'user', 'content': 'Merhaba Mina'},
       ]);
       expect(result['provider'], 'Google Gemini');
+      client.close();
+    });
+
+    test('creates a server-held Live session ticket without exposing a Google token', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/live-token');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['messages'], [
+          {'role': 'user', 'content': 'Merhaba Mina'},
+        ]);
+        return http.Response(
+          jsonEncode({
+            'ticket': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            'model': 'models/gemini-live',
+            'expiresAt': DateTime.now().millisecondsSinceEpoch + 1800000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      final result = await client.createLiveToken(messages: [
+        {'role': 'user', 'content': 'Merhaba Mina'},
+      ]);
+      expect(result['ticket'], 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+      expect(result.containsKey('token'), isFalse);
       client.close();
     });
 
@@ -379,7 +418,7 @@ void main() {
       client.close();
     });
 
-    test('creates a short-lived Live Voice token with authenticated chat context', () async {
+    test('creates a short-lived Live Voice ticket with authenticated chat context', () async {
       final tokenStore = _FakeTokenStore()..token = 'session-token';
       final httpClient = _FakeHttpClient((request) {
         expect(request.url.path, '/api/live-token');
@@ -387,7 +426,7 @@ void main() {
         final body = jsonDecode((request as http.Request).body) as Map;
         expect(body['messages'], [{'role': 'user', 'content': 'Önceki mesaj'}]);
         return http.Response(
-          jsonEncode({'token': 'temporary-live-token', 'model': 'models/gemini-live'}),
+          jsonEncode({'ticket': 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', 'model': 'models/gemini-live'}),
           200,
           headers: {'content-type': 'application/json'},
         );
@@ -396,7 +435,8 @@ void main() {
       final result = await client.createLiveToken(
         messages: [{'role': 'user', 'content': 'Önceki mesaj'}],
       );
-      expect(result['token'], 'temporary-live-token');
+      expect(result['ticket'], 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB');
+      expect(result.containsKey('token'), isFalse);
       expect(result['model'], 'models/gemini-live');
       client.close();
     });
@@ -423,32 +463,19 @@ void main() {
       client.close();
     });
 
-    test('consumes a Live Voice minute and fails closed on unverified moderation limits', () async {
+    test('voice moderation fails closed on unverified HTTP 429 responses', () async {
       final tokenStore = _FakeTokenStore()..token = 'session-token';
       var moderationCalls = 0;
       final httpClient = _FakeHttpClient((request) {
-        if (request.url.path == '/api/live-minute') {
-          expect(request.method, 'POST');
-          expect(request.headers['authorization'], 'Bearer session-token');
-          return http.Response(
-            jsonEncode({'consumed': true}),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.url.path == '/api/discipline/voice-check') {
-          moderationCalls++;
-          return http.Response(
-            jsonEncode({'error': 'Rate limit could not be verified.'}),
-            429,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        throw StateError('Unexpected route: ${request.url.path}');
+        expect(request.url.path, '/api/discipline/voice-check');
+        moderationCalls++;
+        return http.Response(
+          jsonEncode({'error': 'Rate limit could not be verified.'}),
+          429,
+          headers: {'content-type': 'application/json'},
+        );
       });
       final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
-      final quota = await client.consumeLiveMinute();
-      expect(quota['consumed'], true);
       await expectLater(
         client.checkVoiceText('Merhaba Mina'),
         throwsA(isA<MinaApiException>()),

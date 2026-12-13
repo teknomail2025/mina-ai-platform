@@ -67,7 +67,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
   // ignore: cancel_subscriptions
   StreamSubscription<Uint8List>? _micSub;
   Timer? _setupTimer;
-  Timer? _quotaTimer;
   int _turnAudioBytes = 0;
   int _outputTurnId = 0;
   final List<Uint8List> _pendingAudioChunks = [];
@@ -127,13 +126,11 @@ class MinaLiveVoiceController extends ChangeNotifier {
           : contextMessages;
       final tokenData = await _api.createLiveToken(messages: context);
       if (session != _session) return;
-      final token = tokenData['token'] as String;
+      final ticket = tokenData['ticket'] as String;
       final model = tokenData['model'] is String
           ? tokenData['model'] as String
           : 'models/gemini-3.8-live';
-      final uri = Uri.parse(
-        'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained',
-      ).replace(queryParameters: {'access_token': token});
+      final uri = _api.liveSessionUri(ticket);
 
       _socket = await _socketConnector.connect(uri);
       if (session != _session) {
@@ -353,8 +350,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
   Future<void> _activate(int session) async {
     if (session != _session || !_connecting) return;
     try {
-      await _api.consumeLiveMinute();
-      if (session != _session) return;
       final stream = await _capture.startStream().timeout(const Duration(seconds: 15));
       if (session != _session) {
         await _capture.stop();
@@ -382,10 +377,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
         onError: (Object error) =>
             unawaited(_fail('Mikrofon akışı kesildi.', session)),
       );
-      _quotaTimer = Timer.periodic(
-        const Duration(minutes: 1),
-        (_) => unawaited(_consumeMinute(session)),
-      );
       _notify();
     } catch (error) {
       await _fail(
@@ -394,18 +385,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
             : Platform.isWindows
                 ? 'Windows Ayarlar > Gizlilik ve güvenlik > Mikrofon bölümünde masaüstü uygulamalarına erişim izni ver.'
                 : 'Mikrofon başlatılamadı.',
-        session,
-      );
-    }
-  }
-
-  Future<void> _consumeMinute(int session) async {
-    if (session != _session || !_active) return;
-    try {
-      await _api.consumeLiveMinute();
-    } catch (error) {
-      await _fail(
-        error is MinaApiException ? error.message : 'Ses kullanım kotası doğrulanamadı.',
         session,
       );
     }
@@ -478,8 +457,6 @@ class MinaLiveVoiceController extends ChangeNotifier {
   Future<void> _cleanupResources() async {
     _setupTimer?.cancel();
     _setupTimer = null;
-    _quotaTimer?.cancel();
-    _quotaTimer = null;
     final microphone = _micSub;
     _micSub = null;
     await microphone?.cancel();

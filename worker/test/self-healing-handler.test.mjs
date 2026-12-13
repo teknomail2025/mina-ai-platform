@@ -75,6 +75,8 @@ class MemoryD1 {
 
   async first(sql, p) {
     const q = sql.replace(/\s+/g, " ").trim();
+    if (q === "SELECT 1 AS ok") return { ok: 1 };
+    if (q.includes("FROM mina_github_connections WHERE user_id = ?")) return null;
     if (q.includes("FROM mina_self_healing_proposals WHERE id = ?")) return this.proposals.get(p[0]) || null;
     if (q.includes("FROM mina_self_healing_patches WHERE proposal_id = ?")) return [...this.patches.values()].find(row => row.proposal_id === p[0]) || null;
     if (q.includes("FROM mina_self_healing_incidents WHERE id = ?")) return this.incidents.get(p[0]) || null;
@@ -143,7 +145,80 @@ function fakeIncident(overrides = {}) {
   };
 }
 
-test("status endpoint reports configured capabilities without exposing secrets", async () => {
+test("system audit reports read-only configuration checks without exposing secrets", async t => {
+  t.mock.method(globalThis, "fetch", async url => {
+    const target = String(url);
+    if (target === "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml") {
+      return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), { status: 200 });
+    }
+    if (target === "https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/main/.github/workflows/mina-self-healing-runner.yml") {
+      return new Response("# MINA_SELF_HEALING_WORKFLOW_VERSION: 2\\n", { status: 200 });
+    }
+    throw new Error("Unexpected audit URL: " + target);
+  });
+  let listCalls = 0;
+  const db = new MemoryD1();
+  const response = await callHandler({
+    db,
+    path: "/api/admin/system/audit",
+    env: {
+      ADMIN_USERNAME: "mina-admin",
+      ADMIN_PASSWORD: "audit-password-long-enough",
+      SESSION_SECRET: "audit-session-secret-that-is-at-least-32-characters",
+      GEMINI_API_KEY: "secret-gemini-key",
+      OPENAI_API_KEY: "secret-openai-key",
+      ANTHROPIC_API_KEY: "",
+      ALLOWED_ORIGINS: "https://example.test",
+      GITHUB_CLIENT_ID: "github-client",
+      GITHUB_CLIENT_SECRET: "github-secret",
+      GITHUB_REDIRECT_URI: "https://example.test/api/github/oauth/callback",
+      GITHUB_ACTIONS_TOKEN: "github-actions-token",
+      SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
+      SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform",
+      SELF_HEALING_RUNNER_ENABLED: "true",
+      CHAT_DAILY_LIMIT: "250",
+      IMAGE_GENERATION_DAILY_LIMIT: "invalid",
+      MINA_FILES: { async list(options) { listCalls++; assert.deepEqual(options, { limit: 1 }); return { objects: [] }; } }
+    }
+  });
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.overall, "needs_attention");
+  assert.equal(data.checks.database.status, "ready");
+  assert.equal(data.checks.liveVoice.status, "not_configured");
+  assert.equal(data.checks.liveVoice.serverSideMinuteAccounting, false);
+  assert.equal(data.checks.liveVoice.ephemeralGoogleTokenExposedToClient, false);
+  assert.equal(data.checks.imageGenerationFallback.status, "not_configured");
+  assert.equal(data.checks.imageGenerationFallback.model, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(data.checks.fileStorage.status, "ready");
+  assert.equal(data.checks.adminAuth.status, "ready");
+  assert.equal(data.checks.providers.gemini.configured, true);
+  assert.equal(data.checks.providers.gemini.connectivity, "not_tested");
+  assert.equal(data.checks.providers.openai.configured, true);
+  assert.equal(data.checks.providers.anthropic.configured, false);
+  assert.equal(data.checks.github.status, "configured_not_connected");
+  assert.equal(data.checks.selfHealing.status, "ready");
+  assert.equal(data.limits.chat.value, 250);
+  assert.equal(data.limits.imageGeneration.source, "invalid_defaulted");
+  assert.equal(data.providerConnectivityTested, false);
+  assert.equal(listCalls, 1);
+  assert.doesNotMatch(JSON.stringify(data), /secret-gemini-key|secret-openai-key|github-secret|github-actions-token/);
+  assert.ok(data.warnings.some(item => item.includes("Geçersiz günlük kota")));
+  assert.ok(data.warnings.some(item => item.includes("sunucu tarafı oturum ve dakika denetimi")));
+  assert.ok(data.warnings.some(item => item.includes("ücretsiz Workers AI görsel yedeği")));
+});
+
+test("status endpoint reports configured capabilities without exposing secrets", async t => {
+  t.mock.method(globalThis, "fetch", async url => {
+    const target = String(url);
+    if (target === "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml") {
+      return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (target === "https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/main/.github/workflows/mina-self-healing-runner.yml") {
+      return new Response("# MINA_SELF_HEALING_WORKFLOW_VERSION: 2\\n", { status: 200 });
+    }
+    throw new Error("Unexpected runner readiness URL: " + target);
+  });
   const db = new MemoryD1();
   const response = await callHandler({
     db,
@@ -152,7 +227,7 @@ test("status endpoint reports configured capabilities without exposing secrets",
       GEMINI_API_KEY: "fake-gemini-key",
       GITHUB_ACTIONS_TOKEN: "fake-runner-token",
       SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
-      SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
+      SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform",
       SELF_HEALING_RUNNER_ENABLED: "true"
     }
   });
@@ -162,6 +237,8 @@ test("status endpoint reports configured capabilities without exposing secrets",
   assert.equal(data.aiDiagnosis, true);
   assert.equal(data.patchGeneration, true);
   assert.equal(data.isolatedTestRunner, true);
+  assert.equal(data.runnerWorkflowEnabled, true);
+  assert.equal(data.runnerWorkflowState, "active");
   assert.equal(data.approvalRequired, true);
   assert.equal(data.patchExecution, false);
   assert.equal(data.automaticCodeChanges, false);
@@ -291,12 +368,19 @@ test("manual approval gates patch generation; signed patch is dispatched for iso
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {
     requestCount += 1;
     const target = String(url);
-    if (target.endsWith("/commits/main")) return jsonResponse({ sha: baseSha });
-    if (target.includes("raw.githubusercontent.com/")) return new Response(originalSource, { status: 200 });
+    if (target.endsWith("/commits/main")) {
+      assert.equal(target, "https://api.github.com/repos/teknomail2025/mina-ai-platform/commits/main");
+      return jsonResponse({ sha: baseSha });
+    }
+    if (target.includes("raw.githubusercontent.com/")) {
+      assert.ok(target.startsWith("https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/"), "repair source must come from the main Mina repository");
+      return new Response(originalSource, { status: 200 });
+    }
     if (target.includes("generativelanguage.googleapis.com/")) {
       return jsonResponse({ candidates: [{ content: { parts: [{ text: JSON.stringify({ explanation: "Normalize the empty answer branch.", patch }) }] } }] });
     }
     if (target.endsWith("/dispatches")) {
+      assert.equal(target, "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/dispatches");
       assert.equal(options.method, "POST");
       assert.equal(options.headers.Authorization, "Bearer fake-runner-token");
       dispatchInputs = JSON.parse(options.body).inputs;
@@ -315,7 +399,7 @@ test("manual approval gates patch generation; signed patch is dispatched for iso
       GEMINI_MODEL: "test-model",
       GITHUB_ACTIONS_TOKEN: "fake-runner-token",
       SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
-      SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
+      SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform",
       SELF_HEALING_RUNNER_ENABLED: "true"
     }
   });
@@ -408,7 +492,7 @@ test("concurrent patch requests claim one runner dispatch before spending a seco
     GEMINI_API_KEY: "fake-gemini-key",
     GITHUB_ACTIONS_TOKEN: "fake-runner-token",
     SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
-    SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
+    SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform",
       SELF_HEALING_RUNNER_ENABLED: "true"
   };
   const responses = await Promise.all([1, 2].map(() => callHandler({
@@ -464,7 +548,7 @@ test("GitHub 5xx dispatch results stay locked because the runner may have accept
     GEMINI_API_KEY: "fake-gemini-key",
     GITHUB_ACTIONS_TOKEN: "fake-runner-token",
     SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
-    SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
+    SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform",
       SELF_HEALING_RUNNER_ENABLED: "true"
   };
   const first = await callHandler({
@@ -509,7 +593,7 @@ test("critical-risk proposals are blocked before any patch or runner request", a
       GEMINI_API_KEY: "fake-gemini-key",
       GITHUB_ACTIONS_TOKEN: "fake-runner-token",
       SELF_HEALING_APPROVAL_SECRET: APPROVAL_SECRET,
-      SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox",
+      SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform",
       SELF_HEALING_RUNNER_ENABLED: "true"
     }
   });

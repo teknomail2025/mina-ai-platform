@@ -40,16 +40,17 @@ Mina's GitHub workspace can list repositories accessible to the user token, read
 
 ## Self-healing safeguards
 
-Self-healing patch generation and isolated runner dispatch must remain disabled until the dedicated sandbox repository and its runner workflow have been independently created, secured, and tested. The `.github/workflows/mina-self-healing-runner.yml` file in this repository is a guarded reference template: its jobs refuse to run unless the workflow is installed in the exact `teknomail2025/mina-ai-platform-sandbox` repository.
+Self-healing patch generation and isolated runner dispatch must remain disabled until the main repository's workflow, repository permissions, and approval secrets have been reviewed and configured. The workflow is stored at `.github/workflows/mina-self-healing-runner.yml` in this repository and runs only when dispatched in the exact `teknomail2025/mina-ai-platform` repository.
 
-The code recognizes these optional Worker secrets/settings:
+The code recognizes these optional Worker settings/secrets:
 
-- `GITHUB_ACTIONS_TOKEN`
-- `SELF_HEALING_APPROVAL_SECRET` (at least 32 characters)
-- `SELF_HEALING_SANDBOX_REPOSITORY` (must exactly match `teknomail2025/mina-ai-platform-sandbox`)
+- `GITHUB_ACTIONS_TOKEN` (fine-grained token with Actions: write for this repository, used only to dispatch the workflow)
+- `SELF_HEALING_APPROVAL_SECRET` (at least 32 characters; same value as GitHub Actions secret `MINA_SELF_HEALING_APPROVAL_SECRET`)
+- `SELF_HEALING_RUNNER_REPOSITORY` (must exactly match `teknomail2025/mina-ai-platform`)
 - `SELF_HEALING_RUNNER_ENABLED` (keep unset or `false` until explicit security review and owner approval)
 
-Do not enable the runner as part of initial deployment. Patch execution is separately hard-disabled.
+The validation job runs on a disposable GitHub-hosted runner with read-only repository permissions and no application secrets. It verifies the short-lived HMAC approval, checks the pinned source commit, applies the allowlisted patch, runs tests and Wrangler dry-run, and uploads only the validated patch artifact. A separate job receives narrowly scoped contents/pull-request write permissions and creates a review-only PR; it does not execute generated source code. The workflow never merges or deploys repairs. Do not enable the runner as part of initial deployment. Patch execution and automatic code changes remain hard-disabled.
+
 
 ## Cloudflare resources
 
@@ -59,13 +60,18 @@ Production configuration: `worker/wrangler.production.toml`
 - R2 binding: `MINA_FILES`, bucket `mina-temporary-files`
 - Scheduled cleanup: every 15 minutes
 - Gemini Live model: `gemini-3.8-live`
+- Durable Object binding: `MINA_LIVE_SESSIONS` → `MinaLiveQuotaSession`
+- Durable Object migration: `v1-live-quota` (SQLite-backed storage)
 
-Preview configuration uses separate resources:
+The Live voice gateway requires the Durable Object binding. The Worker must fail closed when it is missing; do not restore client-reported minute accounting as a fallback. The Durable Object holds the Google ephemeral token server-side, claims each one-use ticket once, reserves daily minutes in D1, bills elapsed session minutes, and stops sessions when quota, expiry, or proxy heartbeat checks fail. Preserve the existing migration tag and class binding; add future Durable Object migrations with new tags rather than editing or reusing an applied migration.
+
+Preview configuration uses isolated resources:
 
 - D1 database: `mina-ai-db-preview`
 - R2 bucket: `mina-temporary-files-preview`
+- Durable Object binding: `MINA_LIVE_SESSIONS` → `MinaLiveQuotaSession` (Preview namespace)
 
-Never point Preview bindings at production D1 or R2 resources. Keep the root Wrangler config, Preview config and production config aligned for model settings.
+Never point Preview bindings at production D1 or R2 resources. Keep the root Wrangler config, Preview config and production config aligned for model settings and Durable Object bindings.
 
 ## Release sequence
 
@@ -82,7 +88,8 @@ The frontend origin currently allowed by Wrangler is `https://teknomail2025.gith
 - [ ] Worker secrets are configured in Cloudflare; no secret values are committed.
 - [ ] Production D1 and R2 resources exist and match the production Wrangler bindings.
 - [ ] Pending D1 migrations have been reviewed.
-- [ ] Preview D1/R2 remain isolated from production.
+- [ ] Preview D1/R2 and Durable Object namespace remain isolated from production.
+- [ ] Production Durable Object binding and `v1-live-quota` migration are present in the exact release configuration.
 - [ ] Gemini model names and provider access have been confirmed against the live Google project.
 - [ ] Self-healing runner remains disabled.
 - [ ] Worker and Pages CI, including Preview smoke tests, pass on the exact release commit.

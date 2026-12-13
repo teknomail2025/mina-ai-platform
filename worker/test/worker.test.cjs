@@ -9,6 +9,7 @@ const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.j
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
+  .replace(/^export \{ MinaLiveQuotaSession \} from "\.\/live-session\.mjs";\s*/m, "")
   .replace("export default {", "return {");
 
 const env = {
@@ -41,25 +42,29 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         headers: { "Content-Type": "application/json" }
       });
     }
+    if (target.includes("/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained")) {
+      if (fetchOverride) return fetchOverride(target, options);
+      return { status: 502, webSocket: null };
+    }
     if (target.includes("/v1beta/interactions")) {
       const payload = JSON.parse(options.body || "{}");
       interactionRequests.push({ url: target, headers: options.headers, payload });
       if (fetchOverride) return fetchOverride(target, options);
-      return new Response(JSON.stringify({ output_text: "Gemini video test yanıtı" }), {
+      return new Response(JSON.stringify({ steps: [{ type: "model_output", content: [{ type: "text", text: "Gemini video test yanıtı" }] }] }), {
         status: 200,
         headers: { "Content-Type": "application/json" }
       });
     }
     if (target.includes("api.openai.com/v1/chat/completions")) {
       const payload = JSON.parse(options.body || "{}");
-      providerRequests.push({ provider: "openai", url: target, headers: options.headers, payload });
+      providerRequests.push({ provider: "openai", url: target, headers: options.headers, payload, signal: options.signal });
       return new Response(JSON.stringify({ choices: [{ message: { content: "OpenAI test yanıtı" } }] }), {
         status: 200, headers: { "Content-Type": "application/json" }
       });
     }
     if (target.includes("api.anthropic.com/v1/messages")) {
       const payload = JSON.parse(options.body || "{}");
-      providerRequests.push({ provider: "anthropic", url: target, headers: options.headers, payload });
+      providerRequests.push({ provider: "anthropic", url: target, headers: options.headers, payload, signal: options.signal });
       return new Response(JSON.stringify({ content: [{ type: "text", text: "Anthropic test yanıtı" }] }), {
         status: 200, headers: { "Content-Type": "application/json" }
       });
@@ -72,6 +77,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       return new Response(JSON.stringify({ access_token: "ghu_test_access", refresh_token: "ghr_test_refresh", expires_in: payload.code === "short-lived-code" ? 1 : 28800, refresh_token_expires_in: 15897600, token_type: "bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (target === "https://api.github.com/user") return new Response(JSON.stringify({ login: "mina-test-user", id: 98765 }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (target === "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml") return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (target === "https://api.github.com/applications/github-client-id/grant") { githubRevocationRequests.push(JSON.parse(options.body || "{}")); return new Response(null, { status: 204 }); }
     if (target.startsWith("https://api.github.com/user/repos?")) return new Response(JSON.stringify([{ id: 123, full_name: "mina-test-user/demo", name: "demo", owner: { login: "mina-test-user" }, private: false, default_branch: "main", description: "Test repository", html_url: "https://github.com/mina-test-user/demo", permissions: { contents: "write" } }]), { status: 200, headers: { "Content-Type": "application/json" } });
     if (target === "https://api.github.com/repos/mina-test-user/demo") return new Response(JSON.stringify({ full_name: "mina-test-user/demo", default_branch: "main", permissions: { contents: "write", pull_requests: "write" } }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -97,6 +103,11 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
         return new Response(JSON.stringify({ commit: { sha: "commit-test-sha", html_url: "https://github.com/mina-test-user/demo/commit/commit-test-sha" }, content: { path: "src/test.txt", sha: "updated-file-sha", html_url: "https://github.com/mina-test-user/demo/blob/main/src/test.txt" } }), { status: 200, headers: { "Content-Type": "application/json" } });
       }
       return new Response(JSON.stringify({ type: "file", name: "test.txt", path: "src/test.txt", sha: "file-test-sha", size: 5, content: "SGVsbG8=\n", html_url: "https://github.com/mina-test-user/demo/blob/main/src/test.txt" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (target === "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1" || target === "https://api.openai.com/v1/models" || target === "https://api.anthropic.com/v1/models") {
+      providerRequests.push({ url: target, options });
+      if (fetchOverride) return fetchOverride(target, options);
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (target.includes(":generateContent")) {
       requestedModels.push(target);
@@ -273,16 +284,53 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       };
     }
   };
+  const liveSessionStore = new Map();
+  const mockLiveNamespace = {
+    idFromName(name) { return name; },
+    get(id) {
+      return {
+        async fetch(request) {
+          const url = new URL(request.url);
+          if (url.pathname === "/init" && request.method === "POST") {
+            if (liveSessionStore.has(id)) return new Response(JSON.stringify({ error: "duplicate" }), { status: 409 });
+            const session = await request.json();
+            liveSessionStore.set(id, { ...session, claimed: false, active: false, billedMinutes: 0 });
+            return new Response(JSON.stringify({ initialized: true }), { status: 201 });
+          }
+          if (url.pathname === "/claim" && request.method === "POST") {
+            const body = await request.json();
+            const session = liveSessionStore.get(id);
+            if (!session || body.ticket !== session.ticket || session.claimed) return new Response(JSON.stringify({ error: "invalid" }), { status: 401 });
+            session.claimed = true;
+            session.active = true;
+            session.billedMinutes = 1;
+            return new Response(JSON.stringify({ token: session.token, model: session.model, expiresAt: session.expiresAt }), { status: 200 });
+          }
+          if (url.pathname === "/status") {
+            const session = liveSessionStore.get(id);
+            return new Response(JSON.stringify({ active: session?.active === true, reason: session?.reason || null }), { status: 200 });
+          }
+          if (url.pathname === "/end" && request.method === "POST") {
+            const body = await request.json();
+            const session = liveSessionStore.get(id);
+            if (session && body.ticket === session.ticket) { session.active = false; session.reason = body.reason || "ended"; session.token = ""; }
+            return new Response(JSON.stringify({ ended: true }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+        }
+      };
+    }
+  };
   const worker = new Function("minaTraining", "fetch", "handleSelfHealingRequest", "recordSelfHealingIncident", workerSource)(training, mockFetch, selfHealingHandler, selfHealingIncidentRecorder);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
-    return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
+    return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, MINA_LIVE_SESSIONS: mockLiveNamespace, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubBranchStore, githubPullRequests, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubBranchStore, githubPullRequests, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, liveSessionStore };
 }
 
 async function call(worker, endpoint, options = {}) {
-  const headers = new Headers({ Origin: "https://teknomail2025.github.io" });
+  const headers = new Headers({ Origin: env.ALLOWED_ORIGINS.split(",")[0] });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.token) headers.set("Authorization", "Bearer " + options.token);
   headers.set("CF-Connecting-IP", options.ip || "203.0.113.10");
@@ -300,7 +348,7 @@ test("CORS preflight allows MinaData PUT with authorization", async () => {
   const request = new Request("https://mina-test.workers.dev/api/memory", {
     method: "OPTIONS",
     headers: {
-      Origin: "https://teknomail2025.github.io",
+      Origin: env.ALLOWED_ORIGINS.split(",")[0],
       "Access-Control-Request-Method": "PUT",
       "Access-Control-Request-Headers": "authorization,content-type"
     }
@@ -810,7 +858,7 @@ test("video analysis switches to the configured fallback model after HTTP 503", 
     if (payload.model === "gemini-3.8-flash") {
       return new Response(JSON.stringify({ error: { message: "temporary video capacity" } }), { status: 503 });
     }
-    return new Response(JSON.stringify({ output_text: "Yedek model video özeti" }), { status: 200 });
+    return new Response(JSON.stringify({ steps: [{ type: "model_output", content: [{ type: "text", text: "Yedek model video özeti" }] }] }), { status: 200 });
   });
   const login = await call(worker, "/api/auth/login", {
     method: "POST",
@@ -877,6 +925,36 @@ test("image generation enforces its configured daily request limit", async () =>
   assert.equal(requestedModels.length,10);
 });
 
+test("Cloudflare Workers AI Flux fallback uses only supported inputs when Gemini is unavailable", async () => {
+  const { worker, requestedModels } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const calls = [];
+  const result = await call(worker, "/api/image", {
+    method: "POST",
+    token: login.data.token,
+    env: {
+      GEMINI_API_KEY: "",
+      AI: {
+        async run(model, input) {
+          calls.push({ model, input });
+          return { image: "/9j/" };
+        }
+      }
+    },
+    body: { prompt: "A small test image" }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.provider, "cloudflare_workers_ai");
+  assert.equal(result.data.model, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(result.data.image.mimeType, "image/jpeg");
+  assert.equal(result.data.image.data, "/9j/");
+  assert.deepEqual(calls, [{
+    model: "@cf/black-forest-labs/flux-1-schnell",
+    input: { prompt: "A small test image", steps: 4 }
+  }]);
+  assert.equal(requestedModels.length, 0, "Gemini must not be called when its key is absent");
+});
+
 test("normal AI requests enforce the configured daily chat quota", async () => {
   const { worker, requestedModels } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
@@ -904,17 +982,13 @@ test("image analysis enforces its configured daily request limit", async () => {
   assert.equal(requestedModels.length,30);
 });
 
-test("Live voice enforces its configured server-counted minute limit", async () => {
-  const { worker }=createWorker();
-  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
-  for(let minute=0;minute<30;minute++){
-    const result=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
-    assert.equal(result.status,200);
-    assert.equal(result.data.usedMinutes,minute+1);
-  }
-  const blocked=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
-  assert.equal(blocked.status,429);
-  assert.equal(blocked.data.quota.remaining,0);
+test("legacy client-reported Live minute endpoint is disabled and cannot consume quota", async () => {
+  const { worker, usageStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/live-minute", { method: "POST", token: login.data.token, body: {} });
+  assert.equal(result.status, 410);
+  assert.match(result.data.error, /sunucu tarafındaki WebSocket oturumundan otomatik hesaplanır/);
+  assert.equal(usageStore.size, 0);
 });
 
 test("daily 100 MB file quota is enforced at R2 upload time", async () => {
@@ -1065,6 +1139,73 @@ test("image generation uses Nano Banana 2.1 with explicit 1K square output and v
   assert.deepEqual(capturedPayload.generationConfig.imageConfig, { aspectRatio: "1:1", imageSize: "1K" });
 });
 
+test("image generation falls back to Cloudflare FLUX when Gemini paid-tier image access is unavailable", async () => {
+  const image = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPwF//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9k=";
+  const { worker, requestedModels, usageStore, usageKey } = createWorker(
+    async () => new Response(JSON.stringify({ error: { message: "Image model unavailable on this API tier" } }), { status: 403 })
+  );
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  let aiCall;
+  const result = await call(worker, "/api/image", {
+    method: "POST",
+    token: login.data.token,
+    env: { AI: { run: async (model, input) => { aiCall = { model, input }; return { image }; } } },
+    body: { prompt: "A small lighthouse at sunrise" }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.provider, "cloudflare_workers_ai");
+  assert.equal(result.data.model, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(result.data.fallback_used, true);
+  assert.equal(result.data.image.mimeType, "image/jpeg");
+  assert.equal(result.data.image.data, image);
+  assert.ok(requestedModels.length >= 1, "Gemini primary image provider should be attempted first");
+  assert.equal(aiCall.model, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(aiCall.input.steps, 4);
+  assert.match(aiCall.input.prompt, /lighthouse/);
+  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const dateValues = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
+  const today = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
+  assert.equal(usageStore.get(usageKey("Argion", "image_generation", today))?.used, 1);
+});
+
+test("image generation uses Cloudflare FLUX when Gemini API key is not configured", async () => {
+  const image = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPwF//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9k=";
+  const { worker, requestedModels } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/image", {
+    method: "POST",
+    token: login.data.token,
+    env: {
+      GEMINI_API_KEY: "",
+      AI: { run: async model => { assert.equal(model, "@cf/black-forest-labs/flux-1-schnell"); return { image }; } }
+    },
+    body: { prompt: "A quiet forest cabin" }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.provider, "cloudflare_workers_ai");
+  assert.equal(requestedModels.length, 0, "Gemini must not be called when its API key is absent");
+});
+
+test("Cloudflare Workers AI free-allocation exhaustion refunds the image quota", async () => {
+  const { worker, usageStore, usageKey } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/image", {
+    method: "POST",
+    token: login.data.token,
+    env: {
+      GEMINI_API_KEY: "",
+      AI: { run: async () => { const error = new Error("Account limited: daily free allocation exceeded"); error.code = 3036; throw error; } }
+    },
+    body: { prompt: "A quota exhaustion test" }
+  });
+  assert.equal(result.status, 429);
+  assert.match(result.data.error, /günlük ücretsiz görsel kotası doldu/);
+  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const dateValues = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
+  const today = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
+  assert.equal(usageStore.get(usageKey("Argion", "image_generation", today))?.used, 0);
+});
+
 test("image generation provider failures are recorded for self-healing and quota is refunded", async () => {
   const incidents=[];
   const { worker, usageStore, usageKey } = createWorker(
@@ -1134,7 +1275,7 @@ test("oversized admin login requests are rejected", async () => {
   const request = new Request("https://mina-test.workers.dev/api/auth/login", {
     method: "POST",
     headers: {
-      Origin: "https://teknomail2025.github.io",
+      Origin: env.ALLOWED_ORIGINS.split(",")[0],
       "Content-Type": "application/json",
       "Content-Length": "9000"
     },
@@ -1245,7 +1386,7 @@ test("admin login rejects oversized streamed bodies even without Content-Length"
   const request = new Request("https://mina-test.workers.dev/api/auth/login", {
     method: "POST",
     headers: {
-      Origin: "https://teknomail2025.github.io",
+      Origin: env.ALLOWED_ORIGINS.split(",")[0],
       "Content-Type": "application/json"
     },
     body,
@@ -1305,6 +1446,8 @@ test("frontend applies chat capability to the composer and sends capability sett
   assert.match(frontendSource, /MINA_CAPABILITIES\.chat===false/);
   assert.match(frontendSource, /capabilities:\s*MINA_CAPABILITIES/);
   assert.match(frontendSource, /id="minaProviderSelect"/);
+  assert.match(frontendSource, /id="runMinaProviderConnectivityCheck"/);
+  assert.match(frontendSource, /api\/admin\/system\/providers\/check/);
   assert.doesNotMatch(frontendSource, /OPENAI_API_KEY|ANTHROPIC_API_KEY|HF_TOKEN/);
 });
 
@@ -1514,6 +1657,197 @@ test("frontend exposes discipline appeal and admin review controls", () => {
   assert.match(frontendSource, /rejectDisciplineAppeal/);
 });
 
+test("admin provider connectivity check reports API reachability without leaking credentials", async () => {
+  const observed = [];
+  const { worker, providerRequests } = createWorker(async (target, options) => {
+    observed.push({ target, options });
+    if (target.includes("generativelanguage.googleapis.com")) return new Response(JSON.stringify({ models: [] }), { status: 200 });
+    if (target === "https://api.openai.com/v1/models") return new Response(JSON.stringify({ error: { message: "private auth detail" } }), { status: 401 });
+    return new Response(JSON.stringify({ error: { message: "private rate detail" } }), { status: 429 });
+  });
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/admin/system/providers/check", {
+    method: "POST",
+    token: login.data.token,
+    env: {
+      GEMINI_API_KEY: "private-gemini-secret",
+      OPENAI_API_KEY: "private-openai-secret",
+      ANTHROPIC_API_KEY: "private-anthropic-secret"
+    },
+    body: {}
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.checks.gemini.status, "reachable");
+  assert.equal(result.data.checks.openai.status, "auth_rejected");
+  assert.equal(result.data.checks.openai.httpStatus, 401);
+  assert.equal(result.data.checks.anthropic.status, "rate_limited");
+  assert.equal(result.data.checks.anthropic.httpStatus, 429);
+  assert.equal(result.data.checks.cloudflareWorkersAi.status, "not_configured");
+  assert.equal(observed.length, 3);
+  assert.ok(observed.every(item => item.options.method === "GET"));
+  assert.ok(observed.every(item => item.options.signal));
+  assert.equal(observed.find(item => item.target.includes("generativelanguage"))?.options.headers["x-goog-api-key"], "private-gemini-secret");
+  assert.equal(observed.find(item => item.target.includes("api.openai.com"))?.options.headers.Authorization, "Bearer private-openai-secret");
+  assert.equal(observed.find(item => item.target.includes("api.anthropic.com"))?.options.headers["x-api-key"], "private-anthropic-secret");
+  assert.doesNotMatch(JSON.stringify(result.data), /private-gemini-secret|private-openai-secret|private-anthropic-secret|private auth detail|private rate detail/);
+  assert.match(result.data.limitations, /üretimi/);
+  assert.equal(providerRequests.length, 3);
+});
+
+test("admin provider connectivity check skips providers without configured keys", async () => {
+  const { worker, providerRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/admin/system/providers/check", {
+    method: "POST",
+    token: login.data.token,
+    env: { GEMINI_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" },
+    body: {}
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.data.checks, {
+    gemini: { status: "not_configured", httpStatus: null },
+    openai: { status: "not_configured", httpStatus: null },
+    anthropic: { status: "not_configured", httpStatus: null },
+    cloudflareWorkersAi: { status: "not_configured" }
+  });
+  assert.equal(providerRequests.length, 0);
+});
+
+test("Live WebSocket gateway rejects missing upgrades, invalid tickets, and foreign browser origins", async () => {
+  const { worker } = createWorker();
+  const noUpgrade = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=" + "A".repeat(43), {
+    headers: { Origin: env.ALLOWED_ORIGINS.split(",")[0] }
+  }), { ...env });
+  assert.equal(noUpgrade.status, 426);
+
+  const invalidTicket = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=short", {
+    headers: { Origin: env.ALLOWED_ORIGINS.split(",")[0], Upgrade: "websocket" }
+  }), { ...env });
+  assert.equal(invalidTicket.status, 401);
+
+  const foreignOrigin = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=" + "B".repeat(43), {
+    headers: { Origin: "https://attacker.example", Upgrade: "websocket" }
+  }), { ...env });
+  assert.equal(foreignOrigin.status, 403);
+});
+
+test("Live Worker gateway proxies Gemini WebSocket frames and terminates immediately when quota expires", async () => {
+  class FakeSocket {
+    constructor() { this.listeners = new Map(); this.sent = []; this.peer = null; this.closed = false; }
+    accept(options) { this.accepted = true; this.acceptOptions = options; }
+    addEventListener(name, callback) {
+      const list = this.listeners.get(name) || [];
+      list.push(callback);
+      this.listeners.set(name, list);
+    }
+    emit(name, event = {}) {
+      for (const callback of this.listeners.get(name) || []) callback(event);
+    }
+    send(data) {
+      if (this.closed) throw new Error("socket closed");
+      this.sent.push(data);
+      this.peer?.emit("message", { data });
+    }
+    close(code = 1000, reason = "") {
+      if (this.closed) return;
+      this.closed = true;
+      this.closeInfo = { code, reason };
+      this.emit("close", this.closeInfo);
+      if (this.peer && !this.peer.closed) {
+        this.peer.closed = true;
+        this.peer.closeInfo = this.closeInfo;
+        this.peer.emit("close", this.closeInfo);
+      }
+    }
+  }
+  class FakeWebSocketPair {
+    constructor() {
+      const client = new FakeSocket();
+      const server = new FakeSocket();
+      client.peer = server;
+      server.peer = client;
+      this[0] = client;
+      this[1] = server;
+    }
+  }
+  const upstream = new FakeSocket();
+  const { worker, liveSessionStore } = createWorker((url, options) => {
+    assert.match(url, /BidiGenerateContentConstrained/);
+    assert.equal(options.headers.Upgrade, "websocket");
+    return { status: 101, webSocket: upstream };
+  });
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const issued = await call(worker, "/api/live-token", {
+    method: "POST",
+    token: login.data.token,
+    body: {}
+  });
+  assert.equal(issued.status, 200);
+  const ticket = issued.data.ticket;
+  const nativeResponse = global.Response;
+  const nativePair = global.WebSocketPair;
+  global.WebSocketPair = FakeWebSocketPair;
+  global.Response = class extends nativeResponse {
+    constructor(body, init = {}) {
+      if (init.status === 101 && init.webSocket) {
+        const response = new nativeResponse(null, { status: 200 });
+        Object.defineProperty(response, "status", { value: 101 });
+        Object.defineProperty(response, "webSocket", { value: init.webSocket });
+        return response;
+      }
+      return new nativeResponse(body, init);
+    }
+  };
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  let client;
+  try {
+    const response = await worker.fetch(new Request(
+      "https://mina-test.workers.dev/api/live-session?ticket=" + encodeURIComponent(ticket),
+      { headers: { Origin: env.ALLOWED_ORIGINS.split(",")[0], Upgrade: "websocket" } }
+    ), { ...env });
+    assert.equal(response.status, 101);
+    client = response.webSocket;
+    assert.equal(upstream.accepted, true);
+    assert.equal(upstream.acceptOptions.allowHalfOpen, true);
+
+    client.send("client-audio-frame");
+    for (let i = 0; i < 20 && upstream.sent.length === 0; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(upstream.sent, ["client-audio-frame"]);
+
+    let received = null;
+    client.addEventListener("message", event => { received = event.data; });
+    upstream.emit("message", { data: "gemini-audio-frame" });
+    for (let i = 0; i < 20 && received === null; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(received, "gemini-audio-frame");
+
+    const session = liveSessionStore.get(ticket);
+    session.active = false;
+    session.reason = "quota_exhausted";
+    now += 5001;
+    client.send("must-not-forward");
+    for (let i = 0; i < 30 && !client.closed; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(client.closed, true, "the client socket must close when the server-side quota lease expires");
+    assert.deepEqual(upstream.sent, ["client-audio-frame"], "frames after quota exhaustion must never reach Google");
+  } finally {
+    if (client && !client.closed) client.close(1000, "test cleanup");
+    Date.now = originalNow;
+    global.Response = nativeResponse;
+    if (nativePair === undefined) delete global.WebSocketPair;
+    else global.WebSocketPair = nativePair;
+  }
+});
+
 test("live voice token provider failures are recorded for self-healing", async () => {
   const incidents=[];
   const { worker }=createWorker(
@@ -1547,8 +1881,8 @@ test("Live API HTTP 429 returns safe quota guidance without provider diagnostics
   assert.doesNotMatch(JSON.stringify(result.data), /private Live quota diagnostic|test-gemini-key/);
 });
 
-test("live voice token endpoint requires an authenticated session and creates a constrained ephemeral token", async () => {
-  const { worker, liveTokenRequests } = createWorker();
+test("live voice token endpoint requires authentication and stores Google token only in the Durable Object", async () => {
+  const { worker, liveTokenRequests, liveSessionStore } = createWorker();
   const guest = await call(worker, "/api/live-token", { method: "POST" });
   assert.equal(guest.status, 401);
   assert.equal(liveTokenRequests.length, 0, "guest requests must not reach Google");
@@ -1560,8 +1894,10 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.equal(login.status, 200);
   const result = await call(worker, "/api/live-token", { token: login.data.token, method: "POST" });
   assert.equal(result.status, 200);
-  assert.equal(result.data.token, "authTokens/test-ephemeral-token");
+  assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);
+  assert.equal(result.data.token, undefined, "Google ephemeral tokens must never be exposed to browsers or mobile clients");
   assert.equal(result.data.model, "models/gemini-3.8-live");
+  assert.equal(liveSessionStore.get(result.data.ticket)?.token, "authTokens/test-ephemeral-token", "Google token must be retained only in the server-side session store");
   assert.equal(liveTokenRequests.length, 1);
   assert.equal(liveTokenRequests[0].headers["x-goog-api-key"], env.GEMINI_API_KEY);
   assert.equal(liveTokenRequests[0].url, "https://generativelanguage.googleapis.com/v1beta/auth_tokens");
@@ -1583,6 +1919,20 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.ok(liveTokenRequests[0].payload.bidiGenerateContentSetup);
 });
 
+test("Live voice token endpoint fails closed when Durable Object quota sessions are unavailable", async () => {
+  const { worker, liveTokenRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/live-token", {
+    method: "POST",
+    token: login.data.token,
+    env: { MINA_LIVE_SESSIONS: null },
+    body: {}
+  });
+  assert.equal(result.status, 503);
+  assert.match(result.data.error, /oturum denetimi yapılandırılmamış/);
+  assert.equal(liveTokenRequests.length, 0, "the provider must not be contacted if server-side quota enforcement is unavailable");
+});
+
 test("Live voice token endpoint uses the configured Live model ID", async () => {
   const { worker, liveTokenRequests } = createWorker();
   const login = await call(worker, "/api/auth/login", {
@@ -1600,22 +1950,15 @@ test("Live voice token endpoint uses the configured Live model ID", async () => 
 });
 
 test("Live voice quota errors use the configured minute limit instead of a hard-coded value", async () => {
-  const { worker, liveTokenRequests } = createWorker();
+  const { worker, liveTokenRequests, usageStore, usageKey } = createWorker();
   const login = await call(worker, "/api/auth/login", {
     method: "POST",
     body: { username: "Argion", password: env.ADMIN_PASSWORD }
   });
   const config = { LIVE_MINUTES_DAILY_LIMIT: "1" };
-  const firstMinute = await call(worker, "/api/live-minute", {
-    method: "POST", token: login.data.token, env: config, body: {}
-  });
-  assert.equal(firstMinute.status, 200);
-  const blockedMinute = await call(worker, "/api/live-minute", {
-    method: "POST", token: login.data.token, env: config, body: {}
-  });
-  assert.equal(blockedMinute.status, 429);
-  assert.match(blockedMinute.data.error, /1 dakikalık/);
-  assert.doesNotMatch(blockedMinute.data.error, /10 dakikalık/);
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const quotaFixture = usageKey("Argion", "live_minutes", day);
+  usageStore.set(quotaFixture, { used: 1 });
   const blockedToken = await call(worker, "/api/live-token", {
     method: "POST", token: login.data.token, env: config, body: {}
   });
@@ -1817,6 +2160,31 @@ test("all configured chat providers receive Mina role, language, and durable mem
   }
 });
 
+test("OpenAI and Anthropic apply task-aware model routing and bounded request timeouts", async () => {
+  for (const provider of ["openai", "anthropic"]) {
+    const { worker, providerRequests } = createWorker();
+    const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+    const coding = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: { [provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]: "provider-test-key" },
+      body: { provider, messages: [{ role: "user", content: "Bu JavaScript fonksiyonundaki bug hatasını düzelt ve kodu refactor et." }] }
+    });
+    assert.equal(coding.status, 200, provider);
+    assert.equal(providerRequests[0].payload.model, provider === "openai" ? "gpt-4.1" : "claude-sonnet-4-5", provider);
+    assert.ok(providerRequests[0].signal instanceof AbortSignal, provider + " request must have an AbortSignal timeout");
+    assert.equal(providerRequests[0].signal.aborted, false, provider);
+
+    const fast = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: { [provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]: "provider-test-key" },
+      body: { provider, model: "fast", messages: [{ role: "user", content: "Bu JavaScript fonksiyonundaki bug hatasını düzelt." }] }
+    });
+    assert.equal(fast.status, 200, provider);
+    assert.equal(providerRequests[1].payload.model, provider === "openai" ? "gpt-4.1-mini" : "claude-haiku-4-5", provider);
+    assert.ok(providerRequests[1].signal instanceof AbortSignal, provider);
+  }
+});
+
 test("chat loads durable D1 memory into Gemini system context and reports generation diagnostics", async () => {
   let capturedPayload;
   const { worker, mockDb } = createWorker(async (url, options) => {
@@ -1877,7 +2245,19 @@ test("preview migration config can only target the isolated preview D1 database"
 
 
 
-test("every self-healing route requires a valid administrator session", async () => {
+test("every self-healing route requires a valid administrator session", async t => {
+  t.mock.method(globalThis, "fetch", async url => {
+    const target = String(url);
+    if (target === "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml") {
+      return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+    }
+    if (target === "https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/main/.github/workflows/mina-self-healing-runner.yml") {
+      return new Response("# MINA_SELF_HEALING_WORKFLOW_VERSION: 2\\n", { status: 200 });
+    }
+    throw new Error("Unexpected runner readiness URL: " + target);
+  });
   const { handleSelfHealingRequest, recordSelfHealingIncident } = await import("../src/self-healing.mjs");
   const { worker } = createWorker(undefined, handleSelfHealingRequest, recordSelfHealingIncident);
   const incidents = [];
@@ -1907,10 +2287,11 @@ test("every self-healing route requires a valid administrator session", async ()
     GITHUB_ACTIONS_TOKEN: "fake-runner-token",
     SELF_HEALING_APPROVAL_SECRET: "test-self-healing-approval-secret-at-least-32-chars",
     SELF_HEALING_RUNNER_ENABLED: "true",
-    SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox"
+    SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform"
   };
   const proposalId = "223e4567-e89b-42d3-a456-426614174000";
   const protectedRoutes = [
+    ["/api/admin/system/audit", "GET"],
     ["/api/admin/self-healing/status", "GET"],
     ["/api/admin/self-healing/report", "POST"],
     ["/api/admin/self-healing/incidents", "GET"],
@@ -2246,7 +2627,8 @@ test("live voice token is administrator-only and issues a one-use short-lived to
     body: {}
   });
   assert.equal(result.status, 200);
-  assert.equal(result.data.token, "authTokens/test-ephemeral-token");
+  assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);
+  assert.equal(result.data.token, undefined, "Google ephemeral tokens must remain server-side");
   assert.equal(result.data.model, "models/gemini-3.8-live");
   assert.equal(liveTokenRequests.length, 1);
   const payload = liveTokenRequests[0].payload;
@@ -2337,20 +2719,14 @@ test("browser voice handoff exports only the latest eight short text messages", 
   assert.match(voiceSource, /body:JSON\.stringify\(\{messages:liveContext\}\)/);
 });
 
-test("live voice token is not issued after the daily live-minute quota is exhausted", async () => {
-  const { worker, liveTokenRequests } = createWorker();
+test("live voice token is not issued after the Durable Object daily quota is exhausted", async () => {
+  const { worker, liveTokenRequests, usageStore, usageKey } = createWorker();
   const login = await call(worker, "/api/auth/login", {
     method: "POST",
     body: { username: "Argion", password: env.ADMIN_PASSWORD }
   });
-  for (let minute = 0; minute < 30; minute++) {
-    const result = await call(worker, "/api/live-minute", {
-      method: "POST",
-      token: login.data.token,
-      body: {}
-    });
-    assert.equal(result.status, 200);
-  }
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  usageStore.set(usageKey("Argion", "live_minutes", day), { used: 30 });
   const blocked = await call(worker, "/api/live-token", {
     method: "POST",
     token: login.data.token,

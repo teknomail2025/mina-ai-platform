@@ -261,28 +261,23 @@ class MinaApiClient {
     final data = _decode(response);
     if (response.statusCode < 200 ||
         response.statusCode >= 300 ||
-        data['token'] is! String ||
-        (data['token'] as String).isEmpty) {
+        data['ticket'] is! String ||
+        (data['ticket'] as String).isEmpty) {
       if (response.statusCode == 401) await _tokenStore.clear();
       throw MinaApiException(response.statusCode, _safeMessage(data['error']));
     }
     return data;
   }
 
-  Future<Map<String, dynamic>> consumeLiveMinute() async {
-    final headers = await _headersWithToken();
-    headers['Content-Type'] = 'application/json';
-    final response = await _http.post(
-      endpoint('/api/live-minute'),
-      headers: headers,
-      body: jsonEncode({}),
-    ).timeout(const Duration(seconds: 15));
-    final data = _decode(response);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (response.statusCode == 401) await _tokenStore.clear();
-      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+  Uri liveSessionUri(String ticket) {
+    if (!RegExp(r'^[A-Za-z0-9_-]{40,100}$').hasMatch(ticket)) {
+      throw ArgumentError.value(ticket, 'ticket', 'Invalid live session ticket.');
     }
-    return data;
+    final uri = endpoint('/api/live-session');
+    return uri.replace(
+      scheme: uri.scheme == 'https' ? 'wss' : 'ws',
+      queryParameters: {'ticket': ticket},
+    );
   }
 
   Future<Map<String, dynamic>> checkVoiceText(String text) async {

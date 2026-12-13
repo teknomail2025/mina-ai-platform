@@ -1,8 +1,46 @@
-const SANDBOX_RUNNER_REPOSITORY = "teknomail2025/mina-ai-platform-sandbox";
+const SELF_HEALING_RUNNER_REPOSITORY = "teknomail2025/mina-ai-platform";
 
-export function isSandboxRunnerConfigured(env) {
-  return env?.SELF_HEALING_SANDBOX_REPOSITORY === SANDBOX_RUNNER_REPOSITORY
+export function isSelfHealingRunnerConfigured(env) {
+  return env?.SELF_HEALING_RUNNER_REPOSITORY === SELF_HEALING_RUNNER_REPOSITORY
     && env?.SELF_HEALING_RUNNER_ENABLED === "true";
+}
+
+export async function checkSelfHealingRunnerWorkflow(env) {
+  if (!isSelfHealingRunnerConfigured(env)) return { state: "disabled", active: false };
+  if (!env?.GITHUB_ACTIONS_TOKEN) return { state: "token_missing", active: false };
+  if (typeof env.SELF_HEALING_APPROVAL_SECRET !== "string" || env.SELF_HEALING_APPROVAL_SECRET.length < 32) {
+    return { state: "approval_secret_missing", active: false };
+  }
+  try {
+    const response = await fetch(
+      "https://api.github.com/repos/" + SELF_HEALING_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml",
+      {
+        headers: {
+          "Accept": "application/vnd.github+json",
+          "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN,
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "Mina-Self-Healing"
+        },
+        signal: AbortSignal.timeout(8000)
+      }
+    );
+    if (response.status === 404) return { state: "missing", active: false };
+    if (response.status === 401 || response.status === 403) return { state: "access_denied", active: false };
+    if (!response.ok) return { state: "unavailable", active: false };
+    const workflow = await response.json();
+    if (workflow?.path !== ".github/workflows/mina-self-healing-runner.yml") return { state: "mismatch", active: false };
+    if (workflow?.state !== "active") return { state: "inactive", active: false };
+    const sourceResponse = await fetch(
+      "https://raw.githubusercontent.com/" + SELF_HEALING_RUNNER_REPOSITORY + "/main/.github/workflows/mina-self-healing-runner.yml",
+      { signal: AbortSignal.timeout(8000) }
+    );
+    if (!sourceResponse.ok) return { state: "unavailable", active: false };
+    const source = await sourceResponse.text();
+    if (!source.includes("# MINA_SELF_HEALING_WORKFLOW_VERSION: 2")) return { state: "outdated", active: false };
+    return { state: "active", active: true };
+  } catch {
+    return { state: "unavailable", active: false };
+  }
 }
 
 const ALLOWED_SOURCE_PATHS = Object.freeze([
@@ -144,7 +182,8 @@ function safeIncident(row) {
 
 export async function handleSelfHealingRequest(request, url, env, cors, json, readJsonLimited) {
   const path = url.pathname;
-  const route = path === "/api/admin/self-healing/status"
+  const route = path === "/api/admin/system/audit"
+    || path === "/api/admin/self-healing/status"
     || path === "/api/admin/self-healing/report"
     || path === "/api/admin/self-healing/incidents"
     || path === "/api/admin/self-healing/diagnose"
@@ -155,14 +194,130 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
 
   try {
     await ensureSelfHealingSchema(env.MINA_DB);
+    if (path === "/api/admin/system/audit" && request.method === "GET") {
+      let databaseReady = false;
+      try {
+        const probe = await env.MINA_DB.prepare("SELECT 1 AS ok").first();
+        databaseReady = Number(probe?.ok) === 1;
+      } catch {}
+      let fileStorageReady = false;
+      if (env.MINA_FILES && typeof env.MINA_FILES.list === "function") {
+        try {
+          await env.MINA_FILES.list({ limit: 1 });
+          fileStorageReady = true;
+        } catch {}
+      }
+      const adminAuth = {
+        usernameConfigured: typeof env.ADMIN_USERNAME === "string" && env.ADMIN_USERNAME.length > 0,
+        passwordReady: typeof env.ADMIN_PASSWORD === "string" && env.ADMIN_PASSWORD.length >= 12,
+        sessionSecretReady: typeof env.SESSION_SECRET === "string" && env.SESSION_SECRET.length >= 32
+      };
+      adminAuth.ready = adminAuth.usernameConfigured && adminAuth.passwordReady && adminAuth.sessionSecretReady && databaseReady;
+      const githubConfigured = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_REDIRECT_URI);
+      let githubConnection = "unknown";
+      try {
+        const connection = await env.MINA_DB.prepare("SELECT user_id FROM mina_github_connections WHERE user_id = ?").bind(String(env.ADMIN_USERNAME || "admin")).first();
+        githubConnection = connection ? "connected" : "not_connected";
+      } catch {}
+      const providers = {
+        gemini: { configured: !!env.GEMINI_API_KEY, connectivity: "not_tested" },
+        openai: { configured: !!env.OPENAI_API_KEY, connectivity: "not_tested" },
+        anthropic: { configured: !!env.ANTHROPIC_API_KEY, connectivity: "not_tested" }
+      };
+      const readLimit = (key, fallback) => {
+        const raw = env[key];
+        if (raw === undefined || raw === null || String(raw).trim() === "") return { value: fallback, source: "default" };
+        const value = Number(raw);
+        return Number.isSafeInteger(value) && value >= 1 && value <= 10000
+          ? { value, source: "configured" }
+          : { value: fallback, source: "invalid_defaulted" };
+      };
+      const limits = {
+        chat: readLimit("CHAT_DAILY_LIMIT", 100),
+        imageGeneration: readLimit("IMAGE_GENERATION_DAILY_LIMIT", 10),
+        imageAnalysis: readLimit("IMAGE_ANALYSIS_DAILY_LIMIT", 30),
+        liveMinutes: readLimit("LIVE_MINUTES_DAILY_LIMIT", 30),
+        videoAnalysis: readLimit("VIDEO_ANALYSIS_DAILY_LIMIT", 10)
+      };
+      const runnerWorkflow = await checkSelfHealingRunnerWorkflow(env);
+      const approvalSecretReady = typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32;
+      const runnerReady = runnerWorkflow.active && isSelfHealingRunnerConfigured(env) && approvalSecretReady;
+      const liveSessionManagerReady = !!env.MINA_LIVE_SESSIONS;
+      const workersAiReady = !!env.AI;
+      const checks = {
+        database: { status: databaseReady ? "ready" : "unavailable" },
+        imageGenerationFallback: {
+          status: workersAiReady ? "binding_configured" : "not_configured",
+          model: "@cf/black-forest-labs/flux-1-schnell",
+          freeQuotaFallback: true
+        },
+        liveVoice: {
+          status: liveSessionManagerReady ? "server_metered" : "not_configured",
+          sessionManager: "durable_object",
+          serverSideMinuteAccounting: liveSessionManagerReady,
+          ephemeralGoogleTokenExposedToClient: false
+        },
+        fileStorage: { status: fileStorageReady ? "ready" : env.MINA_FILES ? "unavailable" : "not_configured" },
+        adminAuth: { status: adminAuth.ready ? "ready" : "incomplete", ...adminAuth },
+        providers,
+        github: {
+          status: !githubConfigured ? "not_configured" : githubConnection === "connected" ? "connected" : githubConnection === "not_connected" ? "configured_not_connected" : "connection_unknown",
+          appConfigured: githubConfigured,
+          connection: githubConnection
+        },
+        selfHealing: {
+          status: runnerReady ? "ready" : runnerWorkflow.state,
+          incidentCapture: databaseReady,
+          aiDiagnosisConfigured: !!env.GEMINI_API_KEY,
+          runnerWorkflowState: runnerWorkflow.state,
+          approvalSecretReady,
+          patchExecution: false,
+          automaticCodeChanges: false,
+          approvalRequired: true
+        }
+      };
+      const warnings = [];
+      if (!databaseReady) warnings.push("D1 veritabanı erişilemiyor.");
+      if (!liveSessionManagerReady) warnings.push("Canlı sesin sunucu tarafı oturum ve dakika denetimi yapılandırılmamış.");
+      if (!workersAiReady) warnings.push("Gemini görsel modeli ücretli API erişimi gerektirebilir; ücretsiz Workers AI görsel yedeği yapılandırılmamış.");
+      if (!fileStorageReady) warnings.push(env.MINA_FILES ? "R2 deposuna erişilemiyor." : "R2 deposu yapılandırılmamış.");
+      if (!adminAuth.ready) warnings.push("Yönetici oturum güvenliği eksik yapılandırılmış.");
+      if (!providers.gemini.configured) warnings.push("Gemini API anahtarı eksik.");
+      if (!providers.openai.configured) warnings.push("OpenAI API anahtarı yapılandırılmamış.");
+      if (!providers.anthropic.configured) warnings.push("Anthropic API anahtarı yapılandırılmamış.");
+      if (!githubConfigured) warnings.push("GitHub App entegrasyonu yapılandırılmamış.");
+      if (!runnerReady) warnings.push("Kendi kendini onarma izole runner'ı hazır değil: " + runnerWorkflow.state + ".");
+      if (Object.values(limits).some(item => item.source === "invalid_defaulted")) warnings.push("Geçersiz günlük kota ayarı bulundu; varsayılan değer kullanılıyor.");
+      return json({
+        auditedAt: Date.now(),
+        overall: !databaseReady || !adminAuth.ready ? "critical" : warnings.length ? "needs_attention" : "configuration_ready_not_live_tested",
+        checks,
+        models: {
+          chat: env.GEMINI_MODEL || "gemini-3.8-flash",
+          advanced: env.GEMINI_COMPLEX_MODEL || env.GEMINI_MODEL || "gemini-3.8-flash",
+          fallback: env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite",
+          secondaryFallback: env.GEMINI_SECONDARY_FALLBACK_MODEL || "gemini-3.1-flash-lite",
+          image: env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-2.1",
+          live: env.GEMINI_LIVE_MODEL || "gemini-3.8-live"
+        },
+        limits,
+        providerConnectivityTested: false,
+        warnings
+      }, 200, { ...cors, "Cache-Control": "no-store" });
+    }
+
     if (path === "/api/admin/self-healing/status" && request.method === "GET") {
+      const runnerWorkflow = await checkSelfHealingRunnerWorkflow(env);
+      const approvalReady = typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32;
+      const runnerReady = runnerWorkflow.active && isSelfHealingRunnerConfigured(env) && approvalReady;
       return json({
         enabled: true,
         incidentCapture: true,
         aiDiagnosis: !!env.GEMINI_API_KEY,
-        patchGeneration: !!(env.GEMINI_API_KEY && env.GITHUB_ACTIONS_TOKEN && typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32 && isSandboxRunnerConfigured(env)),
-        isolatedTestRunner: !!(env.GITHUB_ACTIONS_TOKEN && typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32 && isSandboxRunnerConfigured(env)),
-        runnerWorkflowEnabled: isSandboxRunnerConfigured(env),
+        patchGeneration: !!(env.GEMINI_API_KEY && runnerReady),
+        isolatedTestRunner: !!runnerReady,
+        runnerWorkflowEnabled: !!runnerReady,
+        runnerWorkflowState: runnerWorkflow.state,
         patchExecution: false,
         automaticCodeChanges: false,
         approvalRequired: true,
@@ -244,7 +399,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
     if (patchMatch && request.method === "POST") {
       if (!env.GEMINI_API_KEY) return json({ error: "Düzeltme üretimi için GEMINI_API_KEY gerekli." }, 503, cors);
       if (!env.GITHUB_ACTIONS_TOKEN) return json({ error: "İzole test başlatmak için Cloudflare Worker Secret olarak GITHUB_ACTIONS_TOKEN eklenmeli." }, 503, cors);
-      if (!isSandboxRunnerConfigured(env)) return json({ error: "GitHub Actions onarım iş akışı varsayılan dala alınıp SELF_HEALING_RUNNER_ENABLED=true ayarlanana kadar düzeltme üretimi kapalı." }, 503, cors);
+      if (!isSelfHealingRunnerConfigured(env)) return json({ error: "Ana depodaki GitHub Actions onarım iş akışı varsayılan dala alınıp SELF_HEALING_RUNNER_ENABLED=true ve SELF_HEALING_RUNNER_REPOSITORY ayarlanana kadar düzeltme üretimi kapalı." }, 503, cors);
       if (typeof env.SELF_HEALING_APPROVAL_SECRET !== "string" || env.SELF_HEALING_APPROVAL_SECRET.length < 32) return json({ error: "İmzalı onay doğrulaması için SELF_HEALING_APPROVAL_SECRET yapılandırılmalı." }, 503, cors);
       const proposalId = patchMatch[1];
       const proposal = await env.MINA_DB.prepare("SELECT id, incident_id, summary, root_cause, risk_level, files_json, test_plan, status FROM mina_self_healing_proposals WHERE id = ?").bind(proposalId).first();
@@ -260,7 +415,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (!incident) return json({ error: "İlgili hata kaydı bulunamadı." }, 404, cors);
       let baseShaResponse;
       try {
-        baseShaResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/commits/main", {
+        baseShaResponse = await fetch("https://api.github.com/repos/" + SELF_HEALING_RUNNER_REPOSITORY + "/commits/main", {
           headers: { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
           signal: AbortSignal.timeout(10000)
         });
@@ -272,7 +427,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const sourceFiles = [];
       let sourceSize = 0;
       for (const filePath of suggestedFiles) {
-        const sourceUrl = "https://raw.githubusercontent.com/" + SANDBOX_RUNNER_REPOSITORY + "/" + baseSha + "/" + filePath.split("/").map(encodeURIComponent).join("/");
+        const sourceUrl = "https://raw.githubusercontent.com/" + SELF_HEALING_RUNNER_REPOSITORY + "/" + baseSha + "/" + filePath.split("/").map(encodeURIComponent).join("/");
         let sourceResponse;
         try { sourceResponse = await fetch(sourceUrl, { signal: AbortSignal.timeout(15000) }); }
         catch { return json({ error: "Kaynak dosyalar GitHub üzerinden alınamadı." }, 502, cors); }
@@ -323,7 +478,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (generatedPatch.meta?.changes !== 1) return json({ error: "Onarım isteğinin tekil kilidi değişti; hiçbir onarım başlatılmadı." }, 409, cors);
       let dispatchResponse;
       try {
-        dispatchResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml/dispatches", {
+        dispatchResponse = await fetch("https://api.github.com/repos/" + SELF_HEALING_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml/dispatches", {
         method: "POST",
         headers: { "Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
         body: JSON.stringify({ ref: "main", inputs: { proposal_id: proposalId, base_sha: baseSha, patch: generated.patch, approval_issued_at: approvalIssuedAt, approval_signature: approvalSignature } }),
