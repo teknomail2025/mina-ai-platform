@@ -242,8 +242,15 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const runnerWorkflow = await checkSelfHealingRunnerWorkflow(env);
       const approvalSecretReady = typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32;
       const runnerReady = runnerWorkflow.active && isSelfHealingRunnerConfigured(env) && approvalSecretReady;
+      const liveSessionManagerReady = !!env.MINA_LIVE_SESSIONS;
       const checks = {
         database: { status: databaseReady ? "ready" : "unavailable" },
+        liveVoice: {
+          status: liveSessionManagerReady ? "server_metered" : "not_configured",
+          sessionManager: "durable_object",
+          serverSideMinuteAccounting: liveSessionManagerReady,
+          ephemeralGoogleTokenExposedToClient: false
+        },
         fileStorage: { status: fileStorageReady ? "ready" : env.MINA_FILES ? "unavailable" : "not_configured" },
         adminAuth: { status: adminAuth.ready ? "ready" : "incomplete", ...adminAuth },
         providers,
@@ -265,6 +272,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       };
       const warnings = [];
       if (!databaseReady) warnings.push("D1 veritabanı erişilemiyor.");
+      if (!liveSessionManagerReady) warnings.push("Canlı sesin sunucu tarafı oturum ve dakika denetimi yapılandırılmamış.");
       if (!fileStorageReady) warnings.push(env.MINA_FILES ? "R2 deposuna erişilemiyor." : "R2 deposu yapılandırılmamış.");
       if (!adminAuth.ready) warnings.push("Yönetici oturum güvenliği eksik yapılandırılmış.");
       if (!providers.gemini.configured) warnings.push("Gemini API anahtarı eksik.");
