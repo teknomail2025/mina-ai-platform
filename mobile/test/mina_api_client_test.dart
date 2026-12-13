@@ -32,6 +32,17 @@ void main() {
       expect(() => client.endpoint('/admin'), throwsArgumentError);
       client.close();
     });
+
+    test('builds a secure Worker WebSocket URL from a one-time live ticket', () {
+      final client = MinaApiClient(tokenStore: _FakeTokenStore());
+      const ticket = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+      expect(
+        client.liveSessionUri(ticket).toString(),
+        'wss://mina-ai-api.teknomail2025.workers.dev/api/live-session?ticket=$ticket',
+      );
+      expect(() => client.liveSessionUri('short'), throwsArgumentError);
+      client.close();
+    });
   });
 
   group('MinaApiClient authentication', () {
