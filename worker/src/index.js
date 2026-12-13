@@ -632,10 +632,18 @@ export default {
       return json({error:"Google canlı ses bağlantısı kurulamadı. Biraz sonra tekrar dene."},502,cors);
     }
     const upstream=upstreamResponse.webSocket;
-    upstream.accept({allowHalfOpen:true});
-    const pair=new WebSocketPair();
-    const client=pair[0],server=pair[1];
-    server.accept({allowHalfOpen:true});
+    let pair,client,server;
+    try{
+      upstream.accept({allowHalfOpen:true});
+      pair=new WebSocketPair();
+      client=pair[0];server=pair[1];
+      server.accept({allowHalfOpen:true});
+    }catch(error){
+      try{upstream.close(1011,"Canlı ses proxy başlatılamadı.");}catch{}
+      try{await internalRequest("/end",{ticket,refundInitial:true,reason:"upstream_failed"});}catch{}
+      await recordSelfHealingIncident(env,url.pathname,new Error("Live voice WebSocket proxy initialization failed"));
+      return json({error:"Canlı ses bağlantısı başlatılamadı."},502,cors);
+    }
     let closed=false;
     let statusTimer=null;
     const finish=async(code=1000,reason="")=>{
