@@ -981,7 +981,7 @@
         <button type="button" class="settings-action secondary" id="refreshDiscipline">Disiplin kaydını yenile</button>
       </section>
       <section class="settings-section" data-settings-key="data">
-        <h3>Sohbetler ve veriler</h3><p>Sohbetler, projeler ve kitaplık bu tarayıcıda saklanır; MinaData hafızası yönetici hesabınla güvenli şekilde eşitlenir. Tarayıcı verilerini temizlemeden önce yerel verileri dışa aktar.</p>
+        <h3>Sohbetler ve veriler</h3><p>Sohbetler, projeler ve kitaplık yönetici hesabınla D1 bulut çalışma alanında sürüm kontrollü biçimde eşitlenir. Tarayıcıda yerel önbellek tutulur; çakışmalarda otomatik üzerine yazma yapılmaz.</p>
         <div class="settings-actions"><button type="button" class="settings-action" id="exportMinaData">Mina verilerini dışa aktar</button><button type="button" class="settings-action secondary" id="openClearChats">Sohbet geçmişini yönet</button></div>
         <small class="settings-status" id="dataExportStatus" aria-live="polite"></small>
       </section>
