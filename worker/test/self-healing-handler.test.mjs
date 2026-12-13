@@ -291,12 +291,19 @@ test("manual approval gates patch generation; signed patch is dispatched for iso
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {
     requestCount += 1;
     const target = String(url);
-    if (target.endsWith("/commits/main")) return jsonResponse({ sha: baseSha });
-    if (target.includes("raw.githubusercontent.com/")) return new Response(originalSource, { status: 200 });
+    if (target.endsWith("/commits/main")) {
+      assert.equal(target, "https://api.github.com/repos/teknomail2025/mina-ai-platform/commits/main");
+      return jsonResponse({ sha: baseSha });
+    }
+    if (target.includes("raw.githubusercontent.com/")) {
+      assert.ok(target.startsWith("https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/"), "repair source must come from the main Mina repository");
+      return new Response(originalSource, { status: 200 });
+    }
     if (target.includes("generativelanguage.googleapis.com/")) {
       return jsonResponse({ candidates: [{ content: { parts: [{ text: JSON.stringify({ explanation: "Normalize the empty answer branch.", patch }) }] } }] });
     }
     if (target.endsWith("/dispatches")) {
+      assert.equal(target, "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/dispatches");
       assert.equal(options.method, "POST");
       assert.equal(options.headers.Authorization, "Bearer fake-runner-token");
       dispatchInputs = JSON.parse(options.body).inputs;
