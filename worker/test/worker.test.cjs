@@ -9,7 +9,7 @@ const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.j
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
-  .replace(/^export \\{ MinaLiveQuotaSession \\} from "\\.\\/live-session\\.mjs";\\s*/m, "");
+  .replace(/^export \\{ MinaLiveQuotaSession \\} from "\\.\\/live-session\\.mjs";\\s*/m, "")
   .replace("export default {", "return {");
 
 const env = {
