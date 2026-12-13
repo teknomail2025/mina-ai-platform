@@ -157,6 +157,32 @@ test("Concurrent Live ticket claims reserve only one initial minute", async () =
   assert.equal(env.MINA_DB.used("admin"), 1);
 });
 
+test("Live minute reservations follow Istanbul day boundaries when an alarm runs late", async () => {
+  const { session, env } = setup(5);
+  const originalNow = Date.now;
+  let now = Date.parse("2026-12-13T23:59:30+03:00");
+  Date.now = () => now;
+  try {
+    const startedAt = now;
+    const ticket = await initialize(session, "J".repeat(43), startedAt + 10 * 60_000);
+    await session.fetch(request("/claim", "POST", { ticket }));
+    const firstDay = [...env.MINA_DB.rows.keys()].find(key => key.startsWith("admin|live_minutes|"));
+    assert.equal(firstDay, "admin|live_minutes|2026-12-13");
+
+    now = startedAt + 60_000;
+    await session.fetch(request("/status?ticket=" + ticket));
+    await session.alarm();
+    const days = [...env.MINA_DB.rows.keys()].sort();
+    assert.deepEqual(days, [
+      "admin|live_minutes|2026-12-13",
+      "admin|live_minutes|2026-12-14"
+    ]);
+    assert.equal(env.MINA_DB.used("admin"), 2);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
 test("Live quota alarm stops charging when the Worker proxy heartbeat disappears", async () => {
   const { session, env, storage } = setup(5);
   const originalNow = Date.now;
