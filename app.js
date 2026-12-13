@@ -1016,6 +1016,8 @@
         <div class="settings-info-row"><strong>Genel sistem denetimi</strong><span id="minaSystemAuditStatus">Henüz çalıştırılmadı</span></div>
         <div class="settings-status" id="minaSystemAuditSummary" aria-live="polite">D1, R2, yönetici güvenliği, AI sağlayıcı ayarları ve onarım altyapısı henüz denetlenmedi.</div>
         <button type="button" class="settings-action secondary" id="runMinaSystemAudit">Temel sistem ayarlarını denetle</button>
+        <button type="button" class="settings-action secondary" id="runMinaProviderConnectivityCheck">Sağlayıcı API erişimini test et</button>
+        <div class="settings-status" id="minaProviderConnectivitySummary" aria-live="polite">Sağlayıcı API erişimi henüz çağrı yapılarak test edilmedi.</div>
         <label class="settings-control-label" for="selfHealingIncidentSelect">Hata kayıtları</label>
         <select id="selfHealingIncidentSelect" class="settings-select"><option value="">Hata kayıtları yükleniyor…</option></select>
         <div class="settings-info-row"><strong>Seçili hata</strong><span id="selfHealingIncidentDetails">Henüz kayıt yok.</span></div>
@@ -1177,6 +1179,21 @@
       finally{button.disabled=false;}
     };
     $("runMinaSystemAudit").addEventListener("click",runMinaSystemAudit);
+    $("runMinaProviderConnectivityCheck").addEventListener("click",async()=>{
+      const button=$("runMinaProviderConnectivityCheck"),summary=$("minaProviderConnectivitySummary");
+      button.disabled=true;summary.textContent="Sağlayıcı API erişimleri kontrol ediliyor…";
+      try{
+        const response=await fetch(API_BASE+"/api/admin/system/providers/check",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(data.error||"Sağlayıcı bağlantı testi başarısız.");
+        const labels={reachable:"Erişilebilir",not_configured:"Yapılandırılmamış",auth_rejected:"Kimlik doğrulama reddedildi",rate_limited:"İstek sınırına ulaşıldı",timeout:"Zaman aşımı",unavailable:"Erişilemiyor"};
+        const names={gemini:"Google Gemini",openai:"OpenAI",anthropic:"Anthropic Claude"};
+        const lines=Object.entries(names).map(([key,name])=>name+": "+(labels[data.checks?.[key]?.status]||"Bilinmiyor")+(data.checks?.[key]?.httpStatus?" (HTTP "+data.checks[key].httpStatus+")":""));
+        lines.push(data.limitations||"Bu test gerçek model üretimini doğrulamaz.");
+        summary.textContent=lines.join("\n");
+      }catch(error){summary.textContent=error.message||"Sağlayıcı bağlantı testi tamamlanamadı.";}
+      finally{button.disabled=false;}
+    });
     $("refreshSelfHealing").addEventListener("click",refreshSelfHealing);
     $("diagnoseSelfHealingIncident").addEventListener("click",async()=>{
       const incidentId=$("selfHealingIncidentSelect").value;
