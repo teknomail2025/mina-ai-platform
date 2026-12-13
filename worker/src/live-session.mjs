@@ -128,6 +128,7 @@ export class MinaLiveQuotaSession {
     session.billedMinutes = 1;
     session.usageDay = quota.day;
     session.startedAt = Date.now();
+    session.lastHeartbeatAt = Date.now();
     await this.state.storage.put(SESSION_KEY, session);
     await this.state.storage.setAlarm(Math.min(Date.now() + MINUTE_MS, session.expiresAt));
     return json({ token: session.token, model: session.model, expiresAt: session.expiresAt });
@@ -137,6 +138,10 @@ export class MinaLiveQuotaSession {
     const ticket = new URL(request.url).searchParams.get("ticket");
     const session = await this.state.storage.get(SESSION_KEY);
     if (!session || ticket !== session.ticket) return json({ error: "Canlı oturum bileti geçersiz." }, 401);
+    if (session.active === true) {
+      session.lastHeartbeatAt = Date.now();
+      await this.state.storage.put(SESSION_KEY, session);
+    }
     return json({
       active: session.active === true && session.expiresAt > Date.now(),
       reason: session.reason || (session.expiresAt <= Date.now() ? "expired" : null),
@@ -169,6 +174,14 @@ export class MinaLiveQuotaSession {
       return;
     }
     if (session.active !== true) return;
+    if (Date.now() - Number(session.lastHeartbeatAt || 0) > 30_000) {
+      session.active = false;
+      session.reason = "proxy_disconnected";
+      session.token = "";
+      await this.state.storage.put(SESSION_KEY, session);
+      await this.state.storage.deleteAlarm();
+      return;
+    }
     if (Date.now() >= session.expiresAt) {
       session.active = false;
       session.reason = "expired";
