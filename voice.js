@@ -7,7 +7,7 @@
   const status = $("liveVoiceStatus"), transcript = $("liveVoiceTranscript"), orb = $("liveVoiceOrb");
   const closeBtn = $("liveVoiceClose"), endBtn = $("liveVoiceEnd"), muteBtn = $("liveVoiceMute");
   const API_BASE = (window.MINA_API_BASE || "https://mina-ai-api.teknomail2025.workers.dev").replace(/\/$/, "");
-  let socket=null, stream=null, audioContext=null, processor=null, source=null, silentGain=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", pendingOutputText="", moderationBusy=false, moderationSessionId=0, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, connecting=false, sessionId=0, lastUnexpectedCloseCode=0;
+  let socket=null, stream=null, audioContext=null, processor=null, source=null, silentGain=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", pendingOutputText="", pendingAudioChunks=[], pendingAudioBytes=0, userAudioSinceTurn=false, moderationBusy=false, moderationSessionId=0, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, connecting=false, sessionId=0, lastUnexpectedCloseCode=0;
   const ui = value => window.MinaI18n?.t(value) || value;
   let lastVoiceIncidentAt = 0;
   function reportVoiceIncident(message, error) {
@@ -28,44 +28,52 @@
   }
   const setStatus = (s, state="") => { status.textContent=ui(s); orb.dataset.state=state; };
   async function moderateVoiceText(text,currentSessionId) {
-    if(!text||currentSessionId!==sessionId)return;
-    moderationQueue.push({text,sessionId:currentSessionId});
-    if(moderationBusy&&moderationSessionId===currentSessionId)return;
-    moderationBusy=true;moderationSessionId=currentSessionId;
-    try{
-      while(moderationQueue.length&&active&&currentSessionId===sessionId){
-        const item=moderationQueue.shift();
-        if(item.sessionId!==currentSessionId)continue;
-        const spoken=item.text;
+    if(!text||currentSessionId!==sessionId)return false;
+    return new Promise(resolve=>{
+      moderationQueue.push({text,sessionId:currentSessionId,resolve});
+      if(moderationBusy&&moderationSessionId===currentSessionId)return;
+      moderationBusy=true;moderationSessionId=currentSessionId;
+      void (async()=>{
         try{
-          const response=await fetch(API_BASE+"/api/discipline/voice-check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:spoken})});
-          const data=await response.json().catch(()=>({}));
-          if(currentSessionId!==sessionId)return;
-          if(!response.ok&&!(response.status===429&&data.restricted===true)){
-            moderationQueue.length=0;
-            if(currentSessionId===sessionId)setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
-            await cleanup(false,currentSessionId);
-            return;
+          while(moderationQueue.length&&active&&currentSessionId===sessionId){
+            const item=moderationQueue.shift();
+            if(item.sessionId!==currentSessionId){item.resolve(false);continue;}
+            try{
+              const response=await fetch(API_BASE+"/api/discipline/voice-check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:item.text})});
+              const data=await response.json().catch(()=>({}));
+              if(currentSessionId!==sessionId){item.resolve(false);return;}
+              if(!response.ok&&!(response.status===429&&data.restricted===true)){
+                item.resolve(false);
+                if(currentSessionId===sessionId)setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
+                await cleanup(false,currentSessionId);
+                return;
+              }
+              if(data.warning){
+                transcript.textContent=ui("Mina: ")+(data.message||"Baba, lütfen saygılı konuşalım.");
+                setStatus("Mina sana bir uyarı verdi.","listening");
+              }
+              if(response.status===429||data.restricted){
+                item.resolve(false);
+                transcript.textContent=ui("Mina: ")+(data.error||"Sesli sohbet geçici olarak kısıtlandı.");
+                if(currentSessionId===sessionId)setStatus(data.error||"Sesli sohbet geçici olarak kısıtlandı.","error");
+                await cleanup(false,currentSessionId);
+                return;
+              }
+              item.resolve(true);
+            }catch(error){
+              item.resolve(false);
+              if(active&&currentSessionId===sessionId){
+                if(currentSessionId===sessionId)setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
+                await cleanup(false,currentSessionId);
+              }
+              return;
+            }
           }
-          if(data.warning){
-            transcript.textContent=ui("Mina: ")+(data.message||"Baba, lütfen saygılı konuşalım.");
-            setStatus("Mina sana bir uyarı verdi.","listening");
-          }
-          if(response.status===429||data.restricted){
-            transcript.textContent=ui("Mina: ")+(data.error||"Sesli sohbet geçici olarak kısıtlandı.");
-            moderationQueue.length=0;
-            if(currentSessionId===sessionId)setStatus(data.error||"Sesli sohbet geçici olarak kısıtlandı.","error");
-            await cleanup(false,currentSessionId);
-          }
-        }catch(error){
-          if(active&&currentSessionId===sessionId){
-            moderationQueue=moderationQueue.filter(item=>item.sessionId!==currentSessionId);
-            if(currentSessionId===sessionId)setStatus("Sesli sohbet güvenlik kontrolü yapılamadığı için kapatıldı.","error");
-            await cleanup(false,currentSessionId);
-          }
+        }finally{
+          if(moderationSessionId===currentSessionId){moderationBusy=false;moderationSessionId=0;}
         }
-      }
-    }finally{if(moderationSessionId===currentSessionId){moderationBusy=false;moderationSessionId=0;}}
+      })();
+    });
   }
   function friendlyVoiceError(error) {
     if(error?.name==="NotAllowedError"||error?.name==="SecurityError")return "Mikrofon izni verilmedi. Tarayıcı adres çubuğundaki mikrofon iznini açıp yeniden dene.";
@@ -121,7 +129,7 @@
     lastUnexpectedCloseCode=0;
     const currentSessionId=++sessionId;
     connecting=true;moderationBusy=false;moderationSessionId=0;
-    panel.hidden=false;openBtn.disabled=true;intentionalClose=false;pendingInputText="";pendingOutputText="";moderationQueue.length=0;setStatus("Güvenli ses bağlantısı kuruluyor…");
+    panel.hidden=false;openBtn.disabled=true;intentionalClose=false;pendingInputText="";pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;userAudioSinceTurn=false;moderationQueue.splice(0).forEach(item=>item.resolve?.(false));setStatus("Güvenli ses bağlantısı kuruluyor…");
     try{
       if(!navigator.mediaDevices?.getUserMedia||!(window.AudioContext||window.webkitAudioContext)||!window.WebSocket) throw new Error("Bu tarayıcı canlı ses veya mikrofon erişimini desteklemiyor. Güncel Chrome ya da Edge kullan.");
       const microphoneStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
@@ -165,20 +173,39 @@
           return;
         }
         const interrupted=!!msg.serverContent?.interrupted;
-        if(interrupted){stopPlayback();pendingOutputText="";setStatus("Seni dinliyorum…","listening");}
+        if(interrupted){stopPlayback();pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;setStatus("Seni dinliyorum…","listening");}
         const inputText=msg.serverContent?.inputTranscription?.text;
         const outputText=msg.serverContent?.outputTranscription?.text;
         if(inputText){pendingInputText+=inputText;transcript.textContent=ui("Sen: ")+pendingInputText;}
-        if(outputText&&!interrupted){pendingOutputText+=outputText;transcript.textContent=ui("Mina: ")+pendingOutputText;}
+        if(outputText&&!interrupted)pendingOutputText+=outputText;
         const parts=msg.serverContent?.modelTurn?.parts||[];
-        if(!interrupted){for(const part of parts){const data=part.inlineData?.data||part.inline_data?.data;if(data)playPcm(data,currentSessionId);}}
+        if(!interrupted){
+          for(const part of parts){
+            const data=part.inlineData?.data||part.inline_data?.data;
+            if(!data)continue;
+            pendingAudioBytes+=Math.floor(data.length*3/4);
+            if(pendingAudioBytes>8*1024*1024){void failVoice("Mina ses yanıtı izin verilen boyutu aştı.",currentSessionId);return;}
+            pendingAudioChunks.push(data);
+          }
+        }
         if(msg.serverContent?.turnComplete){
           const completedInput=pendingInputText.trim();
           const completedOutput=pendingOutputText.trim();
-          pendingInputText="";pendingOutputText="";
-          if(completedInput||completedOutput)window.MINA_ADD_VOICE_TURN?.(completedInput,completedOutput);
-          if(completedInput)void moderateVoiceText(completedInput,currentSessionId);
-          if(!playing.length)setStatus("Seni dinliyorum…","listening");
+          const completedAudio=pendingAudioChunks;
+          const userAudio=userAudioSinceTurn;
+          pendingInputText="";pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;userAudioSinceTurn=false;
+          if(userAudio&&!completedInput){void failVoice("Konuşma metni güvenlik kontrolü için alınamadı. Sesli oturum durduruldu.",currentSessionId);return;}
+          void (async()=>{
+            if(completedInput&&!await moderateVoiceText(completedInput,currentSessionId))return;
+            if(currentSessionId!==sessionId||!active)return;
+            if(completedInput||completedOutput)window.MINA_ADD_VOICE_TURN?.(completedInput,completedOutput);
+            if(completedOutput)transcript.textContent=ui("Mina: ")+completedOutput;
+            for(const chunk of completedAudio){
+              if(currentSessionId!==sessionId||!active)return;
+              playPcm(chunk,currentSessionId);
+            }
+            if(!completedAudio.length&&!playing.length)setStatus("Seni dinliyorum…","listening");
+          })();
         }
         if(msg.error){reportVoiceIncident("Live voice provider error: "+(msg.error.message||"unknown error"));void failVoice(ui("Ses bağlantısı hatası: ")+(msg.error.message||ui("bilinmeyen hata")),currentSessionId);}
       };
@@ -209,7 +236,7 @@
     micProcessor.onaudioprocess=e=>{
       if(currentSessionId!==sessionId||!active||muted||socket!==micSocket||micSocket.readyState!==WebSocket.OPEN)return;
       const data=pcmToBase64(e.inputBuffer.getChannelData(0),micAudioContext.sampleRate);
-      micSocket.send(JSON.stringify({realtimeInput:{audio:{data,mimeType:"audio/pcm;rate=16000"}}}));
+      userAudioSinceTurn=true;micSocket.send(JSON.stringify({realtimeInput:{audio:{data,mimeType:"audio/pcm;rate=16000"}}}));
     };
     micSource.connect(micProcessor);micProcessor.connect(micSilentGain);micSilentGain.connect(micAudioContext.destination);
   }
@@ -219,7 +246,7 @@
     intentionalClose=true;
     if(setupTimer)clearTimeout(setupTimer);setupTimer=null;
     if(liveQuotaTimer)clearInterval(liveQuotaTimer);liveQuotaTimer=null;
-    active=false;muted=false;pendingInputText="";pendingOutputText="";moderationQueue.length=0;moderationBusy=false;moderationSessionId=0;stopPlayback();
+    active=false;muted=false;pendingInputText="";pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;userAudioSinceTurn=false;moderationQueue.splice(0).forEach(item=>item.resolve?.(false));moderationBusy=false;moderationSessionId=0;stopPlayback();
     try{processor?.disconnect();source?.disconnect();silentGain?.disconnect();}catch{}
     processor=null;source=null;silentGain=null;
     stream?.getTracks().forEach(t=>t.stop());stream=null;
