@@ -188,6 +188,8 @@ test("system audit reports read-only configuration checks without exposing secre
   assert.equal(data.checks.liveVoice.status, "not_configured");
   assert.equal(data.checks.liveVoice.serverSideMinuteAccounting, false);
   assert.equal(data.checks.liveVoice.ephemeralGoogleTokenExposedToClient, false);
+  assert.equal(data.checks.imageGenerationFallback.status, "not_configured");
+  assert.equal(data.checks.imageGenerationFallback.model, "@cf/black-forest-labs/flux-1-schnell");
   assert.equal(data.checks.fileStorage.status, "ready");
   assert.equal(data.checks.adminAuth.status, "ready");
   assert.equal(data.checks.providers.gemini.configured, true);
@@ -203,6 +205,7 @@ test("system audit reports read-only configuration checks without exposing secre
   assert.doesNotMatch(JSON.stringify(data), /secret-gemini-key|secret-openai-key|github-secret|github-actions-token/);
   assert.ok(data.warnings.some(item => item.includes("Geçersiz günlük kota")));
   assert.ok(data.warnings.some(item => item.includes("sunucu tarafı oturum ve dakika denetimi")));
+  assert.ok(data.warnings.some(item => item.includes("ücretsiz Workers AI görsel yedeği")));
 });
 
 test("status endpoint reports configured capabilities without exposing secrets", async t => {
