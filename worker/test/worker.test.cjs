@@ -1949,7 +1949,7 @@ test("every self-healing route requires a valid administrator session", async t 
   };
   const proposalId = "223e4567-e89b-42d3-a456-426614174000";
   const protectedRoutes = [
-    ["/api/admin/self-healing/status", "GET"],
+    ["/api/admin/system/audit", "/api/admin/self-healing/status", "GET"],
     ["/api/admin/self-healing/report", "POST"],
     ["/api/admin/self-healing/incidents", "GET"],
     ["/api/admin/self-healing/diagnose", "POST"],
