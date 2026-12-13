@@ -1103,6 +1103,7 @@
           token_missing:"GITHUB_ACTIONS_TOKEN eksik",
           approval_secret_missing:"SELF_HEALING_APPROVAL_SECRET eksik veya kısa",
           missing:"GitHub Actions iş akışı ana depoda bulunamadı",
+          outdated:"GitHub Actions iş akışı eski sürüm; güncelleme gerekli",
           inactive:"GitHub Actions iş akışı devre dışı",
           access_denied:"GitHub Actions erişimi reddedildi",
           mismatch:"GitHub Actions iş akışı yolu doğrulanamadı",
