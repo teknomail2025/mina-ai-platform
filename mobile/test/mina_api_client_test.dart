@@ -418,7 +418,7 @@ void main() {
       client.close();
     });
 
-    test('creates a short-lived Live Voice token with authenticated chat context', () async {
+    test('creates a short-lived Live Voice ticket with authenticated chat context', () async {
       final tokenStore = _FakeTokenStore()..token = 'session-token';
       final httpClient = _FakeHttpClient((request) {
         expect(request.url.path, '/api/live-token');
@@ -426,7 +426,7 @@ void main() {
         final body = jsonDecode((request as http.Request).body) as Map;
         expect(body['messages'], [{'role': 'user', 'content': 'Önceki mesaj'}]);
         return http.Response(
-          jsonEncode({'token': 'temporary-live-token', 'model': 'models/gemini-live'}),
+          jsonEncode({'ticket': 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', 'model': 'models/gemini-live'}),
           200,
           headers: {'content-type': 'application/json'},
         );
@@ -435,7 +435,8 @@ void main() {
       final result = await client.createLiveToken(
         messages: [{'role': 'user', 'content': 'Önceki mesaj'}],
       );
-      expect(result['token'], 'temporary-live-token');
+      expect(result['ticket'], 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB');
+      expect(result.containsKey('token'), isFalse);
       expect(result['model'], 'models/gemini-live');
       client.close();
     });
