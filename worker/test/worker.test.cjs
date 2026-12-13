@@ -321,7 +321,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
 }
 
 async function call(worker, endpoint, options = {}) {
-  const headers = new Headers({ Origin: "https://teknomail2025.github.io" });
+  const headers = new Headers({ Origin: env.ALLOWED_ORIGINS.split(",")[0] });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.token) headers.set("Authorization", "Bearer " + options.token);
   headers.set("CF-Connecting-IP", options.ip || "203.0.113.10");
@@ -339,7 +339,7 @@ test("CORS preflight allows MinaData PUT with authorization", async () => {
   const request = new Request("https://mina-test.workers.dev/api/memory", {
     method: "OPTIONS",
     headers: {
-      Origin: "https://teknomail2025.github.io",
+      Origin: env.ALLOWED_ORIGINS.split(",")[0],
       "Access-Control-Request-Method": "PUT",
       "Access-Control-Request-Headers": "authorization,content-type"
     }
@@ -1173,7 +1173,7 @@ test("oversized admin login requests are rejected", async () => {
   const request = new Request("https://mina-test.workers.dev/api/auth/login", {
     method: "POST",
     headers: {
-      Origin: "https://teknomail2025.github.io",
+      Origin: env.ALLOWED_ORIGINS.split(",")[0],
       "Content-Type": "application/json",
       "Content-Length": "9000"
     },
@@ -1284,7 +1284,7 @@ test("admin login rejects oversized streamed bodies even without Content-Length"
   const request = new Request("https://mina-test.workers.dev/api/auth/login", {
     method: "POST",
     headers: {
-      Origin: "https://teknomail2025.github.io",
+      Origin: env.ALLOWED_ORIGINS.split(",")[0],
       "Content-Type": "application/json"
     },
     body,
@@ -1556,12 +1556,12 @@ test("frontend exposes discipline appeal and admin review controls", () => {
 test("Live WebSocket gateway rejects missing upgrades, invalid tickets, and foreign browser origins", async () => {
   const { worker } = createWorker();
   const noUpgrade = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=" + "A".repeat(43), {
-    headers: { Origin: "https://teknomail2025.github.io" }
+    headers: { Origin: env.ALLOWED_ORIGINS.split(",")[0] }
   }));
   assert.equal(noUpgrade.status, 426);
 
   const invalidTicket = await worker.fetch(new Request("https://mina-test.workers.dev/api/live-session?ticket=short", {
-    headers: { Origin: "https://teknomail2025.github.io", Upgrade: "websocket" }
+    headers: { Origin: env.ALLOWED_ORIGINS.split(",")[0], Upgrade: "websocket" }
   }));
   assert.equal(invalidTicket.status, 401);
 
