@@ -50,7 +50,7 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       const payload = JSON.parse(options.body || "{}");
       interactionRequests.push({ url: target, headers: options.headers, payload });
       if (fetchOverride) return fetchOverride(target, options);
-      return new Response(JSON.stringify({ output_text: "Gemini video test yanıtı" }), {
+      return new Response(JSON.stringify({ steps: [{ type: "model_output", content: [{ type: "text", text: "Gemini video test yanıtı" }] }] }), {
         status: 200,
         headers: { "Content-Type": "application/json" }
       });
@@ -858,7 +858,7 @@ test("video analysis switches to the configured fallback model after HTTP 503", 
     if (payload.model === "gemini-3.8-flash") {
       return new Response(JSON.stringify({ error: { message: "temporary video capacity" } }), { status: 503 });
     }
-    return new Response(JSON.stringify({ output_text: "Yedek model video özeti" }), { status: 200 });
+    return new Response(JSON.stringify({ steps: [{ type: "model_output", content: [{ type: "text", text: "Yedek model video özeti" }] }] }), { status: 200 });
   });
   const login = await call(worker, "/api/auth/login", {
     method: "POST",
