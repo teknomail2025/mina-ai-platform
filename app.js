@@ -1171,7 +1171,7 @@
         if(data.warnings?.length)lines.push("Uyarılar: "+data.warnings.join(" "));
         lines.push("Not: AI sağlayıcılarının API erişimi bu denetimde çağrı yapılarak test edilmedi.");
         summary.textContent=lines.join("\n");
-        status.textContent=data.overall==="configuration_ready"?"Yapılandırma hazır":data.overall==="critical"?"Kritik eksikler var":"Dikkat gerektiren eksikler var";
+        status.textContent=data.overall==="configuration_ready_not_live_tested"?"Ayarlar hazır · API bağlantıları test edilmedi":data.overall==="configuration_ready"?"Yapılandırma hazır":data.overall==="critical"?"Kritik eksikler var":"Dikkat gerektiren eksikler var";
       }catch(error){status.textContent="Denetim başarısız";summary.textContent=error.message||"Sistem denetimi yapılamadı.";}
       finally{button.disabled=false;}
     };
