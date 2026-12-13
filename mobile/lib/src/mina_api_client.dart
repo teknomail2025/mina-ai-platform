@@ -261,12 +261,192 @@ class MinaApiClient {
     final data = _decode(response);
     if (response.statusCode < 200 ||
         response.statusCode >= 300 ||
-        data['token'] is! String ||
-        (data['token'] as String).isEmpty) {
+        data['ticket'] is! String ||
+        (data['ticket'] as String).isEmpty) {
       if (response.statusCode == 401) await _tokenStore.clear();
       throw MinaApiException(response.statusCode, _safeMessage(data['error']));
     }
     return data;
+  }
+
+  Uri liveSessionUri(String ticket) {
+    if (!RegExp(r'^[A-Za-z0-9_-]{40,100}
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/live-minute'),
+      headers: headers,
+      body: jsonEncode({}),
+    ).timeout(const Duration(seconds: 15));
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> checkVoiceText(String text) async {
+    final value = text.trim();
+    if (value.isEmpty || value.length > 2000) {
+      throw ArgumentError.value(
+        text,
+        'text',
+        'Voice text must be 1 to 2000 characters.',
+      );
+    }
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/discipline/voice-check'),
+      headers: headers,
+      body: jsonEncode({'text': value}),
+    ).timeout(const Duration(seconds: 15));
+    final data = _decode(response);
+    if (response.statusCode == 429 && data['restricted'] == true) {
+      return data;
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> getWorkspace() async {
+    final response = await _http.get(
+      endpoint('/api/workspace'),
+      headers: await _headersWithToken(),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    if (data['data'] is! Map<String, dynamic> || data['version'] is! int) {
+      throw const MinaApiException(502, 'Bulut sohbet geçmişi okunamadı.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> putWorkspace({
+    required int version,
+    required Map<String, dynamic> data,
+  }) async {
+    if (version < 0) throw ArgumentError.value(version, 'version');
+    if (utf8.encode(jsonEncode(data)).length > 5000000) {
+      throw ArgumentError('Çalışma alanı verisi 5 MB sınırını aşıyor.');
+    }
+    final body = jsonEncode({'version': version, 'data': data});
+    final response = await _http.put(
+      endpoint('/api/workspace'),
+      headers: await _headersWithToken(json: true),
+      body: body,
+    );
+    final result = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(result['error']));
+    }
+    if (result['version'] is! int) {
+      throw const MinaApiException(502, 'Bulut sohbet geçmişi kaydedilemedi.');
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>> currentUser() async {
+    final response = await _http.get(
+      endpoint('/api/auth/me'),
+      headers: await _headersWithToken(),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    return data;
+  }
+
+  Future<void> logout() async {
+    try {
+      final response = await _http.post(
+        endpoint('/api/auth/logout'),
+        headers: await _headersWithToken(),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final data = _decode(response);
+        throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+      }
+    } finally {
+      // Clear the local credential even if the server cannot be reached.
+      await _tokenStore.clear();
+    }
+  }
+
+  Future<Map<String, String>> _headersWithToken({bool json = false}) async {
+    final headers = _headers(json: json);
+    final token = await _tokenStore.read();
+    if (token != null && token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
+    }
+    return headers;
+  }
+
+  Map<String, String> _headers({bool json = false}) => {
+        'Accept': 'application/json',
+        'X-Mina-Client-Platform': _platform,
+        if (json) 'Content-Type': 'application/json',
+      };
+
+  Map<String, dynamic> _decode(http.Response response) {
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } on FormatException {
+      // Do not expose raw upstream response bodies to the UI.
+    }
+    return const {};
+  }
+
+  String _safeMessage(Object? value) {
+    if (value is String && value.length <= 240) return value;
+    return 'Mina API isteği başarısız oldu.';
+  }
+
+  void close() => _http.close();
+}
+
+class MinaChatAttachment {
+  const MinaChatAttachment({
+    required this.name,
+    required this.mimeType,
+    required this.bytes,
+  });
+
+  final String name;
+  final String mimeType;
+  final Uint8List bytes;
+
+  bool get isImage => mimeType.startsWith('image/');
+}
+
+class MinaApiException implements Exception {
+  const MinaApiException(this.statusCode, this.message);
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => 'MinaApiException($statusCode): $message';
+}
+).hasMatch(ticket)) {
+      throw ArgumentError.value(ticket, 'ticket', 'Invalid live session ticket.');
+    }
+    final uri = endpoint('/api/live-session');
+    return uri.replace(
+      scheme: uri.scheme == 'https' ? 'wss' : 'ws',
+      queryParameters: {'ticket': ticket},
+    );
   }
 
   Future<Map<String, dynamic>> consumeLiveMinute() async {
