@@ -971,9 +971,7 @@ export default {
       try{
         const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{
           prompt:prompt.slice(0,2048),
-          steps:4,
-          width:1024,
-          height:1024
+          steps:4
         });
         const image={mimeType:"image/jpeg",data:generated?.image};
         if(!imageDataIsValid(image))throw new Error("Cloudflare Workers AI returned invalid image bytes");
