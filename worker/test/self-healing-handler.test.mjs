@@ -145,8 +145,14 @@ function fakeIncident(overrides = {}) {
 
 test("status endpoint reports configured capabilities without exposing secrets", async t => {
   t.mock.method(globalThis, "fetch", async url => {
-    assert.equal(String(url), "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml");
-    return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    const target = String(url);
+    if (target === "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml") {
+      return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (target === "https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/main/.github/workflows/mina-self-healing-runner.yml") {
+      return new Response("# MINA_SELF_HEALING_WORKFLOW_VERSION: 2\\n", { status: 200 });
+    }
+    throw new Error("Unexpected runner readiness URL: " + target);
   });
   const db = new MemoryD1();
   const response = await callHandler({
