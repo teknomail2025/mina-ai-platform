@@ -5,6 +5,37 @@ export function isSelfHealingRunnerConfigured(env) {
     && env?.SELF_HEALING_RUNNER_ENABLED === "true";
 }
 
+export async function checkSelfHealingRunnerWorkflow(env) {
+  if (!isSelfHealingRunnerConfigured(env)) return { state: "disabled", active: false };
+  if (!env?.GITHUB_ACTIONS_TOKEN) return { state: "token_missing", active: false };
+  if (typeof env.SELF_HEALING_APPROVAL_SECRET !== "string" || env.SELF_HEALING_APPROVAL_SECRET.length < 32) {
+    return { state: "approval_secret_missing", active: false };
+  }
+  try {
+    const response = await fetch(
+      "https://api.github.com/repos/" + SELF_HEALING_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml",
+      {
+        headers: {
+          "Accept": "application/vnd.github+json",
+          "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN,
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "Mina-Self-Healing"
+        },
+        signal: AbortSignal.timeout(8000)
+      }
+    );
+    if (response.status === 404) return { state: "missing", active: false };
+    if (response.status === 401 || response.status === 403) return { state: "access_denied", active: false };
+    if (!response.ok) return { state: "unavailable", active: false };
+    const workflow = await response.json();
+    if (workflow?.path !== ".github/workflows/mina-self-healing-runner.yml") return { state: "mismatch", active: false };
+    if (workflow?.state !== "active") return { state: "inactive", active: false };
+    return { state: "active", active: true };
+  } catch {
+    return { state: "unavailable", active: false };
+  }
+}
+
 const ALLOWED_SOURCE_PATHS = Object.freeze([
   "worker/src/index.js",
   "app.js",
@@ -156,13 +187,17 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
   try {
     await ensureSelfHealingSchema(env.MINA_DB);
     if (path === "/api/admin/self-healing/status" && request.method === "GET") {
+      const runnerWorkflow = await checkSelfHealingRunnerWorkflow(env);
+      const approvalReady = typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32;
+      const runnerReady = runnerWorkflow.active && isSelfHealingRunnerConfigured(env) && approvalReady;
       return json({
         enabled: true,
         incidentCapture: true,
         aiDiagnosis: !!env.GEMINI_API_KEY,
-        patchGeneration: !!(env.GEMINI_API_KEY && env.GITHUB_ACTIONS_TOKEN && typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32 && isSelfHealingRunnerConfigured(env)),
-        isolatedTestRunner: !!(env.GITHUB_ACTIONS_TOKEN && typeof env.SELF_HEALING_APPROVAL_SECRET === "string" && env.SELF_HEALING_APPROVAL_SECRET.length >= 32 && isSelfHealingRunnerConfigured(env)),
-        runnerWorkflowEnabled: isSelfHealingRunnerConfigured(env),
+        patchGeneration: !!(env.GEMINI_API_KEY && runnerReady),
+        isolatedTestRunner: !!runnerReady,
+        runnerWorkflowEnabled: !!runnerReady,
+        runnerWorkflowState: runnerWorkflow.state,
         patchExecution: false,
         automaticCodeChanges: false,
         approvalRequired: true,
