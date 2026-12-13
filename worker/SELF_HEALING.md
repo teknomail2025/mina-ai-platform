@@ -38,7 +38,7 @@ The generated patch cannot change regression tests, workflow files, package mani
 
 ## Activation and current readiness
 
-This feature is not activated in production by this pull request. The repository must contain the trusted workflow on its default branch and the Worker must be deployed with its explicit runner flag and separately managed credentials before dispatch can work. Keep the runner flag disabled until those prerequisites have been reviewed and intentionally configured. Never enable automatic merging or deployment.
+This feature is not activated in production by this pull request. The main Mina repository must contain the trusted workflow on its default branch, and the Worker must be deployed with its explicit runner flag and separately managed credentials before dispatch can work. The workflow runs on disposable GitHub-hosted Actions runners in this same repository; no separate sandbox repository is required. Keep the runner flag disabled until repository permissions, workflow protections, and approval secrets have been reviewed and intentionally configured. Never enable automatic merging or deployment.
 
 An administrator's explicit proposal approval is required for patch generation. Critical-risk proposals are rejected. A short-lived HMAC binds the approval to the proposal, immutable source commit, exact patch digest, and timestamp; the isolated runner independently checks the signature, age, source, and allowlisted patch paths before testing. The runner has no application secrets in its read-only test job. A passing repair can create a review-only pull request; it cannot merge or deploy.
 
