@@ -1139,6 +1139,75 @@ test("image generation uses Nano Banana 2.1 with explicit 1K square output and v
   assert.deepEqual(capturedPayload.generationConfig.imageConfig, { aspectRatio: "1:1", imageSize: "1K" });
 });
 
+test("image generation falls back to Cloudflare FLUX when Gemini paid-tier image access is unavailable", async () => {
+  const image = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPwF//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9k=";
+  const { worker, requestedModels, usageStore, usageKey } = createWorker(
+    async () => new Response(JSON.stringify({ error: { message: "Image model unavailable on this API tier" } }), { status: 403 })
+  );
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  let aiCall;
+  const result = await call(worker, "/api/image", {
+    method: "POST",
+    token: login.data.token,
+    env: { AI: { run: async (model, input) => { aiCall = { model, input }; return { image }; } } },
+    body: { prompt: "A small lighthouse at sunrise" }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.provider, "cloudflare_workers_ai");
+  assert.equal(result.data.model, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(result.data.fallback_used, true);
+  assert.equal(result.data.image.mimeType, "image/jpeg");
+  assert.equal(result.data.image.data, image);
+  assert.ok(requestedModels.length >= 1, "Gemini primary image provider should be attempted first");
+  assert.equal(aiCall.model, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(aiCall.input.steps, 4);
+  assert.equal(aiCall.input.width, 1024);
+  assert.equal(aiCall.input.height, 1024);
+  assert.match(aiCall.input.prompt, /lighthouse/);
+  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const dateValues = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
+  const today = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
+  assert.equal(usageStore.get(usageKey("Argion", "image_generation", today))?.used, 1);
+});
+
+test("image generation uses Cloudflare FLUX when Gemini API key is not configured", async () => {
+  const image = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPwF//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9k=";
+  const { worker, requestedModels } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/image", {
+    method: "POST",
+    token: login.data.token,
+    env: {
+      GEMINI_API_KEY: "",
+      AI: { run: async model => { assert.equal(model, "@cf/black-forest-labs/flux-1-schnell"); return { image }; } }
+    },
+    body: { prompt: "A quiet forest cabin" }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.provider, "cloudflare_workers_ai");
+  assert.equal(requestedModels.length, 0, "Gemini must not be called when its API key is absent");
+});
+
+test("Cloudflare Workers AI free-allocation exhaustion refunds the image quota", async () => {
+  const { worker, usageStore, usageKey } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/image", {
+    method: "POST",
+    token: login.data.token,
+    env: {
+      GEMINI_API_KEY: "",
+      AI: { run: async () => { const error = new Error("Account limited: daily free allocation exceeded"); error.code = 3036; throw error; } }
+    },
+    body: { prompt: "A quota exhaustion test" }
+  });
+  assert.equal(result.status, 429);
+  assert.match(result.data.error, /günlük ücretsiz görsel kotası doldu/);
+  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const dateValues = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
+  const today = dateValues.year + "-" + dateValues.month + "-" + dateValues.day;
+  assert.equal(usageStore.get(usageKey("Argion", "image_generation", today))?.used, 0);
+});
+
 test("image generation provider failures are recorded for self-healing and quota is refunded", async () => {
   const incidents=[];
   const { worker, usageStore, usageKey } = createWorker(
