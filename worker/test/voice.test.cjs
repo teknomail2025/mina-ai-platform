@@ -64,7 +64,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   const navigator = { mediaDevices: { getUserMedia: async constraints => { microphoneConstraints = constraints; return microphoneStream; } } };
   const context = {
     window, document, navigator, fetch, WebSocket: FakeWebSocket,
-    AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console,
+    AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console,
     btoa: value => Buffer.from(value, "binary").toString("base64"),
     atob: value => Buffer.from(value, "base64").toString("binary")
   };
@@ -163,7 +163,7 @@ test("closing live voice while microphone permission is pending stops the late s
   const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: () => new Promise(resolve => { resolvePermission = resolve; }) } };
-  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
   vm.runInNewContext(source, context, { filename: "voice.js" });
   for (const handler of element("voiceModeBtn").handlers.click) handler();
   for (let i = 0; i < 20 && !resolvePermission; i++) await new Promise(resolve => setImmediate(resolve));
@@ -195,7 +195,7 @@ test("muting while microphone permission is pending disables the track when it a
   const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: () => new Promise(resolve => { resolvePermission = resolve; }) } };
-  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
   vm.runInNewContext(source, context, { filename: "voice.js" });
   for (const handler of element("voiceModeBtn").handlers.click) handler();
   for (let i = 0; i < 20 && !resolvePermission; i++) await new Promise(resolve => setImmediate(resolve));
@@ -251,7 +251,7 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   const window = { MINA_API_BASE: "https://mina.test", MINA_AUTHENTICATED: false, MinaI18n: { t: value => value }, MINA_ADD_VOICE_TURN: (user, assistant) => completedVoiceTurns.push([user, assistant]), WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: async () => stream } };
-  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
   vm.runInNewContext(source, context, { filename: "voice.js" });
   for (const handler of element("voiceModeBtn").handlers.click) await handler();
   for (let i = 0; i < 20 && !socket; i++) await new Promise(resolve => setImmediate(resolve));
@@ -316,7 +316,7 @@ test("a stale moderation response from a closed voice session cannot close its r
     tracks.push(track);
     return { getTracks: () => [track], getAudioTracks: () => [track] };
   } } };
-  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout, clearTimeout, setInterval, clearInterval, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
+  const context = { window, document, navigator, fetch, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2, clearInterval: () => {}, console, btoa: value => Buffer.from(value, "binary").toString("base64"), atob: value => Buffer.from(value, "base64").toString("binary") };
   vm.runInNewContext(source, context, { filename: "voice.js" });
   const click = id => element(id).handlers.click.forEach(handler => handler());
   click("voiceModeBtn");
