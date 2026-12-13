@@ -1586,8 +1586,8 @@ test("Live API HTTP 429 returns safe quota guidance without provider diagnostics
   assert.doesNotMatch(JSON.stringify(result.data), /private Live quota diagnostic|test-gemini-key/);
 });
 
-test("live voice token endpoint requires an authenticated session and creates a constrained ephemeral token", async () => {
-  const { worker, liveTokenRequests } = createWorker();
+test("live voice token endpoint requires authentication and stores Google token only in the Durable Object", async () => {
+  const { worker, liveTokenRequests, liveSessionStore } = createWorker();
   const guest = await call(worker, "/api/live-token", { method: "POST" });
   assert.equal(guest.status, 401);
   assert.equal(liveTokenRequests.length, 0, "guest requests must not reach Google");
@@ -1602,6 +1602,7 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);
   assert.equal(result.data.token, undefined, "Google ephemeral tokens must never be exposed to browsers or mobile clients");
   assert.equal(result.data.model, "models/gemini-3.8-live");
+  assert.equal(liveSessionStore.get(result.data.ticket)?.token, "authTokens/test-ephemeral-token", "Google token must be retained only in the server-side session store");
   assert.equal(liveTokenRequests.length, 1);
   assert.equal(liveTokenRequests[0].headers["x-goog-api-key"], env.GEMINI_API_KEY);
   assert.equal(liveTokenRequests[0].url, "https://generativelanguage.googleapis.com/v1beta/auth_tokens");
@@ -1621,6 +1622,20 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.equal(liveTokenRequests[0].payload.authToken, undefined);
   assert.equal(liveTokenRequests[0].payload.liveConnectConstraints, undefined);
   assert.ok(liveTokenRequests[0].payload.bidiGenerateContentSetup);
+});
+
+test("Live voice token endpoint fails closed when Durable Object quota sessions are unavailable", async () => {
+  const { worker, liveTokenRequests } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/live-token", {
+    method: "POST",
+    token: login.data.token,
+    env: { MINA_LIVE_SESSIONS: null },
+    body: {}
+  });
+  assert.equal(result.status, 503);
+  assert.match(result.data.error, /oturum denetimi yapılandırılmamış/);
+  assert.equal(liveTokenRequests.length, 0, "the provider must not be contacted if server-side quota enforcement is unavailable");
 });
 
 test("Live voice token endpoint uses the configured Live model ID", async () => {
