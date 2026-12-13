@@ -114,7 +114,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   assert.deepEqual(moderationRequests, ["İlk konuşma", "İkinci konuşma"]);
   assert.deepEqual(completedVoiceTurns[0], ["İlk konuşma", "Mina yanıtı"], "transcripts are released only after moderation succeeds");
   assert.equal(playbackNodeCount, 1, "buffered provider audio is released only after moderation succeeds");
-  assert.deepEqual(completedVoiceTurns, [["İlk konuşma", ""], ["İkinci konuşma", ""]]);
+  assert.deepEqual(completedVoiceTurns, [["İlk konuşma", "Mina yanıtı"], ["İkinci konuşma", ""]]);
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yarım kalan yanıt" } } }) });
   const playbackBeforeInterrupt = playbackNodeCount;
   socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true, outputTranscription: { text: "İptal edilen parça" }, modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } }) });
