@@ -26,7 +26,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   const completedVoiceTurns = [];
   const fetch = async (url, options = {}) => {
     if (String(url).endsWith("/api/live-token")) {
-      return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-3.8-live" }) };
+      return { ok: true, status: 200, json: async () => ({ ticket: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", model: "models/gemini-3.8-live" }) };
     }
     if (String(url).endsWith("/api/live-minute")) {
       return { ok: true, status: 200, json: async () => ({ ok: true, usedMinutes: 1, remainingMinutes: 9 }) };
@@ -72,7 +72,7 @@ test("voice moderation preserves every completed utterance and checks them in or
   for (const handler of element("voiceModeBtn").handlers.click) await handler();
   for (let i = 0; i < 20 && !socket; i++) await new Promise(resolve => setImmediate(resolve));
   assert.ok(socket, "voice startup must create the WebSocket");
-  assert.equal(socket.url, "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=ephemeral-test-token");
+  assert.equal(socket.url, "wss://mina.test/api/live-session?ticket=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   socket.onopen();
   const setupFrame = JSON.parse(socket.lastSent);
   assert.equal(setupFrame.setup.model, "models/gemini-3.8-live");
@@ -155,7 +155,7 @@ test("closing live voice while microphone permission is pending stops the late s
   const track = { enabled: true, stop() { microphoneStopped = true; } };
   class FakeWebSocket { constructor() { socketCount++; } }
   class FakeAudioContext { async resume() {} async close() {} }
-  const fetch = async () => ({ ok: true, status: 200, json: async () => ({ token: "short-lived-test-token", model: "models/gemini-live" }) });
+  const fetch = async () => ({ ok: true, status: 200, json: async () => ({ ticket: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", model: "models/gemini-live" }) });
   const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: () => new Promise(resolve => { resolvePermission = resolve; }) } };
@@ -187,7 +187,7 @@ test("muting while microphone permission is pending disables the track when it a
   const track = { enabled: true, stopped: false, stop() { this.stopped = true; } };
   class FakeWebSocket { constructor() { socketCount++; } }
   class FakeAudioContext { async resume() {} async close() {} }
-  const fetch = async () => ({ ok: true, json: async () => ({ token: "short-lived-test-token", model: "models/gemini-live" }) });
+  const fetch = async () => ({ ok: true, json: async () => ({ ticket: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", model: "models/gemini-live" }) });
   const window = { MINA_API_BASE: "https://mina.test", MinaI18n: { t: value => value }, WebSocket: FakeWebSocket, AudioContext: FakeAudioContext, addEventListener() {} };
   const document = { getElementById: element };
   const navigator = { mediaDevices: { getUserMedia: () => new Promise(resolve => { resolvePermission = resolve; }) } };
@@ -222,7 +222,7 @@ test("voice moderation fails closed on an unverified HTTP 429 response", async (
   const track = { enabled: true, stop() { microphoneStopped = true; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   const fetch = async url => {
-    if (String(url).endsWith("/api/live-token")) return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-live" }) };
+    if (String(url).endsWith("/api/live-token")) return { ok: true, status: 200, json: async () => ({ ticket: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", model: "models/gemini-live" }) };
     if (String(url).endsWith("/api/live-minute")) return { ok: true, status: 200, json: async () => ({ ok: true }) };
     if (String(url).endsWith("/api/discipline/voice-check")) return { ok: false, status: 429, json: async () => ({ error: "Rate limited", restricted: false }) };
     throw new Error("Unexpected fetch: " + url);
@@ -278,7 +278,7 @@ test("a stale moderation response from a closed voice session cannot close its r
   let moderationCalls = 0;
   let resolveOldModeration;
   const fetch = async url => {
-    if (String(url).endsWith("/api/live-token")) return { ok: true, status: 200, json: async () => ({ token: "ephemeral-test-token", model: "models/gemini-live" }) };
+    if (String(url).endsWith("/api/live-token")) return { ok: true, status: 200, json: async () => ({ ticket: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", model: "models/gemini-live" }) };
     if (String(url).endsWith("/api/live-minute")) return { ok: true, status: 200, json: async () => ({ ok: true }) };
     if (String(url).endsWith("/api/discipline/voice-check")) {
       moderationCalls++;
