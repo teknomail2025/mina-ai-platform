@@ -120,9 +120,11 @@ test("voice moderation preserves every completed utterance and checks them in or
   socket.onmessage({ data: JSON.stringify({ serverContent: { interrupted: true, outputTranscription: { text: "İptal edilen parça" }, modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } }) });
   assert.equal(playbackNodeCount, playbackBeforeInterrupt, "audio chunks in an interruption frame must not start playback");
   socket.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: "Üçüncü konuşma" }, turnComplete: true } }) });
+  for (let i = 0; i < 20 && completedVoiceTurns.length < 3; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(completedVoiceTurns[2], ["Üçüncü konuşma", ""], "interrupted output must not be attached to the next user turn");
   socket.onmessage({ data: JSON.stringify({ serverContent: { outputTranscription: { text: "Yeni yanıt" } } }) });
   socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
+  for (let i = 0; i < 20 && completedVoiceTurns.length < 4; i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(completedVoiceTurns[3], ["", "Yeni yanıt"], "the next completed assistant turn must contain only its own transcript");
   assert.equal(completedVoiceTurns.some(turn => turn.includes("Yarım kalan yanıt") || turn.includes("İptal edilen parça")), false);
   const staleSocket = socket;
