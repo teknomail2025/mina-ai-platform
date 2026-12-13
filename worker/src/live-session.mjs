@@ -58,9 +58,20 @@ export class MinaLiveQuotaSession {
   constructor(state, env) {
     this.state = state;
     this.env = env;
+    this.operationQueue = Promise.resolve();
   }
 
-  async fetch(request) {
+  serialize(operation) {
+    const result = this.operationQueue.then(operation, operation);
+    this.operationQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  fetch(request) {
+    return this.serialize(() => this.handleFetch(request));
+  }
+
+  async handleFetch(request) {
     const url = new URL(request.url);
     if (url.pathname === "/init" && request.method === "POST") return this.initialize(request);
     if (url.pathname === "/claim" && request.method === "POST") return this.claim(request);
@@ -169,7 +180,11 @@ export class MinaLiveQuotaSession {
     return json({ ended: true });
   }
 
-  async alarm() {
+  alarm() {
+    return this.serialize(() => this.handleAlarm());
+  }
+
+  async handleAlarm() {
     const session = await this.state.storage.get(SESSION_KEY);
     if (!session) return;
     if (!session.claimed) {
