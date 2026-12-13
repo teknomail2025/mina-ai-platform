@@ -1084,8 +1084,8 @@ export default {
     try{
       const liveModel=getGeminiModels(env).live;
       const ticket=randomBase64Url(32);
-      const expiresAt=Date.now()+Math.min(30,liveUsage.remaining)*60_000;
-      const newSessionExpiresAt=Math.min(Date.now()+60_000,Date.now()+Math.max(10_000,Math.floor((expiresAt-Date.now())/2)));
+      const expiresAt=Date.now()+30*60_000;
+      const newSessionExpiresAt=Date.now()+60_000;
       const r=await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens",{
         method:"POST",
         headers:{"x-goog-api-key":env.GEMINI_API_KEY,"Content-Type":"application/json"},
