@@ -1013,6 +1013,9 @@
         <div class="settings-info-row"><strong>Hata yakalama</strong><span id="selfHealingCaptureStatus">Kontrol ediliyor…</span></div>
         <div class="settings-info-row"><strong>AI teşhisi</strong><span id="selfHealingAiStatus">Kontrol ediliyor…</span></div>
         <div class="settings-info-row"><strong>Otomatik kod değişikliği</strong><span id="selfHealingPatchStatus">Kapalı</span></div>
+        <div class="settings-info-row"><strong>Genel sistem denetimi</strong><span id="minaSystemAuditStatus">Henüz çalıştırılmadı</span></div>
+        <div class="settings-status" id="minaSystemAuditSummary" aria-live="polite">D1, R2, yönetici güvenliği, AI sağlayıcı ayarları ve onarım altyapısı henüz denetlenmedi.</div>
+        <button type="button" class="settings-action secondary" id="runMinaSystemAudit">Temel sistem ayarlarını denetle</button>
         <label class="settings-control-label" for="selfHealingIncidentSelect">Hata kayıtları</label>
         <select id="selfHealingIncidentSelect" class="settings-select"><option value="">Hata kayıtları yükleniyor…</option></select>
         <div class="settings-info-row"><strong>Seçili hata</strong><span id="selfHealingIncidentDetails">Henüz kayıt yok.</span></div>
@@ -1146,6 +1149,33 @@
           : `${incidentCount} hata kaydı · ${proposalCount} teşhis önerisi. Kod değişikliği ve yayın kapalı.`;
       }catch(error){status.textContent=error.message||"Kendi kendini onarma bilgileri alınamadı.";}
     };
+    const runMinaSystemAudit=async()=>{
+      const status=$("minaSystemAuditStatus"),summary=$("minaSystemAuditSummary"),button=$("runMinaSystemAudit");
+      status.textContent="Denetleniyor…";summary.textContent="Sunucu ve depolama bağlantıları kontrol ediliyor…";button.disabled=true;
+      try{
+        const response=await fetch(API_BASE+"/api/admin/system/audit",{cache:"no-store"});
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(data.error||"Sistem denetimi tamamlanamadı.");
+        const labels={ready:"Hazır",unavailable:"Erişilemiyor",not_configured:"Yapılandırılmamış",incomplete:"Eksik yapılandırma",configured_not_connected:"Ayarlı, GitHub hesabı bağlı değil",connected:"Bağlı",not_tested:"API bağlantısı henüz test edilmedi",active:"Etkin",disabled:"Devre dışı",missing:"Bulunamadı",outdated:"Eski sürüm",access_denied:"Erişim reddedildi"};
+        const rows=[
+          ["D1 veritabanı",data.checks?.database?.status],
+          ["R2 dosya deposu",data.checks?.fileStorage?.status],
+          ["Yönetici oturumu",data.checks?.adminAuth?.status],
+          ["Gemini",data.checks?.providers?.gemini?.configured?"configured":"not_configured"],
+          ["OpenAI",data.checks?.providers?.openai?.configured?"configured":"not_configured"],
+          ["Anthropic",data.checks?.providers?.anthropic?.configured?"configured":"not_configured"],
+          ["GitHub",data.checks?.github?.status],
+          ["Kendi kendini onarma",data.checks?.selfHealing?.status]
+        ];
+        const lines=rows.map(([name,value])=>name+": "+(labels[value]||value||"Bilinmiyor"));
+        if(data.warnings?.length)lines.push("Uyarılar: "+data.warnings.join(" "));
+        lines.push("Not: AI sağlayıcılarının API erişimi bu denetimde çağrı yapılarak test edilmedi.");
+        summary.textContent=lines.join("\n");
+        status.textContent=data.overall==="configuration_ready"?"Yapılandırma hazır":data.overall==="critical"?"Kritik eksikler var":"Dikkat gerektiren eksikler var";
+      }catch(error){status.textContent="Denetim başarısız";summary.textContent=error.message||"Sistem denetimi yapılamadı.";}
+      finally{button.disabled=false;}
+    };
+    $("runMinaSystemAudit").addEventListener("click",runMinaSystemAudit);
     $("refreshSelfHealing").addEventListener("click",refreshSelfHealing);
     $("diagnoseSelfHealingIncident").addEventListener("click",async()=>{
       const incidentId=$("selfHealingIncidentSelect").value;
