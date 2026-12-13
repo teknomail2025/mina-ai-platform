@@ -1156,7 +1156,7 @@
         const response=await fetch(API_BASE+"/api/admin/system/audit",{cache:"no-store"});
         const data=await response.json().catch(()=>({}));
         if(!response.ok)throw new Error(data.error||"Sistem denetimi tamamlanamadı.");
-        const labels={ready:"Hazır",unavailable:"Erişilemiyor",not_configured:"Yapılandırılmamış",incomplete:"Eksik yapılandırma",configured_not_connected:"Ayarlı, GitHub hesabı bağlı değil",connected:"Bağlı",not_tested:"API bağlantısı henüz test edilmedi",active:"Etkin",disabled:"Devre dışı",missing:"Bulunamadı",outdated:"Eski sürüm",access_denied:"Erişim reddedildi"};
+        const labels={ready:"Hazır",unavailable:"Erişilemiyor",not_configured:"Yapılandırılmamış",incomplete:"Eksik yapılandırma",configured_not_connected:"Ayarlı, GitHub hesabı bağlı değil",connection_unknown:"GitHub bağlantı durumu doğrulanamadı",connected:"Bağlı",not_tested:"API bağlantısı henüz test edilmedi",active:"Etkin",disabled:"Devre dışı",missing:"Bulunamadı",outdated:"Eski sürüm",access_denied:"Erişim reddedildi"};
         const rows=[
           ["D1 veritabanı",data.checks?.database?.status],
           ["R2 dosya deposu",data.checks?.fileStorage?.status],
