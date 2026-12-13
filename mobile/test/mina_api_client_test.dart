@@ -150,6 +150,34 @@ void main() {
       client.close();
     });
 
+    test('creates a server-held Live session ticket without exposing a Google token', () async {
+      final tokenStore = _FakeTokenStore()..token = 'session-token';
+      final httpClient = _FakeHttpClient((request) {
+        expect(request.url.path, '/api/live-token');
+        expect(request.headers['authorization'], 'Bearer session-token');
+        final body = jsonDecode((request as http.Request).body) as Map;
+        expect(body['messages'], [
+          {'role': 'user', 'content': 'Merhaba Mina'},
+        ]);
+        return http.Response(
+          jsonEncode({
+            'ticket': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            'model': 'models/gemini-live',
+            'expiresAt': DateTime.now().millisecondsSinceEpoch + 1800000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MinaApiClient(tokenStore: tokenStore, httpClient: httpClient);
+      final result = await client.createLiveToken(messages: [
+        {'role': 'user', 'content': 'Merhaba Mina'},
+      ]);
+      expect(result['ticket'], 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+      expect(result.containsKey('token'), isFalse);
+      client.close();
+    });
+
     test('clears an expired secure session when current-user returns 401', () async {
       final tokenStore = _FakeTokenStore()..token = 'expired-token';
       final client = MinaApiClient(
