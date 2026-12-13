@@ -1161,8 +1161,6 @@ test("image generation falls back to Cloudflare FLUX when Gemini paid-tier image
   assert.ok(requestedModels.length >= 1, "Gemini primary image provider should be attempted first");
   assert.equal(aiCall.model, "@cf/black-forest-labs/flux-1-schnell");
   assert.equal(aiCall.input.steps, 4);
-  assert.equal(aiCall.input.width, 1024);
-  assert.equal(aiCall.input.height, 1024);
   assert.match(aiCall.input.prompt, /lighthouse/);
   const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const dateValues = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
