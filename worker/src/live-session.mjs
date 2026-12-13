@@ -71,7 +71,8 @@ export class MinaLiveQuotaSession {
 
   async initialize(request) {
     const current = await this.state.storage.get(SESSION_KEY);
-    if (current) return json({ error: "Canlı oturum bileti zaten kullanılmış." }, 409);
+    if (current && (current.claimed || Number(current.claimExpiresAt) > Date.now())) return json({ error: "Canlı oturum bileti zaten kullanılmış." }, 409);
+    if (current) await this.state.storage.delete(SESSION_KEY);
     let body;
     try { body = await request.json(); } catch { return json({ error: "Geçersiz oturum verisi." }, 400); }
     if (!body || typeof body.ticket !== "string" || !/^[A-Za-z0-9_-]{40,100}$/.test(body.ticket) ||
@@ -89,12 +90,14 @@ export class MinaLiveQuotaSession {
       userId: body.userId,
       expiresAt: body.expiresAt,
       createdAt: Date.now(),
+      claimExpiresAt: Math.min(Date.now() + MINUTE_MS, body.expiresAt),
       claimed: false,
       active: false,
       billedMinutes: 0,
       usageDay: null,
       reason: null
     });
+    await this.state.storage.setAlarm(Math.min(Date.now() + MINUTE_MS, body.expiresAt));
     return json({ initialized: true }, 201);
   }
 
@@ -102,16 +105,25 @@ export class MinaLiveQuotaSession {
     const body = await request.json().catch(() => ({}));
     const session = await this.state.storage.get(SESSION_KEY);
     if (!session || body.ticket !== session.ticket) return json({ error: "Canlı oturum bileti geçersiz." }, 401);
-    if (session.claimed || session.expiresAt <= Date.now()) return json({ error: "Canlı oturum bileti kullanılmış veya süresi dolmuş." }, 410);
+    if (session.claimed || session.expiresAt <= Date.now() || session.claimExpiresAt <= Date.now()) return json({ error: "Canlı oturum bileti kullanılmış veya süresi dolmuş." }, 410);
     if (!this.env.MINA_DB) return json({ error: "Canlı ses kotası için D1 bağlantısı gerekli." }, 503);
+    session.claimed = true;
+    await this.state.storage.put(SESSION_KEY, session);
     let quota;
     try { quota = await reserveMinute(this.env.MINA_DB, session.userId, this.env); }
-    catch { return json({ error: "Canlı ses kotası ayrılamadı." }, 503); }
-    if (!quota.allowed) return json({
-      error: "Günlük " + quota.limit + " dakikalık canlı ses limitin doldu. Yarın tekrar deneyebilirsin.",
-      quota: { used: quota.used, limit: quota.limit, remaining: 0 }
-    }, 429);
-    session.claimed = true;
+    catch {
+      session.claimed = false;
+      await this.state.storage.put(SESSION_KEY, session);
+      return json({ error: "Canlı ses kotası ayrılamadı." }, 503);
+    }
+    if (!quota.allowed) {
+      session.claimed = false;
+      await this.state.storage.put(SESSION_KEY, session);
+      return json({
+        error: "Günlük " + quota.limit + " dakikalık canlı ses limitin doldu. Yarın tekrar deneyebilirsin.",
+        quota: { used: quota.used, limit: quota.limit, remaining: 0 }
+      }, 429);
+    }
     session.active = true;
     session.billedMinutes = 1;
     session.usageDay = quota.day;
@@ -150,7 +162,13 @@ export class MinaLiveQuotaSession {
 
   async alarm() {
     const session = await this.state.storage.get(SESSION_KEY);
-    if (!session || session.active !== true) return;
+    if (!session) return;
+    if (!session.claimed) {
+      await this.state.storage.delete(SESSION_KEY);
+      await this.state.storage.deleteAlarm();
+      return;
+    }
+    if (session.active !== true) return;
     if (Date.now() >= session.expiresAt) {
       session.active = false;
       session.reason = "expired";
