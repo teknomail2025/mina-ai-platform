@@ -185,22 +185,31 @@ test("self-healing runner readiness verifies the exact active GitHub Actions wor
     SELF_HEALING_APPROVAL_SECRET: "test-approval-secret-that-is-at-least-32-chars"
   };
   let calls = 0;
-  let responseStatus = 200;
+  let metadataStatus = 200;
+  let workflowSource = "# MINA_SELF_HEALING_WORKFLOW_VERSION: 2\\n";
   t.mock.method(globalThis, "fetch", async url => {
     calls++;
-    assert.equal(String(url), "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml");
-    return responseStatus === 200
-      ? new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), {
-          status: 200, headers: { "Content-Type": "application/json" }
-        })
-      : new Response("missing", { status: responseStatus });
+    const target = String(url);
+    if (target === "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml") {
+      return metadataStatus === 200
+        ? new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), {
+            status: 200, headers: { "Content-Type": "application/json" }
+          })
+        : new Response("missing", { status: metadataStatus });
+    }
+    if (target === "https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/main/.github/workflows/mina-self-healing-runner.yml") {
+      return new Response(workflowSource, { status: 200 });
+    }
+    throw new Error("Unexpected runner readiness URL: " + target);
   });
   assert.deepEqual(await checkSelfHealingRunnerWorkflow(configured), { state: "active", active: true });
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
   assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, SELF_HEALING_RUNNER_ENABLED: "false" }), { state: "disabled", active: false });
   assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, GITHUB_ACTIONS_TOKEN: "" }), { state: "token_missing", active: false });
   assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, SELF_HEALING_APPROVAL_SECRET: "short" }), { state: "approval_secret_missing", active: false });
-  responseStatus = 404;
+  workflowSource = "# old workflow\\n";
+  assert.deepEqual(await checkSelfHealingRunnerWorkflow(configured), { state: "outdated", active: false });
+  metadataStatus = 404;
   assert.deepEqual(await checkSelfHealingRunnerWorkflow(configured), { state: "missing", active: false });
 });
 
