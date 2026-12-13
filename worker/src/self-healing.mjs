@@ -248,7 +248,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         adminAuth: { status: adminAuth.ready ? "ready" : "incomplete", ...adminAuth },
         providers,
         github: {
-          status: !githubConfigured ? "not_configured" : githubConnection === "connected" ? "connected" : "configured_not_connected",
+          status: !githubConfigured ? "not_configured" : githubConnection === "connected" ? "connected" : githubConnection === "not_connected" ? "configured_not_connected" : "connection_unknown",
           appConfigured: githubConfigured,
           connection: githubConnection
         },
@@ -275,7 +275,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (Object.values(limits).some(item => item.source === "invalid_defaulted")) warnings.push("Geçersiz günlük kota ayarı bulundu; varsayılan değer kullanılıyor.");
       return json({
         auditedAt: Date.now(),
-        overall: !databaseReady || !adminAuth.ready ? "critical" : warnings.length ? "needs_attention" : "configuration_ready",
+        overall: !databaseReady || !adminAuth.ready ? "critical" : warnings.length ? "needs_attention" : "configuration_ready_not_live_tested",
         checks,
         models: {
           chat: env.GEMINI_MODEL || "gemini-3.8-flash",
