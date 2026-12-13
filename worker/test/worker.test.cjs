@@ -1878,7 +1878,13 @@ test("preview migration config can only target the isolated preview D1 database"
 
 
 
-test("every self-healing route requires a valid administrator session", async () => {
+test("every self-healing route requires a valid administrator session", async t => {
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.equal(String(url), "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml");
+    return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), {
+      status: 200, headers: { "Content-Type": "application/json" }
+    });
+  });
   const { handleSelfHealingRequest, recordSelfHealingIncident } = await import("../src/self-healing.mjs");
   const { worker } = createWorker(undefined, handleSelfHealingRequest, recordSelfHealingIncident);
   const incidents = [];
