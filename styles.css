@@ -767,3 +767,13 @@ body{background:var(--bg)!important;color:var(--text)}
   .suggestion{padding:8px 10px}
   .suggestion b{font-size:10px}
 }
+
+/* Theme switch is a compact sun/moon control in the upper-right corner. */
+.theme-toggle{font-size:0!important}
+.theme-toggle::before{content:"☀";font-size:19px;line-height:1}
+:root[data-theme="light"] .theme-toggle::before{content:"☾"}
+:root[data-theme="dark"] .theme-toggle::before{content:"☀"}
+:root[data-theme="light"] .brand strong,:root[data-theme="light"] .sidebar-profile-details strong{color:#191a1d}
+:root[data-theme="dark"] .brand strong,:root[data-theme="dark"] .sidebar-profile-details strong{color:#f3f3f4}
+:root[data-theme="light"] .new-chat:hover{color:#191a1d!important}
+:root[data-theme="light"] .suggestion span{color:var(--accent)}
