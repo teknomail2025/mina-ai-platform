@@ -15,6 +15,7 @@ class MemoryD1 {
   constructor(limit = 30) { this.limit = limit; this.rows = new Map(); }
   prepare(sql) {
     return {
+      run: async () => ({ success: true }),
       bind: (...values) => ({
         run: async () => {
           if (sql.startsWith("UPDATE mina_daily_usage SET used = MAX(0, used - 1)")) {
