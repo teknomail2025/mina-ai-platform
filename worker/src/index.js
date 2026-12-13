@@ -716,6 +716,7 @@ export default {
         checks[name]={status:error?.name==="TimeoutError"||error?.name==="AbortError"?"timeout":"unavailable",httpStatus:null};
       }
     }));
+    checks.cloudflareWorkersAi={status:env.AI?"binding_configured":"not_configured"};
     return json({
       checks,
       testedAt:new Date().toISOString(),
