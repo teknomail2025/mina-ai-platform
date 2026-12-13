@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, parsePatchOutput, createRunnerApprovalSignature, isSelfHealingRunnerConfigured } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, parsePatchOutput, createRunnerApprovalSignature, isSelfHealingRunnerConfigured, checkSelfHealingRunnerWorkflow } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -176,6 +176,30 @@ test("patch generation remains disabled until the trusted GitHub runner is expli
   assert.match(worker, /SELF_HEALING_RUNNER_ENABLED === "true"/);
 });
 
+
+test("self-healing runner readiness verifies the exact active GitHub Actions workflow", async t => {
+  const configured = {
+    SELF_HEALING_RUNNER_ENABLED: "true",
+    SELF_HEALING_RUNNER_REPOSITORY: "teknomail2025/mina-ai-platform",
+    GITHUB_ACTIONS_TOKEN: "test-runner-token",
+    SELF_HEALING_APPROVAL_SECRET: "test-approval-secret-that-is-at-least-32-chars"
+  };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    calls++;
+    assert.equal(String(url), "https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml");
+    return new Response(JSON.stringify({ path: ".github/workflows/mina-self-healing-runner.yml", state: "active" }), {
+      status: 200, headers: { "Content-Type": "application/json" }
+    });
+  });
+  assert.deepEqual(await checkSelfHealingRunnerWorkflow(configured), { state: "active", active: true });
+  assert.equal(calls, 1);
+  assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, SELF_HEALING_RUNNER_ENABLED: "false" }), { state: "disabled", active: false });
+  assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, GITHUB_ACTIONS_TOKEN: "" }), { state: "token_missing", active: false });
+  assert.deepEqual(await checkSelfHealingRunnerWorkflow({ ...configured, SELF_HEALING_APPROVAL_SECRET: "short" }), { state: "approval_secret_missing", active: false });
+  t.mock.method(globalThis, "fetch", async () => new Response("missing", { status: 404 }));
+  assert.deepEqual(await checkSelfHealingRunnerWorkflow(configured), { state: "missing", active: false });
+});
 
 test("runner approval signature binds proposal, source, exact patch and expires quickly", async () => {
   const input = { proposalId: "123e4567-e89b-42d3-a456-426614174000", baseSha: "a".repeat(40), patch: "diff --git a/app.js b/app.js\n", issuedAt: "1795550000000", secret: "test-only-approval-secret-at-least-32-chars" };
