@@ -646,30 +646,49 @@ export default {
       try{server.close(code,reason.slice(0,100));}catch{}
       try{await internalRequest("/end",{ticket,reason:reason==="Günlük canlı ses kotası doldu."?"quota_exhausted":reason.includes("süresi doldu")?"expired":"ended"});}catch{}
     };
+    let lastStatusCheckAt=0,statusCheckPromise=null;
+    const verifyLiveQuota=(force=false)=>{
+      if(closed)return Promise.resolve(false);
+      if(statusCheckPromise)return statusCheckPromise;
+      if(!force&&Date.now()-lastStatusCheckAt<5000)return Promise.resolve(true);
+      lastStatusCheckAt=Date.now();
+      statusCheckPromise=(async()=>{
+        try{
+          const statusResponse=await internalRequest("/status?ticket="+encodeURIComponent(ticket));
+          const state=await statusResponse.json().catch(()=>({active:false}));
+          if(!statusResponse.ok||state.active!==true){
+            const reason=state.reason==="quota_exhausted"?"Günlük canlı ses kotası doldu.":state.reason==="expired"?"Canlı ses oturum süresi doldu.":"Canlı ses kotası doğrulanamadı.";
+            await finish(1008,reason);
+            return false;
+          }
+          return true;
+        }catch{
+          await finish(1011,"Canlı ses kotası doğrulanamadı.");
+          return false;
+        }
+      })().finally(()=>{statusCheckPromise=null;});
+      return statusCheckPromise;
+    };
     server.addEventListener("message",event=>{
-      if(closed)return;
-      if(Date.now()>=Number(claimed.expiresAt)){void finish(1008,"Canlı ses oturum süresi doldu.");return;}
-      try{upstream.send(event.data);}catch{void finish(1011,"Canlı ses bağlantısı kesildi.");}
+      void (async()=>{
+        if(!await verifyLiveQuota())return;
+        if(closed)return;
+        if(Date.now()>=Number(claimed.expiresAt)){await finish(1008,"Canlı ses oturum süresi doldu.");return;}
+        try{upstream.send(event.data);}catch{await finish(1011,"Canlı ses bağlantısı kesildi.");}
+      })();
     });
     upstream.addEventListener("message",event=>{
-      if(closed)return;
-      try{server.send(event.data);}catch{void finish(1011,"Canlı ses bağlantısı kesildi.");}
+      void (async()=>{
+        if(!await verifyLiveQuota())return;
+        if(closed)return;
+        try{server.send(event.data);}catch{await finish(1011,"Canlı ses bağlantısı kesildi.");}
+      })();
     });
     server.addEventListener("close",()=>{void finish(1000,"İstemci oturumu kapattı.");});
     upstream.addEventListener("close",()=>{void finish(1011,"Google canlı ses bağlantısı kapandı.");});
     server.addEventListener("error",()=>{void finish(1011,"Canlı ses bağlantı hatası.");});
     upstream.addEventListener("error",()=>{void finish(1011,"Google canlı ses bağlantı hatası.");});
-    if(!closed)statusTimer=setInterval(async()=>{
-      if(closed)return;
-      try{
-        const statusResponse=await internalRequest("/status?ticket="+encodeURIComponent(ticket));
-        const state=await statusResponse.json().catch(()=>({active:false}));
-        if(!statusResponse.ok||state.active!==true){
-          const reason=state.reason==="quota_exhausted"?"Günlük canlı ses kotası doldu.":state.reason==="expired"?"Canlı ses oturum süresi doldu.":"Canlı ses kotası doğrulanamadı.";
-          await finish(1008,reason);
-        }
-      }catch{await finish(1011,"Canlı ses kotası doğrulanamadı.");}
-    },5000);
+    if(!closed)statusTimer=setInterval(()=>{void verifyLiveQuota(true);},5000);
     return new Response(null,{status:101,webSocket:client});
   }
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
