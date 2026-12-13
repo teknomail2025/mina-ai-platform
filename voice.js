@@ -7,7 +7,7 @@
   const status = $("liveVoiceStatus"), transcript = $("liveVoiceTranscript"), orb = $("liveVoiceOrb");
   const closeBtn = $("liveVoiceClose"), endBtn = $("liveVoiceEnd"), muteBtn = $("liveVoiceMute");
   const API_BASE = (window.MINA_API_BASE || "https://mina-ai-api.teknomail2025.workers.dev").replace(/\/$/, "");
-  let socket=null, stream=null, audioContext=null, processor=null, source=null, silentGain=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", pendingOutputText="", pendingAudioChunks=[], pendingAudioBytes=0, userAudioSinceTurn=false, moderationBusy=false, moderationSessionId=0, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, connecting=false, sessionId=0, lastUnexpectedCloseCode=0;
+  let socket=null, stream=null, audioContext=null, processor=null, source=null, silentGain=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", pendingOutputText="", pendingAudioChunks=[], pendingAudioBytes=0, userAudioSinceTurn=false, outputGeneration=0, moderationBusy=false, moderationSessionId=0, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, connecting=false, sessionId=0, lastUnexpectedCloseCode=0;
   const ui = value => window.MinaI18n?.t(value) || value;
   let lastVoiceIncidentAt = 0;
   function reportVoiceIncident(message, error) {
@@ -129,7 +129,7 @@
     lastUnexpectedCloseCode=0;
     const currentSessionId=++sessionId;
     connecting=true;moderationBusy=false;moderationSessionId=0;
-    panel.hidden=false;openBtn.disabled=true;intentionalClose=false;pendingInputText="";pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;userAudioSinceTurn=false;moderationQueue.splice(0).forEach(item=>item.resolve?.(false));setStatus("Güvenli ses bağlantısı kuruluyor…");
+    panel.hidden=false;openBtn.disabled=true;intentionalClose=false;pendingInputText="";pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;userAudioSinceTurn=false;outputGeneration++;moderationQueue.splice(0).forEach(item=>item.resolve?.(false));setStatus("Güvenli ses bağlantısı kuruluyor…");
     try{
       if(!navigator.mediaDevices?.getUserMedia||!(window.AudioContext||window.webkitAudioContext)||!window.WebSocket) throw new Error("Bu tarayıcı canlı ses veya mikrofon erişimini desteklemiyor. Güncel Chrome ya da Edge kullan.");
       const microphoneStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
@@ -173,7 +173,7 @@
           return;
         }
         const interrupted=!!msg.serverContent?.interrupted;
-        if(interrupted){stopPlayback();pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;setStatus("Seni dinliyorum…","listening");}
+        if(interrupted){outputGeneration++;stopPlayback();pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;setStatus("Seni dinliyorum…","listening");}
         const inputText=msg.serverContent?.inputTranscription?.text;
         const outputText=msg.serverContent?.outputTranscription?.text;
         if(inputText){pendingInputText+=inputText;transcript.textContent=ui("Sen: ")+pendingInputText;}
@@ -192,12 +192,13 @@
           const completedInput=pendingInputText.trim();
           const completedOutput=pendingOutputText.trim();
           const completedAudio=pendingAudioChunks;
+          const completedOutputGeneration=outputGeneration;
           const userAudio=userAudioSinceTurn;
           pendingInputText="";pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;userAudioSinceTurn=false;
           if(userAudio&&!completedInput){void failVoice("Konuşma metni güvenlik kontrolü için alınamadı. Sesli oturum durduruldu.",currentSessionId);return;}
           void (async()=>{
             if(completedInput&&!await moderateVoiceText(completedInput,currentSessionId))return;
-            if(currentSessionId!==sessionId||!active)return;
+            if(currentSessionId!==sessionId||!active||completedOutputGeneration!==outputGeneration)return;
             if(completedInput||completedOutput)window.MINA_ADD_VOICE_TURN?.(completedInput,completedOutput);
             if(completedOutput)transcript.textContent=ui("Mina: ")+completedOutput;
             for(const chunk of completedAudio){
@@ -246,7 +247,7 @@
     intentionalClose=true;
     if(setupTimer)clearTimeout(setupTimer);setupTimer=null;
     if(liveQuotaTimer)clearInterval(liveQuotaTimer);liveQuotaTimer=null;
-    active=false;muted=false;pendingInputText="";pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;userAudioSinceTurn=false;moderationQueue.splice(0).forEach(item=>item.resolve?.(false));moderationBusy=false;moderationSessionId=0;stopPlayback();
+    active=false;muted=false;pendingInputText="";pendingOutputText="";pendingAudioChunks=[];pendingAudioBytes=0;userAudioSinceTurn=false;outputGeneration++;moderationQueue.splice(0).forEach(item=>item.resolve?.(false));moderationBusy=false;moderationSessionId=0;stopPlayback();
     try{processor?.disconnect();source?.disconnect();silentGain?.disconnect();}catch{}
     processor=null;source=null;silentGain=null;
     stream?.getTracks().forEach(t=>t.stop());stream=null;
