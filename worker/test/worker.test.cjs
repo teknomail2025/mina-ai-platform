@@ -1588,6 +1588,7 @@ test("admin provider connectivity check reports API reachability without leaking
   assert.equal(result.data.checks.openai.httpStatus, 401);
   assert.equal(result.data.checks.anthropic.status, "rate_limited");
   assert.equal(result.data.checks.anthropic.httpStatus, 429);
+  assert.equal(result.data.checks.cloudflareWorkersAi.status, "not_configured");
   assert.equal(observed.length, 3);
   assert.ok(observed.every(item => item.options.method === "GET"));
   assert.ok(observed.every(item => item.options.signal));
@@ -1615,7 +1616,8 @@ test("admin provider connectivity check skips providers without configured keys"
   assert.deepEqual(result.data.checks, {
     gemini: { status: "not_configured", httpStatus: null },
     openai: { status: "not_configured", httpStatus: null },
-    anthropic: { status: "not_configured", httpStatus: null }
+    anthropic: { status: "not_configured", httpStatus: null },
+    cloudflareWorkersAi: { status: "not_configured" }
   });
   assert.equal(providerRequests.length, 0);
 });
