@@ -306,12 +306,12 @@ function getSystemInstruction(payload){
 async function callOpenAI(env,model,payload){
   const systemInstruction=getSystemInstruction(payload);
   const messages=[{role:"system",content:systemInstruction},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}))];
-  return fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"gpt-4.1":"gpt-4.1-mini",messages,temperature:0.7,max_tokens:1800})});
+  return fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"gpt-4.1":"gpt-4.1-mini",messages,temperature:0.7,max_tokens:1800}),signal:AbortSignal.timeout(45000)});
 }
 async function callAnthropic(env,model,payload){
   const systemInstruction=getSystemInstruction(payload);
   const messages=payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(p=>p.text||"").join("\n")}));
-  return fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":env.ANTHROPIC_API_KEY,"anthropic-version":"2023-06-01","Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"claude-sonnet-4-5":"claude-haiku-4-5",max_tokens:1800,system:systemInstruction,messages})});
+  return fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"x-api-key":env.ANTHROPIC_API_KEY,"anthropic-version":"2023-06-01","Content-Type":"application/json"},body:JSON.stringify({model:model==="advanced"?"claude-sonnet-4-5":"claude-haiku-4-5",max_tokens:1800,system:systemInstruction,messages}),signal:AbortSignal.timeout(45000)});
 }
 
 const AUTH_TOKEN_TTL_SECONDS = 8 * 60 * 60;
@@ -1191,8 +1191,8 @@ export default {
         model = result.model;
       }
     }
-    else if(provider==="openai") upstream=await callOpenAI(env,body.model==="advanced"?"advanced":"fast",payload);
-    else if(provider==="anthropic") upstream=await callAnthropic(env,body.model==="advanced"?"advanced":"fast",payload);
+    else if(provider==="openai") upstream=await callOpenAI(env,body.model==="advanced"||(body.model!=="fast"&&["coding","reasoning"].includes(routing.task))?"advanced":"fast",payload);
+    else if(provider==="anthropic") upstream=await callAnthropic(env,body.model==="advanced"||(body.model!=="fast"&&["coding","reasoning"].includes(routing.task))?"advanced":"fast",payload);
     const raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
     if(!upstream.ok){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);await recordSelfHealingIncident(env,url.pathname,new Error("AI provider request failed: "+provider+" HTTP "+upstream.status+"; model="+model));return json({error:provider==="gemini"?geminiProviderFailure(upstream.status,body.video?"Video analizi":"Sohbet"):"Yapay zekâ sağlayıcısı isteği reddetti.",provider_status:upstream.status,requested_model:requestedModel,last_model:model},upstream.status===429?429:502,cors);}
     const parts=parsed?.candidates?.[0]?.content?.parts||[];
