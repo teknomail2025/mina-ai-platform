@@ -18,7 +18,7 @@ class MemoryD1 {
       bind: (...values) => ({
         run: async () => {
           if (sql.startsWith("UPDATE mina_daily_usage SET used = MAX(0, used - 1)")) {
-            const [, userId, , day] = values;
+            const [, userId, day] = values;
             const key = userId + "|live_minutes|" + day;
             const row = this.rows.get(key);
             if (row) row.used = Math.max(0, row.used - 1);
