@@ -9,6 +9,7 @@ const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.j
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
+  .replace(/^export \\{ MinaLiveQuotaSession \\} from "\\.\\/live-session\\.mjs";\\s*/m, "");
   .replace("export default {", "return {");
 
 const env = {
@@ -274,12 +275,49 @@ function createWorker(fetchOverride, selfHealingHandler = async () => null, self
       };
     }
   };
+  const liveSessionStore = new Map();
+  const mockLiveNamespace = {
+    idFromName(name) { return name; },
+    get(id) {
+      return {
+        async fetch(request) {
+          const url = new URL(request.url);
+          if (url.pathname === "/init" && request.method === "POST") {
+            if (liveSessionStore.has(id)) return new Response(JSON.stringify({ error: "duplicate" }), { status: 409 });
+            const session = await request.json();
+            liveSessionStore.set(id, { ...session, claimed: false, active: false, billedMinutes: 0 });
+            return new Response(JSON.stringify({ initialized: true }), { status: 201 });
+          }
+          if (url.pathname === "/claim" && request.method === "POST") {
+            const body = await request.json();
+            const session = liveSessionStore.get(id);
+            if (!session || body.ticket !== session.ticket || session.claimed) return new Response(JSON.stringify({ error: "invalid" }), { status: 401 });
+            session.claimed = true;
+            session.active = true;
+            session.billedMinutes = 1;
+            return new Response(JSON.stringify({ token: session.token, model: session.model, expiresAt: session.expiresAt }), { status: 200 });
+          }
+          if (url.pathname === "/status") {
+            const session = liveSessionStore.get(id);
+            return new Response(JSON.stringify({ active: session?.active === true, reason: session?.reason || null }), { status: 200 });
+          }
+          if (url.pathname === "/end" && request.method === "POST") {
+            const body = await request.json();
+            const session = liveSessionStore.get(id);
+            if (session && body.ticket === session.ticket) { session.active = false; session.reason = body.reason || "ended"; session.token = ""; }
+            return new Response(JSON.stringify({ ended: true }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+        }
+      };
+    }
+  };
   const worker = new Function("minaTraining", "fetch", "handleSelfHealingRequest", "recordSelfHealingIncident", workerSource)(training, mockFetch, selfHealingHandler, selfHealingIncidentRecorder);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
-    return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
+    return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, MINA_LIVE_SESSIONS: mockLiveNamespace, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubBranchStore, githubPullRequests, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, interactionRequests, providerRequests, githubTokenRequests, githubOAuthStateStore, githubConnectionStore, githubFileStore, githubBranchStore, githubPullRequests, githubRevocationRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, liveSessionStore };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -1561,7 +1599,7 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.equal(login.status, 200);
   const result = await call(worker, "/api/live-token", { token: login.data.token, method: "POST" });
   assert.equal(result.status, 200);
-  assert.equal(result.data.token, "authTokens/test-ephemeral-token");
+  assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);\n  assert.equal(result.data.token, undefined, "Google ephemeral tokens must never be exposed to browsers or mobile clients");
   assert.equal(result.data.model, "models/gemini-3.8-live");
   assert.equal(liveTokenRequests.length, 1);
   assert.equal(liveTokenRequests[0].headers["x-goog-api-key"], env.GEMINI_API_KEY);
@@ -2285,7 +2323,7 @@ test("live voice token is administrator-only and issues a one-use short-lived to
     body: {}
   });
   assert.equal(result.status, 200);
-  assert.equal(result.data.token, "authTokens/test-ephemeral-token");
+  assert.match(result.data.ticket, /^[A-Za-z0-9_-]{40,100}$/);\n  assert.equal(result.data.token, undefined, "Google ephemeral tokens must remain server-side");
   assert.equal(result.data.model, "models/gemini-3.8-live");
   assert.equal(liveTokenRequests.length, 1);
   const payload = liveTokenRequests[0].payload;
