@@ -31,14 +31,14 @@ All routes below require the existing signed Mina administrator session in the `
 1. An administrator reviews a diagnosis proposal and explicitly approves it for manual testing.
 2. Mina fetches the exact current commit SHA of `main`, fetches only allowlisted source files at that immutable SHA, redacts secrets, and asks Gemini for a minimal unified diff.
 3. The Worker validates the diff and dispatches GitHub Actions with the patch, proposal ID, and pinned source SHA.
-4. A read-only, secret-free job checks that the pinned SHA belongs to the trusted repair branch, validates patch paths and headers, applies the patch in an ephemeral runner, runs regression tests, checks JavaScript syntax, and performs Wrangler `--dry-run`.
+4. A read-only validation job with no application secrets checks that the pinned SHA belongs to the trusted repair branch, validates patch paths and headers, applies the patch in an ephemeral runner, runs regression tests, checks JavaScript syntax, and performs Wrangler `--dry-run`.
 5. Only if every check succeeds does a separate write-enabled job create a review-only pull request. That job does not execute the generated source code.
 
 The generated patch cannot change regression tests, workflow files, package manifests, deployment configuration, or files outside the allowlist. The workflow does not merge, modify the live Worker, or deploy. Tests run without repository write credentials or application secrets.
 
 ## Activation and current readiness
 
-This feature is not activated in production by this pull request. The main Mina repository must contain the trusted workflow on its default branch, and the Worker must be deployed with its explicit runner flag and separately managed credentials before dispatch can work. The workflow runs on disposable GitHub-hosted Actions runners in this same repository; no separate sandbox repository is required. Keep the runner flag disabled until repository permissions, workflow protections, and approval secrets have been reviewed and intentionally configured. Never enable automatic merging or deployment.
+This feature is not activated in production by this pull request. The trusted workflow must first be present on the main repository's default branch. Before dispatch can work, the Worker needs `SELF_HEALING_RUNNER_REPOSITORY=teknomail2025/mina-ai-platform`, `SELF_HEALING_RUNNER_ENABLED=true`, `GITHUB_ACTIONS_TOKEN`, and `SELF_HEALING_APPROVAL_SECRET`; GitHub Actions also needs the matching `MINA_SELF_HEALING_APPROVAL_SECRET`. The workflow runs on disposable GitHub-hosted Actions runners in this same repository; no separate sandbox repository is required. Keep the runner flag disabled until repository permissions, workflow protections, and approval secrets have been reviewed and intentionally configured. Never enable automatic merging or deployment.
 
 An administrator's explicit proposal approval is required for patch generation. Critical-risk proposals are rejected. A short-lived HMAC binds the approval to the proposal, immutable source commit, exact patch digest, and timestamp; the isolated runner independently checks the signature, age, source, and allowlisted patch paths before testing. The runner has no application secrets in its read-only test job. A passing repair can create a review-only pull request; it cannot merge or deploy.
 
