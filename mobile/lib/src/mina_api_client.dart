@@ -449,22 +449,6 @@ class MinaApiException implements Exception {
     );
   }
 
-  Future<Map<String, dynamic>> consumeLiveMinute() async {
-    final headers = await _headersWithToken();
-    headers['Content-Type'] = 'application/json';
-    final response = await _http.post(
-      endpoint('/api/live-minute'),
-      headers: headers,
-      body: jsonEncode({}),
-    ).timeout(const Duration(seconds: 15));
-    final data = _decode(response);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (response.statusCode == 401) await _tokenStore.clear();
-      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
-    }
-    return data;
-  }
-
   Future<Map<String, dynamic>> checkVoiceText(String text) async {
     final value = text.trim();
     if (value.isEmpty || value.length > 2000) {
