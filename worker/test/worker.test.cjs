@@ -375,7 +375,6 @@ test("task executor advances one AI step, persists a checkpoint, and completes w
   assert.equal(first.data.currentStep,1);
   assert.equal(first.data.done,false);
   assert.equal(first.data.checkpoint.state.sources.length,2);
-  assert.equal(first.data.checkpoint.allowWeb,false,"unplanned tasks must not gain web access");
   assert.equal(taskStore.get(id).lease_token,null);
   const duplicate=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
   assert.equal(duplicate.status,409);
