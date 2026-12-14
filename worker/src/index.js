@@ -364,10 +364,17 @@ async function cleanupExpiredAdminSecurityRecords(db,now=Math.floor(Date.now()/1
  const attempts=await db.prepare("DELETE FROM mina_admin_login_attempts WHERE updated_at < ?").bind(now-24*60*60).run();
  return {sessions:Number(sessions.meta?.changes??sessions.changes??0),loginAttempts:Number(attempts.meta?.changes??attempts.changes??0)};
 }
+async function cleanupExpiredDailyUsage(db,now=Date.now()) {
+ if(!db)return {usageRows:0};
+ const cutoffDay=istanbulUsageDay(now-90*24*60*60*1000);
+ const result=await db.prepare("DELETE FROM mina_daily_usage WHERE usage_day < ?").bind(cutoffDay).run();
+ return {usageRows:Number(result.meta?.changes??result.changes??0)};
+}
 export default {
  async scheduled(controller,env){ try {
    await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/");
    await cleanupExpiredAdminSecurityRecords(env.MINA_DB);
+   await cleanupExpiredDailyUsage(env.MINA_DB);
  } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
