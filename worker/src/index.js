@@ -845,8 +845,8 @@ export default {
   try{
     const generationStartedAt = Date.now();
     let upstream;
-    const requestedModel = model;
     const providerModel=body.model==="advanced"||(body.model!=="fast"&&(routing.task==="coding"||routing.task==="reasoning")&&capabilities.code!==false)?"advanced":"fast";
+    const requestedModel=provider==="gemini"?model:provider==="openai"?(providerModel==="advanced"?"gpt-4.1":"gpt-4.1-mini"):(providerModel==="advanced"?"claude-sonnet-4-5":"claude-haiku-4-5");
     if(provider==="gemini") {
       const result = await callGeminiWithFallback(env, model, payload);
       upstream = result.response;

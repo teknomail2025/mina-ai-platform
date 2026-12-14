@@ -508,6 +508,7 @@ test("OpenAI and Anthropic use advanced models for automatically routed coding a
     assert.equal(result.status, 200);
     assert.match(capturedUrl, provider === "openai" ? /api\.openai\.com\/v1\/chat\/completions/ : /api\.anthropic\.com\/v1\/messages/);
     assert.equal(capturedPayload.model, provider === "openai" ? "gpt-4.1" : "claude-sonnet-4-5");
+    assert.equal(result.data.requested_model, capturedPayload.model, "requested_model must identify the selected provider's actual model");
     assert.equal(result.data.model, capturedPayload.model);
     assert.equal(result.data.generation.finish_reason, provider === "openai" ? "stop" : "end_turn");
     assert.equal(result.data.generation.prompt_tokens, provider === "openai" ? 31 : 29);
