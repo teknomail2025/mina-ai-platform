@@ -764,10 +764,23 @@ export default {
     if(!note||note.length>1500)return json({error:"Hafızaya eklenecek not 1-1500 karakter arasında olmalı."},400,cors);
     if(/(?:şifre|parola|password|api[_ -]?key|access token|secret key|kredi kartı|cvv)/i.test(note))return json({choices:[{message:{role:"assistant",content:"Baba, güvenliğin için şifre, API anahtarı veya ödeme bilgisi gibi sırları hafızama kaydetmiyorum."}}],provider:"Mina Core",memory_saved:false},200,cors);
     if(/\b(?:yarın|bugün|bu akşam|şu an|geçici hatırlatma|hatırlat)\b/i.test(note))return json({choices:[{message:{role:"assistant",content:"Baba, geçici hatırlatmaları kalıcı hafızama eklemiyorum. Uzun süre geçerli bir bilgiyse yeniden yazabilirsin."}}],provider:"Mina Core",memory_saved:false},200,cors);
-    const savedMemory=await env.MINA_DB.prepare("INSERT INTO mina_admin_memory (id, memory_text, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET memory_text = CASE WHEN instr(mina_admin_memory.memory_text, excluded.memory_text) > 0 THEN mina_admin_memory.memory_text WHEN mina_admin_memory.memory_text = '' THEN excluded.memory_text ELSE mina_admin_memory.memory_text || char(10) || excluded.memory_text END, updated_at = excluded.updated_at WHERE instr(mina_admin_memory.memory_text, excluded.memory_text) > 0 OR length(mina_admin_memory.memory_text) + length(excluded.memory_text) + CASE WHEN mina_admin_memory.memory_text = '' THEN 0 ELSE 1 END <= 2000 RETURNING memory_text").bind(note,Date.now()).first();
-    if(!savedMemory)return json({error:"MinaData hafızası 2000 karakter sınırına ulaştı. Ayarlardan eski veya önemsiz notları düzenleyebilirsin."},409,cors);
-    const nextMemory=savedMemory.memory_text;
-    return json({choices:[{message:{role:"assistant",content:"Baba, bunu uzun süreli hafızama kaydettim. Önemli ve kalıcı bilgileri saklayacağım; sıradan sohbet ayrıntılarını kendiliğimden kaydetmeyeceğim."}}],provider:"Mina Core",memory_saved:true,memory_updated:nextMemory},200,cors);
+    await ensureMemorySchema(env.MINA_DB);
+    await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_admin_memory (id, memory_text, updated_at) VALUES (1, '', ?)").bind(Date.now()).run();
+    let currentMemory="";
+    let duplicate=false;
+    let saved=false;
+    for(let attempt=0;attempt<5;attempt++){
+      const memoryRow=await env.MINA_DB.prepare("SELECT memory_text FROM mina_admin_memory WHERE id = 1").first();
+      currentMemory=typeof memoryRow?.memory_text==="string"?memoryRow.memory_text:"";
+      duplicate=currentMemory.toLocaleLowerCase("tr-TR").includes(note.toLocaleLowerCase("tr-TR"));
+      if(duplicate){saved=true;break;}
+      const nextMemory=[currentMemory,note].filter(Boolean).join("\n");
+      if(nextMemory.length>2000)return json({error:"MinaData hafızası 2000 karakter sınırına ulaştı. Ayarlardan eski veya önemsiz notları düzenleyebilirsin."},409,cors);
+      const update=await env.MINA_DB.prepare("UPDATE mina_admin_memory SET memory_text = ?, updated_at = ? WHERE id = 1 AND memory_text = ?").bind(nextMemory,Date.now(),currentMemory).run();
+      if(Number(update.meta?.changes)===1){currentMemory=nextMemory;saved=true;break;}
+    }
+    if(!saved)return json({error:"Hafıza eşzamanlı olarak değiştirildi. Lütfen isteği yeniden dene."},503,{...cors,"Cache-Control":"no-store"});
+    return json({choices:[{message:{role:"assistant",content:duplicate?"Baba, bu bilgi zaten hafızamda kayıtlı.":"Baba, bunu uzun süreli hafızama kaydettim. Önemli ve kalıcı bilgileri saklayacağım; sıradan sohbet ayrıntılarını kendiliğimden kaydetmeyeceğim."}}],provider:"Mina Core",memory_saved:true,memory_updated:currentMemory},200,cors);
   }
   let durableMemory="";
   try{
