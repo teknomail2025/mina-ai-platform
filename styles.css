@@ -777,3 +777,44 @@ body{background:var(--bg)!important;color:var(--text)}
 :root[data-theme="dark"] .brand strong,:root[data-theme="dark"] .sidebar-profile-details strong{color:#f3f3f4}
 :root[data-theme="light"] .new-chat:hover{color:#191a1d!important}
 :root[data-theme="light"] .suggestion span{color:var(--accent)}
+
+/* Final contrast and mobile drawer corrections verified by browser screenshots. */
+:root[data-theme="light"] .suggestion{
+  background:#ffffff!important;
+  color:#202126!important;
+  border-color:#e4e4e8!important;
+}
+:root[data-theme="light"] .suggestion b{
+  color:#202126!important;
+}
+:root[data-theme="light"] .suggestion span{
+  color:#e34d65!important;
+}
+:root[data-theme="dark"] .suggestion{
+  background:#191c22!important;
+  color:#f3f4f6!important;
+}
+:root[data-theme="dark"] .suggestion b{
+  color:#f3f4f6!important;
+}
+@media(max-width:760px){
+  .app-shell{position:relative;width:100%;overflow:hidden}
+  .sidebar{
+    position:fixed!important;
+    z-index:30;
+    top:0;bottom:0;left:0;
+    width:min(280px,86vw)!important;
+    flex:0 0 min(280px,86vw)!important;
+    transform:translateX(-105%)!important;
+    background:var(--mina-sidebar)!important;
+  }
+  .sidebar.open{transform:translateX(0)!important}
+  .main-panel{width:100%;min-width:0;flex:1 1 100%}
+  .chat-scroll{width:100%;min-width:0;padding-left:14px;padding-right:14px}
+  .welcome{width:100%;max-width:100%;padding-left:4px;padding-right:4px}
+  .suggestions{width:100%;justify-content:center}
+  .composer-wrap{width:calc(100% - 22px);max-width:100%}
+}
+@media(min-width:761px){
+  .sidebar{position:relative;transform:none}
+}
