@@ -325,18 +325,20 @@ test("AI task planner validates and stores an ordered bounded plan", async () =>
   const invalid=await call(worker,"/api/tasks/plan",{token,body:{title:"Rapor",goal:"Araştır ve raporla",maxSteps:21}});
   assert.equal(invalid.status,400);
   assert.equal(providerCalls,0);
-  const planned=await call(worker,"/api/tasks/plan",{token,body:{title:"Kaynak raporu",goal:"Güvenilir kaynakları incele ve Türkçe rapor hazırla.",maxSteps:5}});
+  const planned=await call(worker,"/api/tasks/plan",{token,body:{title:"Kaynak raporu",goal:"Güvenilir kaynakları incele ve Türkçe rapor hazırla.",maxSteps:5,allowWeb:true}});
   assert.equal(planned.status,201);
   assert.equal(providerCalls,1);
   assert.equal(planned.data.task.status,"queued");
   assert.equal(planned.data.task.maxSteps,3);
   assert.deepEqual(planned.data.plan,["Kaynakları belirle ve güvenilirliklerini kontrol et.","Kaynakları karşılaştırıp bulguları çıkar.","Türkçe sonuç raporunu hazırla."]);
-  assert.equal(taskStore.get(planned.data.task.id).checkpoint_json,JSON.stringify({plan:planned.data.plan,history:[]}));
+  assert.equal(taskStore.get(planned.data.task.id).checkpoint_json,JSON.stringify({plan:planned.data.plan,history:[],allowWeb:true}));
   assert.match(requestedPayloads[0].systemInstruction.parts[0].text,/GÖREV PLANLAMA MODU/);
+  assert.equal(requestedPayloads[0].tools,undefined,"planning alone must not invoke web search");
   const advanced=await call(worker,"/api/tasks/"+planned.data.task.id+"/advance",{token,method:"POST",body:{expectedVersion:planned.data.task.version}});
   assert.equal(advanced.status,200);
   assert.equal(advanced.data.checkpoint.plan.length,3,"the ordered plan must survive every execution checkpoint");
   assert.equal(requestedPayloads[1].contents[0].parts[0].text.includes('"plannedStep":"Kaynakları belirle ve güvenilirliklerini kontrol et."'),true);
+  assert.deepEqual(requestedPayloads[1].tools,[{google_search:{}}],"explicitly enabled research tasks must use grounded web search");
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",planned.data.quota.day)).used,2);
 });
 
@@ -361,7 +363,7 @@ test("task executor advances one AI step, persists a checkpoint, and completes w
     const result=providerCalls===1
       ? {summary:"İlk aşamada gerekli kaynak başlıkları belirlendi.",checkpoint:{sources:["Kaynak A","Kaynak B"]},done:false}
       : {summary:"Analiz tamamlandı ve sonuç birleştirildi.",checkpoint:{report:"Sonuç raporu"},done:true};
-    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP"}],usageMetadata:{promptTokenCount:100,candidatesTokenCount:80}}),{status:200});
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP",...(providerCalls===2?{groundingMetadata:{groundingChunks:[{web:{uri:"https://example.com/source-a",title:"Kaynak A"}}]}}:{})}],usageMetadata:{promptTokenCount:100,candidatesTokenCount:80}}),{status:200});
   });
   const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
   const token=login.data.token;
@@ -382,9 +384,12 @@ test("task executor advances one AI step, persists a checkpoint, and completes w
   assert.equal(second.data.status,"completed");
   assert.equal(second.data.currentStep,2);
   assert.equal(second.data.done,true);
+  assert.deepEqual(second.data.sources,[{title:"Kaynak A",url:"https://example.com/source-a"}]);
   assert.equal(providerCalls,2);
   assert.equal(requestedPayloads[0].generationConfig.responseMimeType,"application/json");
+  assert.equal(requestedPayloads[0].tools,undefined,"ordinary tasks must not receive web search tools");
   assert.match(requestedPayloads[1].contents[0].parts[0].text,/previousCheckpoint/);
+  assert.equal(requestedPayloads[1].tools,undefined,"ordinary tasks must not receive web search tools");
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",second.data.quota.day)).used,2);
 });
 
