@@ -870,19 +870,50 @@ export default {
     else if(provider==="openai") upstream=await callOpenAI(env,providerModel,payload);
     else if(provider==="anthropic") upstream=await callAnthropic(env,providerModel,payload);
     else {await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day,usageReservation.reservationId);return json({error:"Hugging Face sohbet bağlantısı henüz etkinleştirilmedi."},501,cors);}
-    const raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
+    let raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
     if(!upstream.ok){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day,usageReservation.reservationId);return json({error:"Yapay zekâ sağlayıcısı isteği tamamlayamadı. Lütfen daha sonra tekrar dene.",provider_status:upstream.status,requested_model:requestedModel,last_model:model},upstream.status===429?429:502,cors);}
-    const parts=parsed?.candidates?.[0]?.content?.parts||[];
-    const answer=(provider==="gemini"?parts.map(p=>p.text||"").join(""):provider==="openai"?(parsed.choices?.[0]?.message?.content||""):(parsed.content||[]).map(p=>p.text||"").join("")).trim();
+    const extractAnswer=value=>(provider==="gemini"?(value?.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join(""):provider==="openai"?(value?.choices?.[0]?.message?.content||""):(value?.content||[]).map(p=>p.text||"").join("")).trim();
+    const isTruncated=value=>provider==="gemini"?value?.candidates?.[0]?.finishReason==="MAX_TOKENS":provider==="openai"?value?.choices?.[0]?.finish_reason==="length":value?.stop_reason==="max_tokens";
+    let answer=extractAnswer(parsed);
     if(!answer){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day,usageReservation.reservationId);return json({error:"Yapay zekâ sağlayıcısı kullanılabilir bir yanıt üretemedi. Lütfen tekrar dene."},502,cors);}
     const sources=(parsed?.candidates?.[0]?.groundingMetadata?.groundingChunks||[]).map(x=>x.web).filter(x=>x?.uri).slice(0,8).map(x=>({title:x.title||x.uri,url:x.uri}));
+    let continuationAttempted=false,continuationCount=0;
+    let combinedUsage=provider==="gemini"?{...(parsed?.usageMetadata||{})}:{...(parsed?.usage||{})};
+    if(isTruncated(parsed)){
+      continuationAttempted=true;
+      const continuationPayload={...payload,contents:[...payload.contents,{role:"model",parts:[{text:answer}]},{role:"user",parts:[{text:"Önceki yanıtın çıktı sınırında kesildi. Tam olarak kaldığın noktadan devam et. Önceki metni tekrarlama, baştan başlama, özetleme veya yeni bir giriş yazma; yalnızca eksik kalan devam bölümünü üret. Bu tek devam denemesidir."}]}]};
+      try{
+        let continuationResponse;
+        if(provider==="gemini"){
+          const result=await callGeminiWithFallback(env,model,continuationPayload);
+          continuationResponse=result.response;model=result.model;
+        }else if(provider==="openai")continuationResponse=await callOpenAI(env,providerModel,continuationPayload);
+        else continuationResponse=await callAnthropic(env,providerModel,continuationPayload);
+        if(continuationResponse.ok){
+          const continuationRaw=await continuationResponse.text();let continuationParsed={};try{continuationParsed=JSON.parse(continuationRaw);}catch{}
+          const continuationAnswer=extractAnswer(continuationParsed);
+          if(continuationAnswer){
+            answer=answer+"\n\n"+continuationAnswer;
+            continuationCount=1;
+            const extraUsage=provider==="gemini"?(continuationParsed?.usageMetadata||{}):(continuationParsed?.usage||{});
+            const usageKeys=provider==="gemini"?["promptTokenCount","candidatesTokenCount","thoughtsTokenCount"]:provider==="openai"?["prompt_tokens","completion_tokens"]:["input_tokens","output_tokens"];
+            for(const key of usageKeys)if(Number.isFinite(Number(combinedUsage[key]))||Number.isFinite(Number(extraUsage[key])))combinedUsage[key]=(Number(combinedUsage[key])||0)+(Number(extraUsage[key])||0);
+            parsed=continuationParsed;
+          }
+        }
+      }catch(error){
+        // Preserve the valid partial answer if the single bounded continuation attempt fails.
+      }
+    }
     const candidate=parsed?.candidates?.[0];
-    const usage=provider==="gemini"?(parsed?.usageMetadata||{}):(parsed?.usage||{});
+    const usage=combinedUsage;
     const resolvedModel=provider==="gemini"?model:provider==="openai"?(providerModel==="advanced"?"gpt-4.1":"gpt-4.1-mini"):(providerModel==="advanced"?"claude-sonnet-4-5":"claude-haiku-4-5");
     const generation={
       duration_ms:Date.now()-generationStartedAt,
       finish_reason:provider==="gemini"?(candidate?.finishReason||null):provider==="openai"?(parsed?.choices?.[0]?.finish_reason||null):(parsed?.stop_reason||null),
-      truncated:provider==="gemini"?candidate?.finishReason==="MAX_TOKENS":provider==="openai"?parsed?.choices?.[0]?.finish_reason==="length":parsed?.stop_reason==="max_tokens",
+      truncated:isTruncated(parsed),
+      continuation_attempted:continuationAttempted,
+      continuation_count:continuationCount,
       prompt_tokens:provider==="gemini"?(usage.promptTokenCount??null):provider==="openai"?(usage.prompt_tokens??null):(usage.input_tokens??null),
       output_tokens:provider==="gemini"?(usage.candidatesTokenCount??null):provider==="openai"?(usage.completion_tokens??null):(usage.output_tokens??null),
       thinking_tokens:provider==="gemini"?(usage.thoughtsTokenCount??null):null
