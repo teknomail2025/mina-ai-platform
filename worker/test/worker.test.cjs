@@ -55,6 +55,7 @@ function createWorker(fetchOverride) {
   const workspaceStore = { row: null };
   const disciplineStore = { row: null, events: [] };
   const usageStore = new Map();
+  const usageRefunds = new Map();
   const loginAttempts = new Map();
   const adminSessions = new Map();
   const r2Objects = new Map();
@@ -81,6 +82,7 @@ function createWorker(fetchOverride) {
       return {
         bind(...values) {
           return {
+            sql, values,
             first: async () => {
               if (sql.startsWith("INSERT INTO mina_discipline_state") && sql.includes("RETURNING violation_count")) {
                 const count=(Number(disciplineStore.row?.violation_count)||0)+1;
@@ -177,6 +179,22 @@ function createWorker(fetchOverride) {
         first: async () => sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row,
         run: async () => ({ success: true })
       };
+    },
+    async batch(statements) {
+      for (const statement of statements) {
+        const { sql, values } = statement;
+        if (sql.startsWith("INSERT OR IGNORE INTO mina_usage_refunds")) {
+          if (!usageRefunds.has(values[0])) usageRefunds.set(values[0], { state: "pending", created_at: values[1] });
+        } else if (sql.startsWith("UPDATE mina_daily_usage") && sql.includes("mina_usage_refunds")) {
+          const refund = usageRefunds.get(values[4]);
+          const row = usageStore.get(usageKey(values[1], values[2], values[3]));
+          if (refund?.state === "pending" && row) row.used = Math.max(0, row.used - 1);
+        } else if (sql.startsWith("UPDATE mina_usage_refunds")) {
+          const refund = usageRefunds.get(values[0]);
+          if (refund?.state === "pending") refund.state = "completed";
+        }
+      }
+      return [];
     }
   };
   const worker = new Function("minaTraining", "fetch", workerSource)(training, mockFetch);
