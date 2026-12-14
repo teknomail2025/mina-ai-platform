@@ -169,6 +169,14 @@ test("patch generation remains disabled until the trusted GitHub runner is expli
 });
 
 
+test("self-healing proposal review uses a compare-and-set state transition", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(worker, /UPDATE mina_self_healing_proposals SET status = \\?, reviewed_at = \\? WHERE id = \\? AND status = 'pending_review'/);
+  assert.match(worker, /reviewUpdate\.meta\?\.changes \\?\\? reviewUpdate\.changes \\?\\? 0/);
+  assert.match(worker, /başka bir işlem tarafından zaten değerlendirildi/);
+});
+
 test("runner approval signature binds proposal, source, exact patch and expires quickly", async () => {
   const input = { proposalId: "123e4567-e89b-42d3-a456-426614174000", baseSha: "a".repeat(40), patch: "diff --git a/app.js b/app.js\n", issuedAt: "1795550000000", secret: "test-only-approval-secret-at-least-32-chars" };
   const signature = await createRunnerApprovalSignature(input);
