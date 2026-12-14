@@ -79,6 +79,13 @@ function createWorker(fetchOverride) {
         bind(...values) {
           return {
             first: async () => {
+              if (sql.startsWith("INSERT INTO mina_discipline_state") && sql.includes("RETURNING violation_count")) {
+                const count=(Number(disciplineStore.row?.violation_count)||0)+1;
+                const minutes=[0,0,15,30,60,120,240,360,600][Math.min(count,8)];
+                const restricted_until=minutes>0?values[1]+minutes*60*1000:null;
+                disciplineStore.row={user_id:values[0],violation_count:count,restricted_until,appeal_status:"none",appeal_text:null,updated_at:values[1]};
+                return {violation_count:count,restricted_until};
+              }
               if (sql.startsWith("INSERT INTO mina_daily_usage") && sql.includes("'file_bytes'")) {
                 const key=usageKey(values[0],"file_bytes",values[1]);
                 const row=usageStore.get(key)||{used:0};
@@ -1184,6 +1191,19 @@ test("voice discipline endpoint records spoken insults and applies escalating re
   assert.equal(second.status, 429);
   assert.equal(second.data.restriction_minutes, 15);
   assert.equal(disciplineStore.row.violation_count, 2);
+});
+
+test("concurrent voice violations increment the discipline counter atomically", async () => {
+  const { worker, disciplineStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const results = await Promise.all([
+    call(worker, "/api/discipline/voice-check", { token: login.data.token, body: { text: "Sen aptalsın." } }),
+    call(worker, "/api/discipline/voice-check", { token: login.data.token, body: { text: "Aptal!" } })
+  ]);
+  assert.equal(disciplineStore.row.violation_count, 2);
+  assert.deepEqual(disciplineStore.events.map(event => event.violation_count).sort(), [1, 2]);
+  assert.equal(results.filter(result => result.status === 429).length, 1);
+  assert.equal(results.find(result => result.status === 429).data.restriction_minutes, 15);
 });
 
 test("Mina only saves long-term memory when the user explicitly asks", async () => {
