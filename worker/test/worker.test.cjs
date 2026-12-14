@@ -69,8 +69,9 @@ function createWorker(fetchOverride) {
     async head(key) { const item=r2Objects.get(key);return item?{size:item.size,customMetadata:item.customMetadata}:null; },
     async delete(keys) { for(const key of (Array.isArray(keys)?keys:[keys]))r2Objects.delete(key); },
     async list(options={}) {
-      const all=[...r2Objects.entries()].filter(([key])=>!options.prefix||key.startsWith(options.prefix)).map(([key,item])=>({key,size:item.size,uploaded:item.uploaded,customMetadata:item.customMetadata}));
-      return {objects:all,truncated:false,cursor:undefined};
+      const all=[...r2Objects.entries()].filter(([key])=>!options.prefix||key.startsWith(options.prefix)).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>({key,size:item.size,uploaded:item.uploaded,customMetadata:item.customMetadata}));
+      const start=options.cursor?Number(options.cursor):0,limit=options.limit||1000;
+      return {objects:all.slice(start,start+limit),truncated:start+limit<all.length,cursor:start+limit<all.length?String(start+limit):undefined};
     }
   };
   const usageKey = (userId, type, day) => [userId, type, day].join("|");
@@ -1356,6 +1357,35 @@ test("temporary R2 files require login, retain original bytes, and can be downlo
   const removed = await call(worker, uploaded.data.downloadPath, { method: "DELETE", token: login.data.token });
   assert.equal(removed.status, 200);
   assert.equal(r2Objects.size, 0);
+});
+
+test("temporary R2 file listing supports cursor pagination beyond 1000 objects", async () => {
+  const { worker, mockR2 } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const expiresAt=Date.now()+60_000;
+  for(let i=0;i<1001;i++){
+    const id=String(i).padStart(4,"0")+"-0000-0000-0000-000000000000";
+    await mockR2.put("Argion/"+id,Uint8Array.of(65),{customMetadata:{owner:"Argion",fileName:"file-"+i+".txt",uploadedAt:String(Date.now()),expiresAt:String(expiresAt)}});
+  }
+  await mockR2.put("another-user/foreign-file",Uint8Array.of(66),{customMetadata:{owner:"another-user",fileName:"private.txt",expiresAt:String(expiresAt)}});
+  const first=await call(worker,"/api/files",{token:login.data.token});
+  assert.equal(first.status,200);
+  assert.equal(first.data.files.length,1000);
+  assert.equal(first.data.truncated,true);
+  assert.equal(typeof first.data.nextCursor,"string");
+  const second=await call(worker,"/api/files?cursor="+encodeURIComponent(first.data.nextCursor),{token:login.data.token});
+  assert.equal(second.status,200);
+  assert.equal(second.data.files.length,1);
+  assert.equal(second.data.truncated,false);
+  assert.equal(second.data.nextCursor,null);
+  assert.equal([...first.data.files,...second.data.files].some(file=>file.name==="private.txt"),false);
+});
+
+test("temporary R2 file listing rejects oversized pagination cursors", async () => {
+  const { worker }=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const result=await call(worker,"/api/files?cursor="+("x".repeat(2049)),{token:login.data.token});
+  assert.equal(result.status,400);
 });
 
 test("expired R2 files cannot be downloaded and are removed on access", async () => {

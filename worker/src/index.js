@@ -438,11 +438,13 @@ export default {
   if(url.pathname==="/api/files"&&request.method==="GET"){
     if(!env.MINA_FILES)return json({error:"Geçici dosya deposu yapılandırılmamış."},503,cors);
     const userId=String(env.ADMIN_USERNAME||"admin"),prefix=encodeURIComponent(userId)+"/";
+    const cursor=url.searchParams.get("cursor")||undefined;
+    if(cursor&&cursor.length>2048)return json({error:"Dosya listesi imleci geçersiz."},400,cors);
     try{
-      const page=await env.MINA_FILES.list({prefix,limit:1000,include:["customMetadata"]});
+      const page=await env.MINA_FILES.list({prefix,limit:1000,cursor,include:["customMetadata"]});
       const now=Date.now();
       const files=(page.objects||[]).filter(object=>Number(object.customMetadata?.expiresAt||0)>now).map(object=>({id:object.key.slice(prefix.length),name:object.customMetadata?.fileName||"dosya",size:object.size,uploadedAt:Number(object.customMetadata?.uploadedAt)||object.uploaded?.getTime?.()||null,expiresAt:Number(object.customMetadata?.expiresAt),downloadPath:"/api/files/"+object.key.slice(prefix.length)}));
-      return json({files,truncated:!!page.truncated},200,{...cors,"Cache-Control":"no-store"});
+      return json({files,truncated:!!page.truncated,nextCursor:page.truncated&&typeof page.cursor==="string"?page.cursor:null},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Dosya listesi okunamadı."},503,cors);}
   }
   const storedFileMatch=url.pathname.match(/^\/api\/files\/([0-9a-f-]{36})$/i);
