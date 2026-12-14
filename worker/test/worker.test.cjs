@@ -27,6 +27,7 @@ function createWorker(fetchOverride) {
     if (target.includes("/v1beta/auth_tokens")) {
       const payload = JSON.parse(options.body || "{}");
       liveTokenRequests.push({ url: target, headers: options.headers, payload });
+      if (fetchOverride) return fetchOverride(target, options);
       return new Response(JSON.stringify({ name: "authTokens/test-ephemeral-token" }), {
         status: 200,
         headers: { "Content-Type": "application/json" }
@@ -721,6 +722,26 @@ test("chat sends a validated, stored PDF attachment to Gemini as application/pdf
   assert.equal(capturedPayload.contents[0].parts[1].inlineData.data,pdf);
 });
 
+test("image provider diagnostics are not exposed to API clients", async () => {
+  const privateDiagnostic = "IMAGE_PROVIDER_SECRET_DIAGNOSTIC";
+  const { worker } = createWorker(async () => new Response(JSON.stringify({ error: { message: privateDiagnostic } }), { status: 400 }));
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/image", { method: "POST", token: login.data.token, body: { prompt: "Test için benzersiz bir görsel üret" } });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_detail, undefined);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+});
+
+test("empty chat provider responses do not expose moderation diagnostics", async () => {
+  const privateDiagnostic = "PRIVATE_PROMPT_BLOCK_REASON";
+  const { worker } = createWorker(async () => new Response(JSON.stringify({ promptFeedback: { blockReason: privateDiagnostic }, candidates: [] }), { status: 200 }));
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/chat", { method: "POST", token: login.data.token, body: { messages: [{ role: "user", content: "Lütfen 731 numaralı özel test isteğine yanıt ver." }] } });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_detail, undefined);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+});
+
 test("image generation requires an authenticated session", async () => {
   const { worker, requestedModels } = createWorker();
   const result = await call(worker, "/api/image", { body: { prompt: "A test image" } });
@@ -1145,6 +1166,16 @@ test("frontend exposes discipline appeal and admin review controls", () => {
   assert.match(frontendSource, /submitDisciplineAppeal/);
   assert.match(frontendSource, /approveDisciplineAppeal/);
   assert.match(frontendSource, /rejectDisciplineAppeal/);
+});
+
+test("live voice provider diagnostics are not exposed to API clients", async () => {
+  const privateDiagnostic = "LIVE_TOKEN_PROVIDER_SECRET";
+  const { worker } = createWorker(async () => new Response(JSON.stringify({ error: { message: privateDiagnostic } }), { status: 401 }));
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/live-token", { method: "POST", token: login.data.token });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_detail, undefined);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
 });
 
 test("live voice token endpoint requires an authenticated session and creates a constrained ephemeral token", async () => {
