@@ -93,6 +93,20 @@ function createWorker(fetchOverride) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{id:row.id,status:row.status,current_step:row.current_step,max_steps:row.max_steps,version:row.version}:null;
               }
+              if (sql.startsWith("UPDATE mina_tasks SET status='running',lease_token")) {
+                const [leaseToken,leaseUntil,updatedAt,id,ownerId,expectedVersion,now]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!(["queued","paused"].includes(row.status)||(row.status==="running"&&(row.lease_until===null||row.lease_until<=now))))return null;
+                Object.assign(row,{status:"running",lease_token:leaseToken,lease_until:leaseUntil,version:row.version+1,updated_at:updatedAt});
+                return {...row};
+              }
+              if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=")) {
+                const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,leaseToken,expectedVersion]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.lease_token!==leaseToken||row.version!==expectedVersion)return null;
+                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt,lease_token:null,lease_until:null});
+                return {version:row.version};
+              }
               if (sql.startsWith("UPDATE mina_tasks SET")) {
                 const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,expectedVersion,expectedStatus]=values;
                 const row=taskStore.get(id);
@@ -135,9 +149,21 @@ function createWorker(fetchOverride) {
             },
             all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("INSERT INTO mina_tasks")) {
+              if (sql.startsWith("UPDATE mina_tasks SET status=? ,lease_token=NULL")) {
+                const [status,updatedAt,id,ownerId,leaseToken]=values;
+                const row=taskStore.get(id);
+                if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status,lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+              } else if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL")) {
+                const [updatedAt,id,ownerId,leaseToken]=values;
+                const row=taskStore.get(id);
+                if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status:"paused",lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+              } else if (sql.startsWith("UPDATE mina_tasks SET status=?,lease_token=NULL")) {
+                const [status,updatedAt,id,ownerId,leaseToken]=values;
+                const row=taskStore.get(id);
+                if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status,lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+              } else if (sql.startsWith("INSERT INTO mina_tasks")) {
                 const [id,ownerId,title,goal,maxSteps,createdAt,updatedAt]=values;
-                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:"{}",summary:null,version:1,created_at:createdAt,updated_at:updatedAt,expires_at:null});
+                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:"{}",summary:null,version:1,created_at:createdAt,updated_at:updatedAt,expires_at:null,lease_token:null,lease_until:null});
               } else if (sql.startsWith("DELETE FROM mina_tasks")) {
                 let changes=0;for(const [id,row] of taskStore)if(row.expires_at!==null&&row.expires_at<=values[0]&&["completed","failed"].includes(row.status)){taskStore.delete(id);changes++;}
                 return {success:true,meta:{changes}};
