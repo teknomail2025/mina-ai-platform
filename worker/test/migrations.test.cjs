@@ -5,7 +5,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
 const migration = fs.readFileSync(path.join(__dirname, "../migrations/0006_runtime_preferences_workspace_usage.sql"), "utf8");
-const worker = fs.readFileSync(path.join(root, "src/index.js"), "utf8");
+const worker = fs.readFileSync(path.join(root, "worker/src/index.js"), "utf8");
 
 test("D1 migration provisions every runtime-created preferences, workspace, and usage table", () => {
   for (const table of ["mina_admin_preferences", "mina_admin_workspace", "mina_daily_usage"]) {
