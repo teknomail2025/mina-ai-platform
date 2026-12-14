@@ -882,6 +882,7 @@ export default {
     const generation={
       duration_ms:Date.now()-generationStartedAt,
       finish_reason:provider==="gemini"?(candidate?.finishReason||null):provider==="openai"?(parsed?.choices?.[0]?.finish_reason||null):(parsed?.stop_reason||null),
+      truncated:provider==="gemini"?candidate?.finishReason==="MAX_TOKENS":provider==="openai"?parsed?.choices?.[0]?.finish_reason==="length":parsed?.stop_reason==="max_tokens",
       prompt_tokens:provider==="gemini"?(usage.promptTokenCount??null):provider==="openai"?(usage.prompt_tokens??null):(usage.input_tokens??null),
       output_tokens:provider==="gemini"?(usage.candidatesTokenCount??null):provider==="openai"?(usage.completion_tokens??null):(usage.output_tokens??null),
       thinking_tokens:provider==="gemini"?(usage.thoughtsTokenCount??null):null
