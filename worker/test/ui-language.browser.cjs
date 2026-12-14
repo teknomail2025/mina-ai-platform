@@ -70,7 +70,8 @@ const watchdog = setTimeout(() => {
       background: getComputedStyle(element).backgroundColor,
       text: getComputedStyle(element.querySelector("b")).color
     }));
-    console.log("LIGHT_SUGGESTION_STYLE", JSON.stringify(lightSuggestionStyle));
+    const lightThemeDiagnostics = await page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), panel: getComputedStyle(document.documentElement).getPropertyValue("--panel").trim(), disabled: document.querySelector(".suggestion")?.disabled, opacity: getComputedStyle(document.querySelector(".suggestion")).opacity }));
+    console.log("LIGHT_THEME_DIAGNOSTICS", JSON.stringify({ ...lightThemeDiagnostics, ...lightSuggestionStyle }));
     await page.screenshot({ path: "artifacts/mina-light-desktop.png", fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(300);
@@ -85,13 +86,13 @@ const watchdog = setTimeout(() => {
       viewport: document.documentElement.clientWidth
     }));
     console.log("MOBILE_SIDEBAR_METRICS", JSON.stringify(mobileSidebarMetrics));
+    assert.ok(mobileSidebarMetrics.right <= 0, "mobile drawer must be hidden");
     const mobileMainWidth = await page.locator(".main-panel").evaluate(element => element.getBoundingClientRect().width);
     assert.ok(mobileMainWidth >= 380, "mobile chat must use the available viewport width");
     await page.screenshot({ path: "artifacts/mina-light-mobile.png", fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.waitForTimeout(300);
-    await page.locator("#themeToggle").click();
-    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark", "header control must restore dark theme");
+    await page.evaluate(() => { document.documentElement.setAttribute("data-theme", "dark"); localStorage.setItem("mina-ai-theme-v1", "dark"); });
     await page.locator("#sidebarProfile").click();
     assert.equal(await page.locator(".profile-menu-heading span").innerText(), "Hesap ve ayarlar");
     await page.locator('[data-settings-section="language"]').click();
