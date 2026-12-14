@@ -465,6 +465,31 @@ test("tampered session token is rejected", async () => {
   assert.equal(result.status, 401);
 });
 
+test("Hugging Face is reported unavailable and rejected before quota reservation", async () => {
+  const { worker, usageStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const providers = await call(worker, "/api/providers", {
+    token: login.data.token,
+    env: { HF_TOKEN: "configured-but-not-implemented" }
+  });
+  assert.equal(providers.status, 200);
+  assert.equal(providers.data.providers.huggingface, false);
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    env: { HF_TOKEN: "configured-but-not-implemented" },
+    body: {
+      provider: "huggingface",
+      messages: [{ role: "user", content: "Merhaba Mina." }]
+    }
+  });
+  assert.equal(result.status, 501);
+  assert.match(result.data.error, /henüz etkinleştirilmedi/);
+  assert.equal(usageStore.size, 0, "unsupported providers must not reserve chat quota");
+});
+
 test("known training lesson is answered by Mina Core", async () => {
   const { worker, requestedModels } = createWorker();
   const login = await call(worker, "/api/auth/login", {
