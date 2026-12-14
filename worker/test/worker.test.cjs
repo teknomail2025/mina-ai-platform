@@ -393,6 +393,41 @@ test("task executor advances one AI step, persists a checkpoint, and completes w
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",second.data.quota.day)).used,2);
 });
 
+test("failed tasks can be safely reopened without losing their checkpoint", async () => {
+  let providerCalls=0;
+  const {worker,taskStore}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Görev yeniden denemede tamamlandı.",checkpoint:{recovered:true},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP"}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Yeniden deneme",goal:"Başarısız görevi tekrar çalıştır.",maxSteps:2}});
+  const id=created.data.task.id;
+  const failed=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:created.data.task.version,status:"failed",currentStep:0,checkpoint:{preserve:"önemli veri"},summary:"Önceki hata"}});
+  assert.equal(failed.status,200);
+  const reopened=await call(worker,"/api/tasks/"+id+"/reopen",{token,method:"POST",body:{expectedVersion:failed.data.version}});
+  assert.equal(reopened.status,200);
+  assert.equal(reopened.data.status,"paused");
+  assert.equal(taskStore.get(id).checkpoint_json,JSON.stringify({preserve:"önemli veri"}));
+  assert.equal(taskStore.get(id).expires_at,null);
+  const stale=await call(worker,"/api/tasks/"+id+"/reopen",{token,method:"POST",body:{expectedVersion:failed.data.version}});
+  assert.equal(stale.status,409);
+  const resumed=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:reopened.data.version}});
+  assert.equal(resumed.status,200);
+  assert.equal(resumed.data.status,"completed");
+  assert.equal(providerCalls,1);
+});
+
+test("task reopen rejects non-failed tasks", async () => {
+  const {worker}=createWorker(async ()=>new Response("{}",{status:200}));
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Açık görev",goal:"Devam eden görev."}});
+  const reopened=await call(worker,"/api/tasks/"+created.data.task.id+"/reopen",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
+  assert.equal(reopened.status,409);
+});
+
 test("bounded task run executes at most three sequential steps and stops on completion", async () => {
   let providerCalls=0;
   const {worker,usageStore,usageKey}=createWorker(async ()=>{
