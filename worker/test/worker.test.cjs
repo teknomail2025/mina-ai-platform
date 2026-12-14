@@ -81,13 +81,6 @@ function createWorker(fetchOverride) {
         bind(...values) {
           return {
             first: async () => {
-              if (sql.startsWith("INSERT INTO mina_admin_memory") && sql.includes("RETURNING memory_text")) {
-                const note=values[0],current=memoryStore.row?.memory_text||"";
-                const next=current.includes(note)?current:(current?[current,note].join("\\n"):note);
-                if(next.length>2000)return null;
-                memoryStore.row={memory_text:next,updated_at:values[1]};
-                return {memory_text:next};
-              }
               if (sql.startsWith("INSERT INTO mina_discipline_state") && sql.includes("RETURNING violation_count")) {
                 const count=(Number(disciplineStore.row?.violation_count)||0)+1;
                 const minutes=[0,0,15,30,60,120,240,360,600][Math.min(count,8)];
@@ -149,6 +142,14 @@ function createWorker(fetchOverride) {
                 else if (workspaceStore.row && workspaceStore.row.version === values[2]) workspaceStore.row = { data_json: values[0], version: workspaceStore.row.version + 1, updated_at: values[1] };
                 else return { success: true, meta: { changes: 0 } };
                 return { success: true, meta: { changes: 1 } };
+              } else if (sql.startsWith("INSERT OR IGNORE INTO mina_admin_memory")) {
+                if (!memoryStore.row) memoryStore.row = { memory_text: "", updated_at: values[0] };
+              } else if (sql.startsWith("UPDATE mina_admin_memory")) {
+                if (memoryStore.row && memoryStore.row.memory_text === values[2]) {
+                  memoryStore.row = { memory_text: values[0], updated_at: values[1] };
+                  return { success: true, meta: { changes: 1 } };
+                }
+                return { success: true, meta: { changes: 0 } };
               } else if (sql.startsWith("INSERT INTO mina_admin_memory")) {
                 memoryStore.row = { memory_text: values[0], updated_at: values[1] };
               } else if (sql.startsWith("INSERT INTO mina_admin_preferences")) {
@@ -1360,17 +1361,17 @@ test("Mina only saves long-term memory when the user explicitly asks", async () 
   assert.doesNotMatch(finalMemory.data.memory, /gizli-değer/);
 });
 
-test("concurrent explicit memory saves append atomically without losing either note", async () => {
+test("MinaData memory append uses compare-and-swap to preserve concurrent notes", async () => {
   const { worker, mockDb } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
-  const results = await Promise.all([
-    call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Bunu hatırla: Birinci eşzamanlı kalıcı not." }] } }),
-    call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Bunu hatırla: İkinci eşzamanlı kalıcı not." }] } })
-  ]);
+  const requests = ["Birinci eşzamanlı not", "İkinci eşzamanlı not"].map(note =>
+    call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Bunu hatırla: " + note }] } })
+  );
+  const results = await Promise.all(requests);
   assert.ok(results.every(result => result.status === 200));
-  const stored = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
-  assert.match(stored.data.memory, /Birinci eşzamanlı kalıcı not\./);
-  assert.match(stored.data.memory, /İkinci eşzamanlı kalıcı not\./);
+  const loaded = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
+  assert.match(loaded.data.memory, /Birinci eşzamanlı not/);
+  assert.match(loaded.data.memory, /İkinci eşzamanlı not/);
 });
 
 test("Mina system prompt limits long-term memory to explicit, safe requests", () => {
