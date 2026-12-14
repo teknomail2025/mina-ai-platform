@@ -27,6 +27,7 @@ function createWorker(fetchOverride) {
     if (target.includes("/v1beta/auth_tokens")) {
       const payload = JSON.parse(options.body || "{}");
       liveTokenRequests.push({ url: target, headers: options.headers, payload });
+      if (fetchOverride) return fetchOverride(target, options);
       return new Response(JSON.stringify({ name: "authTokens/test-ephemeral-token" }), {
         status: 200,
         headers: { "Content-Type": "application/json" }
@@ -1201,6 +1202,22 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.equal(liveTokenRequests[0].payload.liveConnectConstraints, undefined);
 });
 
+test("live voice token errors never expose upstream diagnostic details", async () => {
+  const privateDiagnostic = "LIVE_TOKEN_INTERNAL_SECRET_DIAGNOSTIC";
+  const { worker } = createWorker(async () => new Response(JSON.stringify({
+    error: { message: privateDiagnostic }
+  }), { status: 400 }));
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/live-token", { token: login.data.token, method: "POST" });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_status, 400);
+  assert.equal(result.data.provider_detail, undefined);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+  assert.match(result.data.error, /daha sonra tekrar dene/);
+});
 test("voice discipline endpoint records spoken insults and applies escalating restrictions", async () => {
   const { worker, disciplineStore } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
