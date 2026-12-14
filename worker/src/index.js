@@ -648,7 +648,7 @@ export default {
     }catch(error){return json({error:"Dosya güvenli depodan okunamadı."},503,cors);}
   }
   const capabilities=body.capabilities&&typeof body.capabilities==="object"?body.capabilities:{};
-  const language=["auto","tr","en"].includes(body.language)?body.language:"auto";
+  const language=body.language==="en"?"en":"tr";
   if(capabilities.chat===false)return json({error:"Sohbet yeteneği yönetici ayarlarından kapatılmış."},403,cors);
   const latestUserMessage=[...body.messages].reverse().find(message=>message.role==="user")?.content||"";
   const actualUserRequest=latestUserMessage.replace(/^Kullanıcı hafızası[\s\S]*?Kullanıcının isteği:\s*/,"").trim();
