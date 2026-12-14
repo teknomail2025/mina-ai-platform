@@ -606,7 +606,25 @@ export default {
       return json({tasks:(rows.results||[]).map(row=>({id:row.id,title:row.title,goal:row.goal,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),summary:row.summary??null,version:Number(row.version),createdAt:Number(row.created_at),updatedAt:Number(row.updated_at),expiresAt:row.expires_at===null?null:Number(row.expires_at)}))},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Görev listesi okunamadı."},503,cors);}
   }
-  const taskMatch=url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})(?:\/(checkpoint|advance|run))?$/i);
+  const taskMatch=url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})(?:\/(checkpoint|advance|run|reopen))?$/i);
+  if(taskMatch&&taskMatch[2]==="reopen"&&request.method==="POST"){
+    const parsed=await readJsonLimited(request,1024);
+    if(parsed.tooLarge)return json({error:"Görev yeniden açma isteği çok büyük."},413,cors);
+    const body=parsed.value;
+    if(parsed.invalid||!body||typeof body!=="object"||Array.isArray(body)||!Number.isInteger(body.expectedVersion))return json({error:"Geçerli expectedVersion gerekli."},400,cors);
+    try{
+      await ensureTaskSchema(env.MINA_DB);
+      const ownerId=String(env.ADMIN_USERNAME||"admin"),now=Date.now();
+      const current=await env.MINA_DB.prepare("SELECT status,version,lease_token,lease_until FROM mina_tasks WHERE id=? AND owner_id=?").bind(taskMatch[1],ownerId).first();
+      if(!current)return json({error:"Görev bulunamadı."},404,cors);
+      if(Number(current.version)!==body.expectedVersion)return json({error:"Görev sürümü değişti. Son durumu okuyup yeniden dene.",conflict:true,currentVersion:Number(current.version)},409,cors);
+      if(current.status!=="failed")return json({error:"Yalnızca başarısız görevler yeniden açılabilir."},409,cors);
+      if(current.lease_token&&Number(current.lease_until)>now)return json({error:"Görevde hâlâ etkin bir yürütme kilidi var; yeniden açma güvenlik için durduruldu."},409,cors);
+      const updated=await env.MINA_DB.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,expires_at=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? AND status='failed' AND (lease_token IS NULL OR lease_until IS NULL OR lease_until<=?) RETURNING version").bind(now,taskMatch[1],ownerId,body.expectedVersion,now).first();
+      if(!updated)return json({error:"Görev eşzamanlı olarak değiştirildi. Son sürümü alıp yeniden dene.",conflict:true},409,cors);
+      return json({reopened:true,taskId:taskMatch[1],status:"paused",version:Number(updated.version),updatedAt:now},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"Başarısız görev güvenli biçimde yeniden açılamadı."},503,cors);}
+  }
   if(taskMatch&&taskMatch[2]==="advance"&&request.method==="POST")return handleTaskAdvance(request,env,cors,taskMatch[1]);
   if(taskMatch&&taskMatch[2]==="run"&&request.method==="POST"){
     const runRequest=await readJsonLimited(request,1024);

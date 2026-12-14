@@ -89,6 +89,17 @@ function createWorker(fetchOverride) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{...row}:null;
               }
+              if (sql.startsWith("SELECT status,version,lease_token,lease_until FROM mina_tasks")) {
+                const row=taskStore.get(values[0]);
+                return row&&row.owner_id===values[1]?{status:row.status,version:row.version,lease_token:row.lease_token,lease_until:row.lease_until}:null;
+              }
+              if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,expires_at=NULL")) {
+                const [updatedAt,id,ownerId,expectedVersion,now]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.status!=="failed"||!(row.lease_token===null||row.lease_until===null||row.lease_until<=now))return null;
+                Object.assign(row,{status:"paused",lease_token:null,lease_until:null,expires_at:null,version:row.version+1,updated_at:updatedAt});
+                return {version:row.version};
+              }
               if (sql.startsWith("SELECT id,status,current_step,max_steps,version FROM mina_tasks")) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{id:row.id,status:row.status,current_step:row.current_step,max_steps:row.max_steps,version:row.version}:null;
@@ -391,6 +402,41 @@ test("task executor advances one AI step, persists a checkpoint, and completes w
   assert.match(requestedPayloads[1].contents[0].parts[0].text,/previousCheckpoint/);
   assert.equal(requestedPayloads[1].tools,undefined,"ordinary tasks must not receive web search tools");
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",second.data.quota.day)).used,2);
+});
+
+test("failed tasks can be safely reopened without losing their checkpoint", async () => {
+  let providerCalls=0;
+  const {worker,taskStore}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Görev yeniden denemede tamamlandı.",checkpoint:{recovered:true},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP"}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Yeniden deneme",goal:"Başarısız görevi tekrar çalıştır.",maxSteps:2}});
+  const id=created.data.task.id;
+  const failed=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:created.data.task.version,status:"failed",currentStep:0,checkpoint:{preserve:"önemli veri"},summary:"Önceki hata"}});
+  assert.equal(failed.status,200);
+  const reopened=await call(worker,"/api/tasks/"+id+"/reopen",{token,method:"POST",body:{expectedVersion:failed.data.version}});
+  assert.equal(reopened.status,200);
+  assert.equal(reopened.data.status,"paused");
+  assert.equal(taskStore.get(id).checkpoint_json,JSON.stringify({preserve:"önemli veri"}));
+  assert.equal(taskStore.get(id).expires_at,null);
+  const stale=await call(worker,"/api/tasks/"+id+"/reopen",{token,method:"POST",body:{expectedVersion:failed.data.version}});
+  assert.equal(stale.status,409);
+  const resumed=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:reopened.data.version}});
+  assert.equal(resumed.status,200);
+  assert.equal(resumed.data.status,"completed");
+  assert.equal(providerCalls,1);
+});
+
+test("task reopen rejects non-failed tasks", async () => {
+  const {worker}=createWorker(async ()=>new Response("{}",{status:200}));
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Açık görev",goal:"Devam eden görev."}});
+  const reopened=await call(worker,"/api/tasks/"+created.data.task.id+"/reopen",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
+  assert.equal(reopened.status,409);
 });
 
 test("bounded task run executes at most three sequential steps and stops on completion", async () => {
