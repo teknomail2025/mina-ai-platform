@@ -977,7 +977,7 @@ test("ordinary Turkish time references do not trigger coding or web research rou
     assert.equal(result.status, 200, message + " must remain an ordinary chat request");
     assert.equal(result.data.task, "chat", message + " must not be misclassified as coding");
     assert.equal(capturedPayload.model, "gpt-4.1-mini", message + " must use the fast chat model");
-    assert.match(capturedUrl, /api\\.openai\\.com/);
+    assert.match(capturedUrl, /api\.openai\.com/);
     assert.equal(requestedModels.length, 0, "ordinary chat must not invoke Gemini");
   }
 });
