@@ -68,6 +68,11 @@ const watchdog = setTimeout(() => {
     assert.equal(await page.locator("html").getAttribute("data-theme"), "light", "header control must switch to light theme");
     await page.screenshot({ path: "artifacts/mina-light-desktop.png", fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator("#sidebar").evaluate(element => element.classList.remove("open"));
+    assert.equal(await page.locator("#sidebar").evaluate(element => getComputedStyle(element).position), "fixed", "mobile sidebar must leave the main workspace flow");
+    assert.ok(await page.locator("#sidebar").evaluate(element => element.getBoundingClientRect().right <= 0), "mobile sidebar must be closed by default");
+    const mobileMainWidth = await page.locator(".main-panel").evaluate(element => element.getBoundingClientRect().width);
+    assert.ok(mobileMainWidth >= 380, "mobile chat must use the available viewport width");
     await page.screenshot({ path: "artifacts/mina-light-mobile.png", fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.locator("#themeToggle").click();
