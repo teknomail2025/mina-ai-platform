@@ -945,6 +945,9 @@ test("Mina persona rules prohibit submissive language and fabricated system stat
   assert.match(workerSource, /telemetrisiyle doğrulanmadıkça sistem yoğunluğu/);
   assert.match(workerSource, /Model adları, sağlayıcı seçimi/);
   assert.match(workerSource, /Sesli konuşmada kısa, anlaşılır ve doğal cevaplar/);
+  assert.match(workerSource, /Ana dilin Türkçedir/);
+  assert.match(workerSource, /kullanıcının yalnızca İngilizce veya başka bir dilde yazması dil değiştirme isteği değildir/);
+  assert.match(workerSource, /istek sona erdiğinde Türkçeye dön/);
 });
 
 test("chat UI does not expose internal model routing metadata", () => {
