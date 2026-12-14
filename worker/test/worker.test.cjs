@@ -353,6 +353,25 @@ test("AI task planner validates and stores an ordered bounded plan", async () =>
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",planned.data.quota.day)).used,2);
 });
 
+test("chat continue mode resumes an existing task without replanning", async () => {
+  let providerCalls=0;
+  const {worker,taskStore}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Kayıtlı görev tamamlandı.",checkpoint:{finished:true},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Önceden oluşturulmuş görev",goal:"Bir işi tamamla.",maxSteps:2}});
+  assert.equal(created.status,201);
+  const continued=await call(worker,"/api/chat",{token,body:{taskMode:"continue",taskId:created.data.task.id,taskExpectedVersion:created.data.task.version,taskMaxAdvances:1,messages:[{role:"user",content:"Devam et."}]}});
+  assert.equal(continued.status,200);
+  assert.equal(providerCalls,1,"continuation must not call the planner");
+  assert.equal(continued.data.taskExecutionStarted,true);
+  assert.equal(continued.data.run.done,true);
+  assert.equal(continued.data.task.status,"completed");
+  assert.equal(taskStore.get(created.data.task.id).status,"completed");
+});
 test("chat run mode explicitly executes at most the requested three task steps", async () => {
   let providerCalls=0;
   const {worker,taskStore,requestedPayloads}=createWorker(async ()=>{
@@ -409,6 +428,8 @@ test("chat task mode rejects invalid mode, run bounds, and empty goals before pr
   assert.equal(invalidBound.status,400);
   const empty=await call(worker,"/api/chat",{token,body:{taskMode:"plan",messages:[{role:"user",content:"   "}]}});
   assert.equal(empty.status,400);
+  const badContinue=await call(worker,"/api/chat",{token,body:{taskMode:"continue",taskId:"bad",taskExpectedVersion:1,messages:[{role:"user",content:"Devam et."}]}});
+  assert.equal(badContinue.status,400);
   assert.equal(providerCalls,0);
 });
 
