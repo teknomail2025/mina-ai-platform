@@ -64,6 +64,7 @@ let usageSchemaReady = false;
 async function ensureUsageSchema(db) {
   if (usageSchemaReady) return;
   await db.prepare("CREATE TABLE IF NOT EXISTS mina_daily_usage (user_id TEXT NOT NULL, usage_type TEXT NOT NULL, usage_day TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, usage_type, usage_day))").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_usage_refunds (reservation_id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('pending', 'completed')), created_at INTEGER NOT NULL)").run();
   usageSchemaReady = true;
 }
 function istanbulUsageDay(timestamp=Date.now()) {
@@ -76,13 +77,19 @@ async function reserveDailyUsage(db,userId,usageType) {
   if(!limit)throw new Error("Bilinmeyen kullanım kotası.");
   await ensureUsageSchema(db);
   const day=istanbulUsageDay();
-  const now=Date.now();
+  const now=Date.now(),reservationId=crypto.randomUUID();
   const row=await db.prepare("INSERT INTO mina_daily_usage (user_id, usage_type, usage_day, used, updated_at) VALUES (?, ?, ?, 1, ?) ON CONFLICT(user_id, usage_type, usage_day) DO UPDATE SET used = used + 1, updated_at = excluded.updated_at WHERE used < ? RETURNING used").bind(userId,usageType,day,now,limit).first();
   if(!row)return {allowed:false,used:limit,limit,remaining:0,day};
-  return {allowed:true,used:Number(row.used)||1,limit,remaining:Math.max(0,limit-(Number(row.used)||1)),day};
+  return {allowed:true,used:Number(row.used)||1,limit,remaining:Math.max(0,limit-(Number(row.used)||1)),day,reservationId};
 }
-async function refundDailyUsage(db,userId,usageType,day) {
-  await db.prepare("UPDATE mina_daily_usage SET used = MAX(0, used - 1), updated_at = ? WHERE user_id = ? AND usage_type = ? AND usage_day = ?").bind(Date.now(),userId,usageType,day).run();
+async function refundDailyUsage(db,userId,usageType,day,reservationId) {
+  if(typeof reservationId!=="string"||!reservationId)return;
+  const now=Date.now();
+  await db.batch([
+    db.prepare("INSERT OR IGNORE INTO mina_usage_refunds (reservation_id, state, created_at) VALUES (?, 'pending', ?)").bind(reservationId,now),
+    db.prepare("UPDATE mina_daily_usage SET used = MAX(0, used - 1), updated_at = ? WHERE user_id = ? AND usage_type = ? AND usage_day = ? AND EXISTS (SELECT 1 FROM mina_usage_refunds WHERE reservation_id = ? AND state = 'pending')").bind(now,userId,usageType,day,reservationId),
+    db.prepare("UPDATE mina_usage_refunds SET state = 'completed' WHERE reservation_id = ? AND state = 'pending'").bind(reservationId)
+  ]);
 }
 async function reserveLiveMinute(db,userId,now=Date.now()) {
   const limit=DAILY_USAGE_LIMITS.live_minutes;
@@ -641,7 +648,7 @@ export default {
     try{
       const r=await callGemini(env,IMAGE_MODEL,{contents:[{role:"user",parts:[{text:"Create a high-quality image based on this request. "+prompt}]}],generationConfig:{responseModalities:["TEXT","IMAGE"],imageConfig:{aspectRatio:"1:1",imageSize:"1K"}}});
       const raw=await r.text();let d={};try{d=JSON.parse(raw);}catch{}
-      if(!r.ok){await refundDailyUsage(env.MINA_DB,userId,"image_generation",quota.day);return json({error:"Görsel üretim sağlayıcısı isteği tamamlayamadı. Lütfen daha sonra tekrar dene.",provider_status:r.status},502,cors);}
+      if(!r.ok){await refundDailyUsage(env.MINA_DB,userId,"image_generation",quota.day,quota.reservationId);return json({error:"Görsel üretim sağlayıcısı isteği tamamlayamadı. Lütfen daha sonra tekrar dene.",provider_status:r.status},502,cors);}
       const parts=d.candidates?.[0]?.content?.parts||[];
       const imagePart=parts.find(p=>p.inlineData?.data||p.inline_data?.data);
       const textPart=parts.find(p=>p.text);
@@ -854,7 +861,7 @@ export default {
     }
     else if(provider==="openai") upstream=await callOpenAI(env,providerModel,payload);
     else if(provider==="anthropic") upstream=await callAnthropic(env,providerModel,payload);
-    else {await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);return json({error:"Hugging Face sohbet bağlantısı henüz etkinleştirilmedi."},501,cors);}
+    else {await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day,usageReservation.reservationId);return json({error:"Hugging Face sohbet bağlantısı henüz etkinleştirilmedi."},501,cors);}
     const raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
     if(!upstream.ok){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);return json({error:"Yapay zekâ sağlayıcısı isteği tamamlayamadı. Lütfen daha sonra tekrar dene.",provider_status:upstream.status,requested_model:requestedModel,last_model:model},upstream.status===429?429:502,cors);}
     const parts=parsed?.candidates?.[0]?.content?.parts||[];
