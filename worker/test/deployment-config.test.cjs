@@ -46,7 +46,8 @@ test("production deployment and frontend target mina-ai-api with production stor
   assert.match(deployWorkflow, /command: deploy --config wrangler\.production\.toml/);
   assert.ok(deployWorkflow.includes("npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.toml"));
   assert.ok(deployWorkflow.includes("npx --yes wrangler@4 deploy --dry-run --config wrangler.toml"));
-  assert.match(deployWorkflow, /branches: \[main\]/);
+  assert.match(deployWorkflow, /^on:\\s*\\n\\s+workflow_dispatch:/m);
+  assert.doesNotMatch(deployWorkflow, /branches:\\s*\\[main\\]/);
   assert.match(packageJson.scripts.deploy, /wrangler\.production\.toml/);
   assert.match(packageJson.scripts.test, /^node scripts\/run-tests\.mjs$/);
 });
