@@ -353,6 +353,39 @@ test("AI task planner validates and stores an ordered bounded plan", async () =>
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",planned.data.quota.day)).used,2);
 });
 
+test("chat can explicitly create a durable task plan without starting execution", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,requestedPayloads}=createWorker(async (_url,options)=>{
+    providerCalls++;
+    const planned={plan:["İlk somut adımı tamamla.","Sonucu doğrula ve raporla."]};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(planned)}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const result=await call(worker,"/api/chat",{token,body:{taskMode:"plan",taskTitle:"Sohbetten görev",taskMaxSteps:4,taskAllowWeb:true,messages:[{role:"user",content:"Bir konuyu araştır, bulguları karşılaştır ve Türkçe rapor hazırla."}]}});
+  assert.equal(result.status,201);
+  assert.equal(providerCalls,1);
+  assert.equal(result.data.task.status,"queued");
+  assert.equal(result.data.taskExecutionStarted,false);
+  assert.deepEqual(result.data.plan,["İlk somut adımı tamamla.","Sonucu doğrula ve raporla."]);
+  assert.equal(taskStore.get(result.data.task.id).status,"queued");
+  assert.equal(taskStore.get(result.data.task.id).current_step,0);
+  assert.equal(taskStore.get(result.data.task.id).checkpoint_json,JSON.stringify({plan:result.data.plan,history:[],allowWeb:true}));
+  assert.match(requestedPayloads[0].systemInstruction.parts[0].text,/GÖREV PLANLAMA MODU/);
+});
+
+test("chat task mode rejects invalid mode and empty goals before provider usage", async () => {
+  let providerCalls=0;
+  const {worker}=createWorker(async ()=>{providerCalls++;return new Response("{}",{status:200});});
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const invalid=await call(worker,"/api/chat",{token,body:{taskMode:"run",messages:[{role:"user",content:"Bir görev"}]}});
+  assert.equal(invalid.status,400);
+  const empty=await call(worker,"/api/chat",{token,body:{taskMode:"plan",messages:[{role:"user",content:"   "}]}});
+  assert.equal(empty.status,400);
+  assert.equal(providerCalls,0);
+});
+
 test("durable task checkpoint payloads are size-limited and only completed tasks expire", async () => {
   const {worker,taskStore,mockDb,mockR2}=createWorker();
   const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
