@@ -187,10 +187,11 @@ test("CORS preflight allows MinaData PUT with authorization", async () => {
 
 test("scheduled cleanup removes expired admin sessions and old login attempts", async () => {
   const { worker, mockDb, adminSessions, loginAttempts } = createWorker();
-  adminSessions.set("expired-session", { expires_at: 100, revoked_at: null, created_at: 1 });
-  adminSessions.set("active-session", { expires_at: 5000, revoked_at: null, created_at: 1 });
-  loginAttempts.set("old-ip", { window_started_at: 1, attempts: 3, updated_at: 1 });
-  loginAttempts.set("recent-ip", { window_started_at: 4900, attempts: 2, updated_at: 4900 });
+  const now = Math.floor(Date.now() / 1000);
+  adminSessions.set("expired-session", { expires_at: now - 1, revoked_at: null, created_at: now - 100 });
+  adminSessions.set("active-session", { expires_at: now + 3600, revoked_at: null, created_at: now });
+  loginAttempts.set("old-ip", { window_started_at: now - 90000, attempts: 3, updated_at: now - 90000 });
+  loginAttempts.set("recent-ip", { window_started_at: now - 60, attempts: 2, updated_at: now - 60 });
   await worker.scheduled({ cron: "*/15 * * * *" }, { MINA_DB: mockDb, ADMIN_USERNAME: "Argion" });
   assert.equal(adminSessions.has("expired-session"), false);
   assert.equal(adminSessions.has("active-session"), true);
