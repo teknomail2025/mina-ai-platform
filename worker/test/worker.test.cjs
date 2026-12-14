@@ -218,6 +218,16 @@ test("scheduled cleanup removes expired admin sessions and old login attempts", 
   assert.equal(loginAttempts.has("recent-ip"), true);
 });
 
+test("admin UI logout calls the server revocation endpoint before clearing its token", () => {
+  const authSource = fs.readFileSync(path.resolve(workerDir, "..", "auth.js"), "utf8");
+  const logoutHandler = authSource.match(/minaLogoutBtn[\\s\\S]*?\n  \}\);/);
+  assert.ok(logoutHandler, "logout click handler must exist");
+  assert.match(logoutHandler[0], /\/api\/auth\/logout/);
+  assert.match(logoutHandler[0], /Authorization:\\s*"Bearer "\\s*\\+\\s*current/);
+  assert.match(logoutHandler[0], /await nativeFetch/);
+  assert.match(logoutHandler[0], /setToken\\(" "\\)/);
+});
+
 test("admin logout revokes the server-side session immediately", async () => {
   const { worker, mockDb } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
