@@ -171,7 +171,7 @@ function createWorker(fetchOverride) {
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -270,6 +270,17 @@ test("Mina preferences are private and sync through the D1 binding", async () =>
   assert.deepEqual(loaded.data.preferences, preferences);
   const invalid = await call(worker, "/api/preferences", { method: "PUT", token: login.data.token, body: { preferences: { ...preferences, theme: "neon" } } });
   assert.equal(invalid.status, 400);
+});
+
+test("preferences GET refuses corrupt stored JSON without replacing the existing record", async () => {
+  const { worker, preferencesStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const original = { preferences_json: "{broken-json", updated_at: 456 };
+  preferencesStore.row = { ...original };
+  const result = await call(worker, "/api/preferences", { token: login.data.token });
+  assert.equal(result.status, 503);
+  assert.match(result.data.error, /mevcut veriler korunuyor/);
+  assert.deepEqual(preferencesStore.row, original);
 });
 
 test("workspace data is private, versioned, and rejects stale device writes", async () => {
