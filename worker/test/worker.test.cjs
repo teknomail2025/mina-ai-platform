@@ -306,6 +306,30 @@ test("durable tasks are owner-scoped, versioned, resumable, and bounded", async 
   assert.equal(terminal.status,409);
 });
 
+test("AI task planner validates and stores an ordered bounded plan", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,usageStore,usageKey,requestedPayloads}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify({plan:["Kaynakları belirle ve güvenilirliklerini kontrol et.","Kaynakları karşılaştırıp bulguları çıkar.","Türkçe sonuç raporunu hazırla."]})}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const unauthenticated=await call(worker,"/api/tasks/plan",{body:{title:"Rapor",goal:"Araştır ve raporla"}});
+  assert.equal(unauthenticated.status,401);
+  const invalid=await call(worker,"/api/tasks/plan",{token,body:{title:"Rapor",goal:"Araştır ve raporla",maxSteps:21}});
+  assert.equal(invalid.status,400);
+  assert.equal(providerCalls,0);
+  const planned=await call(worker,"/api/tasks/plan",{token,body:{title:"Kaynak raporu",goal:"Güvenilir kaynakları incele ve Türkçe rapor hazırla.",maxSteps:5}});
+  assert.equal(planned.status,201);
+  assert.equal(providerCalls,1);
+  assert.equal(planned.data.task.status,"queued");
+  assert.equal(planned.data.task.maxSteps,3);
+  assert.deepEqual(planned.data.plan,["Kaynakları belirle ve güvenilirliklerini kontrol et.","Kaynakları karşılaştırıp bulguları çıkar.","Türkçe sonuç raporunu hazırla."]);
+  assert.equal(taskStore.get(planned.data.task.id).checkpoint_json,JSON.stringify({plan:planned.data.plan,history:[]}));
+  assert.match(requestedPayloads[0].systemInstruction.parts[0].text,/GÖREV PLANLAMA MODU/);
+  assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",planned.data.quota.day)).used,1);
+});
+
 test("durable task checkpoint payloads are size-limited and only completed tasks expire", async () => {
   const {worker,taskStore,mockDb,mockR2}=createWorker();
   const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
