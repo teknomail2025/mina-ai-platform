@@ -367,7 +367,7 @@ test("task step limit can be safely extended after the runner pauses at its cap"
   const token=login.data.token;
   const created=await call(worker,"/api/tasks",{token,body:{title:"Adım sınırı",goal:"İki adımda tamamla.",maxSteps:1}});
   const id=created.data.task.id;
-  const first=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{}});
+  const first=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
   assert.equal(first.status,200);
   assert.equal(first.data.status,"paused");
   const extended=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:first.data.version,status:"running",currentStep:1,maxSteps:2,checkpoint:first.data.checkpoint}});
