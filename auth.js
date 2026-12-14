@@ -56,8 +56,17 @@
     }catch(error){errorBox.textContent=error.message||"Sunucuya bağlanılamadı.";}
     finally{submit.disabled=false;submit.textContent="Giriş yap";}
   });
-  document.getElementById("minaLogoutBtn")?.addEventListener("click",()=>{
-    setToken("");showLogin("Güvenli çıkış yapıldı.");
+  document.getElementById("minaLogoutBtn")?.addEventListener("click",async()=>{
+    const current=token();
+    let revoked=!current;
+    if(current){
+      try{
+        const response=await nativeFetch(API_BASE+"/api/auth/logout",{method:"POST",headers:{Authorization:"Bearer "+current}});
+        revoked=response.ok;
+      }catch{}
+    }
+    setToken("");
+    showLogin(revoked?"Güvenli çıkış yapıldı.":"Bu cihazdaki oturum kapatıldı; sunucu oturumu iptal edilemedi.");
   });
   async function verifySession(){
     showLogin();
