@@ -351,6 +351,31 @@ test("task executor advances one AI step, persists a checkpoint, and completes w
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",second.data.quota.day)).used,2);
 });
 
+test("task step limit can be safely extended after the runner pauses at its cap", async () => {
+  let providerCalls=0;
+  const {worker}=createWorker(async ()=>{
+    providerCalls++;
+    const result=providerCalls===1
+      ? {summary:"İlk adım kaydedildi.",checkpoint:{progress:"ilk"},done:false}
+      : {summary:"İkinci adım tamamlandı.",checkpoint:{progress:"bitti"},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP"}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Adım sınırı",goal:"İki adımda tamamla.",maxSteps:1}});
+  const id=created.data.task.id;
+  const first=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{}});
+  assert.equal(first.status,200);
+  assert.equal(first.data.status,"paused");
+  const extended=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:first.data.version,status:"running",currentStep:1,maxSteps:2,checkpoint:first.data.checkpoint}});
+  assert.equal(extended.status,200);
+  const second=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{}});
+  assert.equal(second.status,200);
+  assert.equal(second.data.status,"completed");
+  assert.equal(second.data.currentStep,2);
+  assert.equal(providerCalls,2);
+});
+
 test("task executor refuses an active lease without calling the provider or consuming quota", async () => {
   let providerCalls=0;
   const {worker,taskStore,usageStore}=createWorker(async ()=>{
