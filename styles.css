@@ -818,3 +818,22 @@ body{background:var(--bg)!important;color:var(--text)}
 @media(min-width:761px){
   .sidebar{position:relative;transform:none}
 }
+
+/* Suggestions remain fully legible even while the composer is initializing. */
+:root[data-theme="light"] button.suggestion,
+:root[data-theme="light"] button.suggestion:disabled{
+  background:#fff!important;
+  background-color:#fff!important;
+  color:#202126!important;
+  opacity:1!important;
+}
+:root[data-theme="light"] button.suggestion b{color:#202126!important;opacity:1!important}
+:root[data-theme="light"] button.suggestion span{color:#e34d65!important;opacity:1!important}
+:root[data-theme="dark"] button.suggestion,
+:root[data-theme="dark"] button.suggestion:disabled{
+  background:#191c22!important;
+  background-color:#191c22!important;
+  color:#f3f4f6!important;
+  opacity:1!important;
+}
+:root[data-theme="dark"] button.suggestion b{color:#f3f4f6!important;opacity:1!important}
