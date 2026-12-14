@@ -89,6 +89,17 @@ function createWorker(fetchOverride) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{...row}:null;
               }
+              if (sql.startsWith("SELECT status,version,lease_token,lease_until FROM mina_tasks")) {
+                const row=taskStore.get(values[0]);
+                return row&&row.owner_id===values[1]?{status:row.status,version:row.version,lease_token:row.lease_token,lease_until:row.lease_until}:null;
+              }
+              if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,expires_at=NULL")) {
+                const [updatedAt,id,ownerId,expectedVersion,now]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.status!=="failed"||!(row.lease_token===null||row.lease_until===null||row.lease_until<=now))return null;
+                Object.assign(row,{status:"paused",lease_token:null,lease_until:null,expires_at:null,version:row.version+1,updated_at:updatedAt});
+                return {version:row.version};
+              }
               if (sql.startsWith("SELECT id,status,current_step,max_steps,version FROM mina_tasks")) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{id:row.id,status:row.status,current_step:row.current_step,max_steps:row.max_steps,version:row.version}:null;
