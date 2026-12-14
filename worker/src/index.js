@@ -240,6 +240,30 @@ async function signSession(payload, secret) {
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(encoded)));
   return encoded + "." + base64UrlEncode(signature);
 }
+const LOGIN_RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
+const LOGIN_RATE_LIMIT_MAX_ATTEMPTS = 5;
+async function hashLoginIp(ip) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(ip || "unknown")));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function checkLoginRateLimit(db, ip, now = Math.floor(Date.now()/1000)) {
+  const ipHash = await hashLoginIp(ip);
+  await db.prepare(`INSERT INTO mina_admin_login_attempts (ip_hash, window_started_at, attempts, updated_at)
+    VALUES (?, ?, 1, ?)
+    ON CONFLICT(ip_hash) DO UPDATE SET
+      window_started_at = CASE WHEN ? - window_started_at >= ? THEN ? ELSE window_started_at END,
+      attempts = CASE WHEN ? - window_started_at >= ? THEN 1 ELSE attempts + 1 END,
+      updated_at = excluded.updated_at`)
+    .bind(ipHash, now, now, now, LOGIN_RATE_LIMIT_WINDOW_SECONDS, now, now, LOGIN_RATE_LIMIT_WINDOW_SECONDS).run();
+  const row = await db.prepare("SELECT window_started_at, attempts FROM mina_admin_login_attempts WHERE ip_hash = ?").bind(ipHash).first();
+  const blocked = Number(row?.attempts || 0) > LOGIN_RATE_LIMIT_MAX_ATTEMPTS;
+  const retryAfter = blocked ? Math.max(1, LOGIN_RATE_LIMIT_WINDOW_SECONDS - (now - Number(row.window_started_at))) : 0;
+  return { blocked, retryAfter };
+}
+async function clearLoginAttempts(db, ip) {
+  const ipHash = await hashLoginIp(ip);
+  await db.prepare("DELETE FROM mina_admin_login_attempts WHERE ip_hash = ?").bind(ipHash).run();
+}
 async function verifySession(request, env) {
   try {
     if (!env.SESSION_SECRET) return false;
@@ -319,11 +343,18 @@ export default {
     const parsedLogin=await readJsonLimited(request,8192);
     if(parsedLogin.tooLarge)return json({error:"Giriş isteği çok büyük."},413,cors);
     if(parsedLogin.invalid)return json({error:"Geçersiz giriş isteği."},400,cors);
+    if(!env.MINA_DB) return json({error:"Giriş güvenliği veritabanı yapılandırılmamış."},503,cors);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    let loginLimit;
+    try { loginLimit = await checkLoginRateLimit(env.MINA_DB, clientIp); }
+    catch { return json({error:"Giriş güvenliği şu anda kullanılamıyor."},503,cors); }
+    if(loginLimit.blocked) return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"});
     const credentials=parsedLogin.value;
     if(!credentials||typeof credentials!=="object") return json({error:"Geçersiz giriş bilgileri."},400,cors);
     const username=typeof credentials.username==="string"?credentials.username.trim():"";
     const password=typeof credentials.password==="string"?credentials.password:"";
     if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)) return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors);
+    try { await clearLoginAttempts(env.MINA_DB, clientIp); } catch { return json({error:"Giriş güvenliği kaydı tamamlanamadı."},503,cors); }
     const now=Math.floor(Date.now()/1000);
     const rememberMe=credentials.rememberMe===true;
     const expiresIn=rememberMe?AUTH_REMEMBER_TTL_SECONDS:AUTH_TOKEN_TTL_SECONDS;
