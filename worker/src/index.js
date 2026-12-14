@@ -1027,8 +1027,12 @@ export default {
     }
   }
   if(body.taskMode!==undefined){
-    if(body.taskMode!=="plan")return json({error:"taskMode yalnızca plan değerini kabul eder."},400,cors);
-    if(body.image||body.document||body.fileAttachment)return json({error:"Görev planlama modunda dosya veya görsel eki kullanılamaz."},400,cors);
+    const taskMode=body.taskMode;
+    if(taskMode!=="plan"&&taskMode!=="run")return json({error:"taskMode yalnızca plan veya run değerini kabul eder."},400,cors);
+    const taskMaxAdvances=body.taskMaxAdvances===undefined?1:body.taskMaxAdvances;
+    if(taskMode==="run"&&(!Number.isInteger(taskMaxAdvances)||taskMaxAdvances<1||taskMaxAdvances>3))return json({error:"taskMode run için taskMaxAdvances 1-3 arasında bir tam sayı olmalı."},400,cors);
+    if(taskMode==="plan"&&body.taskMaxAdvances!==undefined)return json({error:"taskMaxAdvances yalnızca run modunda kullanılabilir."},400,cors);
+    if(body.image||body.document||body.fileAttachment)return json({error:"Görev modunda dosya veya görsel eki kullanılamaz."},400,cors);
     const goal=actualUserRequest.trim();
     if(!goal)return json({error:"Görev planı için son kullanıcı mesajında bir hedef yazılmalı."},400,cors);
     const requestedTitle=typeof body.taskTitle==="string"?body.taskTitle.trim():"";
@@ -1036,7 +1040,25 @@ export default {
     const planned=await createTaskPlan({title,goal,maxSteps:body.taskMaxSteps,allowWeb:body.taskAllowWeb===true},env,cors);
     if(!planned.ok)return planned;
     const plannedData=await planned.json();
-    return json({choices:[{message:{role:"assistant",content:"Baba, görev planını hazırladım ve güvenli biçimde kaydettim. Henüz hiçbir adımı çalıştırmadım. İstediğinde görev yürütmesini başlatabilirsin."}}],task:plannedData.task,plan:plannedData.plan,quota:plannedData.quota,model:plannedData.model,taskExecutionStarted:false},201,{...cors,"Cache-Control":"no-store"});
+    if(taskMode==="plan"){
+      return json({choices:[{message:{role:"assistant",content:"Baba, görev planını hazırladım ve güvenli biçimde kaydettim. Henüz hiçbir adımı çalıştırmadım. İstediğinde görev yürütmesini başlatabilirsin."}}],task:plannedData.task,plan:plannedData.plan,quota:plannedData.quota,model:plannedData.model,taskExecutionStarted:false},201,{...cors,"Cache-Control":"no-store"});
+    }
+    const steps=[];let version=plannedData.task.version,stoppedReason=null,executionError=null;
+    for(let index=0;index<taskMaxAdvances;index++){
+      const stepRequest=new Request("https://mina.local/api/tasks/"+plannedData.task.id+"/advance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expectedVersion:version})});
+      const response=await handleTaskAdvance(stepRequest,env,cors,plannedData.task.id);
+      let result={};try{result=await response.json();}catch{}
+      if(!response.ok){
+        if(steps.length===0)executionError={status:response.status,...result};
+        else stoppedReason=result.error||"Görev yürütme durduruldu.";
+        break;
+      }
+      steps.push(result);version=result.version;
+      if(result.done||result.status==="paused"){stoppedReason=result.done?"completed":"step_limit";break;}
+    }
+    const last=steps[steps.length-1];
+    const run={ran:steps.length>0,steps,status:last?.status||"queued",currentStep:last?.currentStep||0,version:last?.version||version,done:last?.done===true,stoppedReason};
+    return json({choices:[{message:{role:"assistant",content:run.done?"Baba, görevi tamamladım ve sonucu güvenli biçimde kaydettim.":steps.length?"Baba, görevin sınırlı sayıdaki adımını tamamladım. Kaldığı yerden devam edebilirsin.":"Baba, görev planı kaydedildi ancak ilk yürütme adımı başlatılamadı. Görev kayıtlı; hata ayrıntısını kontrol edip yeniden deneyebilirsin."}}],task:{...plannedData.task,status:run.status,currentStep:run.currentStep,version:run.version},plan:plannedData.plan,quota:plannedData.quota,model:plannedData.model,taskExecutionStarted:steps.length>0,run,...(executionError?{executionError}:{})},201,{...cors,"Cache-Control":"no-store"});
   }
   const rememberMatch=actualUserRequest.match(/^(?:mina[, ]*)?(?:bunu hatırla|bunu unutma|hafızana kaydet|hafızana ekle|remember this|save this to memory)\s*[:\-]?\s*(.+)$/i);
   if(rememberMatch&&!body.image){
