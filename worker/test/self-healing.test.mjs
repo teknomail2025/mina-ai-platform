@@ -172,8 +172,8 @@ test("patch generation remains disabled until the trusted GitHub runner is expli
 test("self-healing proposal review uses a compare-and-set state transition", async () => {
   const fs = await import("node:fs");
   const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
-  assert.match(worker, /UPDATE mina_self_healing_proposals SET status = \\?, reviewed_at = \\? WHERE id = \\? AND status = 'pending_review'/);
-  assert.match(worker, /reviewUpdate\.meta\?\.changes \\?\\? reviewUpdate\.changes \\?\\? 0/);
+  assert.match(worker, /UPDATE mina_self_healing_proposals SET status = \?, reviewed_at = \? WHERE id = \? AND status = 'pending_review'/);
+  assert.match(worker, /reviewUpdate\.meta\?\.changes \?\? reviewUpdate\.changes \?\? 0/);
   assert.match(worker, /başka bir işlem tarafından zaten değerlendirildi/);
 });
 
