@@ -986,6 +986,26 @@ test("provider error responses never expose upstream diagnostic details", async 
   assert.match(result.data.error, /daha sonra tekrar dene/);
 });
 
+test("empty provider responses never expose prompt feedback diagnostics", async () => {
+  const privateDiagnostic = "INTERNAL_PROMPT_BLOCK_SECRET";
+  const { worker } = createWorker(async () => new Response(JSON.stringify({
+    promptFeedback: { blockReason: privateDiagnostic },
+    candidates: [{ content: { parts: [] } }]
+  }), { status: 200 }));
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    method: "POST",
+    token: login.data.token,
+    body: { messages: [{ role: "user", content: "Lütfen 816 numaralı benzersiz test senaryosu için açıklama üret." }] }
+  });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_detail, undefined);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+  assert.match(result.data.error, /tekrar dene/);
+});
 test("provider network errors never expose runtime exception details", async () => {
   const privateDiagnostic = "INTERNAL_FETCH_SECRET_DIAGNOSTIC";
   const { worker } = createWorker(async () => { throw new Error(privateDiagnostic); });
