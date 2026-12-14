@@ -970,7 +970,7 @@ test("provider error responses never expose upstream diagnostic details", async 
   const result = await call(worker, "/api/chat", {
     method: "POST",
     token: login.data.token,
-    body: { messages: [{ role: "user", content: "Merhaba" }] }
+    body: { messages: [{ role: "user", content: "Lütfen 814 numaralı benzersiz test senaryosu için açıklama üret." }] }
   });
   assert.equal(result.status, 502);
   assert.equal(result.data.provider_status, 400);
@@ -989,7 +989,7 @@ test("provider network errors never expose runtime exception details", async () 
   const result = await call(worker, "/api/chat", {
     method: "POST",
     token: login.data.token,
-    body: { messages: [{ role: "user", content: "Merhaba" }] }
+    body: { messages: [{ role: "user", content: "Lütfen 815 numaralı benzersiz test senaryosu için açıklama üret." }] }
   });
   assert.equal(result.status, 502);
   assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
