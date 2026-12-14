@@ -99,6 +99,8 @@ function createWorker(fetchOverride) {
             run: async () => {
               if (sql.startsWith("INSERT INTO mina_admin_sessions")) {
                 adminSessions.set(values[0], { expires_at: values[1], revoked_at: null, created_at: values[2] });
+              } else if (sql.startsWith("DELETE FROM mina_admin_sessions WHERE expires_at")) {
+                for (const [key,row] of adminSessions) if(row.expires_at<=values[0]) adminSessions.delete(key);
               } else if (sql.startsWith("DELETE FROM mina_admin_sessions")) {
                 adminSessions.delete(values[0]);
               } else if (sql.startsWith("INSERT INTO mina_admin_login_attempts")) {
@@ -106,6 +108,8 @@ function createWorker(fetchOverride) {
                 const current = loginAttempts.get(ipHash);
                 const expired = !current || now - current.window_started_at >= 900;
                 loginAttempts.set(ipHash, { window_started_at: expired ? now : current.window_started_at, attempts: expired ? 1 : current.attempts + 1 });
+              } else if (sql.startsWith("DELETE FROM mina_admin_login_attempts WHERE updated_at")) {
+                for (const [key,row] of loginAttempts) if(row.updated_at<values[0]) loginAttempts.delete(key);
               } else if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) {
                 loginAttempts.delete(values[0]);
               } else if (sql.startsWith("UPDATE mina_daily_usage") && sql.includes("used - ?")) {
@@ -148,7 +152,7 @@ function createWorker(fetchOverride) {
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -179,6 +183,19 @@ test("CORS preflight allows MinaData PUT with authorization", async () => {
   assert.match(response.headers.get("Access-Control-Allow-Methods") || "", /PUT/);
   assert.match(response.headers.get("Access-Control-Allow-Methods") || "", /DELETE/);
   assert.match(response.headers.get("Access-Control-Allow-Headers") || "", /Authorization/i);
+});
+
+test("scheduled cleanup removes expired admin sessions and old login attempts", async () => {
+  const { worker, mockDb, adminSessions, loginAttempts } = createWorker();
+  adminSessions.set("expired-session", { expires_at: 100, revoked_at: null, created_at: 1 });
+  adminSessions.set("active-session", { expires_at: 5000, revoked_at: null, created_at: 1 });
+  loginAttempts.set("old-ip", { window_started_at: 1, attempts: 3, updated_at: 1 });
+  loginAttempts.set("recent-ip", { window_started_at: 4900, attempts: 2, updated_at: 4900 });
+  await worker.scheduled({ cron: "*/15 * * * *" }, { MINA_DB: mockDb, ADMIN_USERNAME: "Argion" });
+  assert.equal(adminSessions.has("expired-session"), false);
+  assert.equal(adminSessions.has("active-session"), true);
+  assert.equal(loginAttempts.has("old-ip"), false);
+  assert.equal(loginAttempts.has("recent-ip"), true);
 });
 
 test("admin logout revokes the server-side session immediately", async () => {
