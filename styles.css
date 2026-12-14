@@ -837,3 +837,9 @@ body{background:var(--bg)!important;color:var(--text)}
   opacity:1!important;
 }
 :root[data-theme="dark"] button.suggestion b{color:#f3f4f6!important;opacity:1!important}
+
+/* Empty file attachment chips must remain hidden; .file-chip display overrides UA [hidden]. */
+.file-chip[hidden]{display:none!important}
+.new-chat{display:flex;align-items:center;gap:9px}
+.new-chat svg,.clear-chats-btn svg{width:13px;height:13px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.clear-chats-btn{display:inline-flex;align-items:center;gap:4px}
