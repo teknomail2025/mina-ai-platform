@@ -283,7 +283,8 @@ async function readSessionPayload(request, env) {
   try {
     if (!env.SESSION_SECRET) return null;
     const authorization = request.headers.get("Authorization") || "";
-    if (!authorization.startsWith("Bearer ")) return null;
+    // Reject oversized credentials before base64 decoding or cryptographic work.
+    if (authorization.length > 4096 || !authorization.startsWith("Bearer ")) return null;
     const parts = authorization.slice(7).split(".");
     if (parts.length !== 2) return null;
     const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.SESSION_SECRET), {name:"HMAC",hash:"SHA-256"}, false, ["verify"]);
