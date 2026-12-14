@@ -320,6 +320,55 @@ test("durable task checkpoint payloads are size-limited and only completed tasks
   assert.equal(taskStore.has(id),false);
 });
 
+test("task executor advances one AI step, persists a checkpoint, and completes within its step cap", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,usageStore,usageKey,requestedPayloads}=createWorker(async (url,options)=>{
+    providerCalls++;
+    const result=providerCalls===1
+      ? {summary:"İlk aşamada gerekli kaynak başlıkları belirlendi.",checkpoint:{sources:["Kaynak A","Kaynak B"]},done:false}
+      : {summary:"Analiz tamamlandı ve sonuç birleştirildi.",checkpoint:{report:"Sonuç raporu"},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP"}],usageMetadata:{promptTokenCount:100,candidatesTokenCount:80}}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Araştırma görevi",goal:"Kaynakları incele ve kısa bir rapor hazırla.",maxSteps:2}});
+  const id=created.data.task.id;
+  const first=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{}});
+  assert.equal(first.status,200);
+  assert.equal(first.data.status,"queued");
+  assert.equal(first.data.currentStep,1);
+  assert.equal(first.data.done,false);
+  assert.equal(first.data.checkpoint.state.sources.length,2);
+  assert.equal(taskStore.get(id).lease_token,null);
+  const second=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{}});
+  assert.equal(second.status,200);
+  assert.equal(second.data.status,"completed");
+  assert.equal(second.data.currentStep,2);
+  assert.equal(second.data.done,true);
+  assert.equal(providerCalls,2);
+  assert.equal(requestedPayloads[0].generationConfig.responseMimeType,"application/json");
+  assert.match(requestedPayloads[1].contents[0].parts[0].text,/previousCheckpoint/);
+  assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",second.data.quota.day)).used,2);
+});
+
+test("task executor refuses an active lease without calling the provider or consuming quota", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,usageStore}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Kilit testi",goal:"Bir görevi yürüt."}});
+  const row=taskStore.get(created.data.task.id);
+  row.status="running";row.lease_token="active-worker";row.lease_until=Date.now()+30000;
+  const blocked=await call(worker,"/api/tasks/"+row.id+"/advance",{token,method:"POST",body:{}});
+  assert.equal(blocked.status,409);
+  assert.equal(blocked.data.busy,true);
+  assert.equal(providerCalls,0);
+  assert.equal(usageStore.size,0);
+});
+
 test("CORS preflight allows MinaData PUT with authorization", async () => {
   const { worker } = createWorker();
   const request = new Request("https://mina-test.workers.dev/api/memory", {
