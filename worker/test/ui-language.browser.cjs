@@ -66,8 +66,14 @@ const watchdog = setTimeout(() => {
     await page.screenshot({ path: "artifacts/mina-dark-desktop.png", fullPage: true });
     await page.locator("#themeToggle").click();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "light", "header control must switch to light theme");
+    const lightSuggestionStyle = await page.locator(".suggestion").first().evaluate(element => ({
+      background: getComputedStyle(element).backgroundColor,
+      text: getComputedStyle(element.querySelector("b")).color
+    }));
+    console.log("LIGHT_SUGGESTION_STYLE", JSON.stringify(lightSuggestionStyle));
     await page.screenshot({ path: "artifacts/mina-light-desktop.png", fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(300);
     await page.locator("#sidebar").evaluate(element => element.classList.remove("open"));
     assert.equal(await page.locator("#sidebar").evaluate(element => getComputedStyle(element).position), "fixed", "mobile sidebar must leave the main workspace flow");
     const mobileSidebarMetrics = await page.locator("#sidebar").evaluate(element => ({
@@ -83,6 +89,7 @@ const watchdog = setTimeout(() => {
     assert.ok(mobileMainWidth >= 380, "mobile chat must use the available viewport width");
     await page.screenshot({ path: "artifacts/mina-light-mobile.png", fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.waitForTimeout(300);
     await page.locator("#themeToggle").click();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark", "header control must restore dark theme");
     await page.locator("#sidebarProfile").click();
