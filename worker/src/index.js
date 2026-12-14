@@ -83,6 +83,20 @@ async function reserveDailyUsage(db,userId,usageType) {
 async function refundDailyUsage(db,userId,usageType,day) {
   await db.prepare("UPDATE mina_daily_usage SET used = MAX(0, used - 1), updated_at = ? WHERE user_id = ? AND usage_type = ? AND usage_day = ?").bind(Date.now(),userId,usageType,day).run();
 }
+async function reserveLiveMinute(db,userId,now=Date.now()) {
+  const limit=DAILY_USAGE_LIMITS.live_minutes;
+  await ensureUsageSchema(db);
+  const day=istanbulUsageDay(now);
+  const row=await db.prepare("INSERT INTO mina_daily_usage (user_id, usage_type, usage_day, used, updated_at) VALUES (?, 'live_minutes', ?, 1, ?) ON CONFLICT(user_id, usage_type, usage_day) DO UPDATE SET used = used + 1, updated_at = excluded.updated_at WHERE used < ? AND updated_at <= ? - 60000 RETURNING used").bind(userId,day,now,limit,now).first();
+  if(row) {
+    const used=Number(row.used)||1;
+    return {allowed:true,used,limit,remaining:Math.max(0,limit-used),day,counted:true};
+  }
+  const current=await db.prepare("SELECT used, updated_at FROM mina_daily_usage WHERE user_id = ? AND usage_type = 'live_minutes' AND usage_day = ?").bind(userId,day).first();
+  const used=Number(current?.used)||0;
+  if(used>=limit)return {allowed:false,used,limit,remaining:0,day,counted:false};
+  return {allowed:true,used,limit,remaining:Math.max(0,limit-used),day,counted:false};
+}
 async function reserveDailyFileBytes(db,userId,bytes) {
   const limit=100*1024*1024;
   await ensureUsageSchema(db);
@@ -634,7 +648,7 @@ export default {
     if(!env.MINA_DB)return json({error:"Canlı ses kotası için D1 veritabanı bağlantısı gerekli."},503,cors);
     const userId=String(env.ADMIN_USERNAME||"admin");
     try{
-      const quota=await reserveDailyUsage(env.MINA_DB,userId,"live_minutes");
+      const quota=await reserveLiveMinute(env.MINA_DB,userId);
       if(!quota.allowed)return json({error:"Günlük 10 dakikalık canlı ses limitin doldu. Yarın tekrar deneyebilirsin.",quota:{used:quota.used,limit:quota.limit,remaining:0}},429,cors);
       return json({ok:true,usedMinutes:quota.used,remainingMinutes:quota.remaining,limitMinutes:quota.limit,day:quota.day},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Canlı ses kullanım kotası kontrol edilemedi."},503,cors);}
