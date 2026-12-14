@@ -771,6 +771,28 @@ test("image generation rejects malformed provider image bytes", async () => {
   assert.equal(result.status, 502);
 });
 
+test("image provider HTTP errors never expose upstream diagnostics", async () => {
+  const privateDiagnostic = "IMAGE_PROVIDER_PRIVATE_SECRET";
+  const { worker } = createWorker(async () => new Response(JSON.stringify({ error: { message: privateDiagnostic } }), { status: 400 }));
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/image", { token: login.data.token, body: { prompt: "Unique image security test 817" } });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_status, 400);
+  assert.equal(result.data.provider_detail, undefined);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+});
+
+test("invalid image responses never expose model diagnostic text", async () => {
+  const privateDiagnostic = "IMAGE_MODEL_PRIVATE_SECRET";
+  const { worker } = createWorker(async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: privateDiagnostic }] } }]
+  }), { status: 200 }));
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/image", { token: login.data.token, body: { prompt: "Unique malformed image security test 818" } });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_detail, undefined);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+});
 test("expired admin sessions are rejected", async () => {
   const { worker } = createWorker();
   const realNow = Date.now;
