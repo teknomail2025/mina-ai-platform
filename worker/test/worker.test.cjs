@@ -953,11 +953,13 @@ test("chat rejects a conversation that does not end with a user message before q
   assert.equal(requestedModels.length,0,"malformed conversation order must not call a provider");
 });
 
-test("ordinary Turkish time references do not trigger web research routing", async () => {
+test("ordinary Turkish time references do not trigger coding or web research routing", async () => {
   for (const message of ["Bugün nasılsın?", "Şu anda ne yapıyorsun?"]) {
     let capturedUrl = "";
-    const { worker, requestedModels } = createWorker(async (url) => {
+    let capturedPayload;
+    const { worker, requestedModels } = createWorker(async (url, options) => {
       capturedUrl = url;
+      capturedPayload = JSON.parse(options.body || "{}");
       return new Response(JSON.stringify({
         model: "gpt-4.1-mini",
         choices: [{ message: { content: "İyiyim, teşekkür ederim." }, finish_reason: "stop" }],
@@ -973,9 +975,26 @@ test("ordinary Turkish time references do not trigger web research routing", asy
       body: { provider: "openai", messages: [{ role: "user", content: message }] }
     });
     assert.equal(result.status, 200, message + " must remain an ordinary chat request");
-    assert.match(capturedUrl, /api\.openai\.com/);
+    assert.equal(result.data.task, "chat", message + " must not be misclassified as coding");
+    assert.equal(capturedPayload.model, "gpt-4.1-mini", message + " must use the fast chat model");
+    assert.match(capturedUrl, /api\\.openai\\.com/);
     assert.equal(requestedModels.length, 0, "ordinary chat must not invoke Gemini");
   }
+});
+
+test("the standalone word bug still routes genuine debugging requests to coding", async () => {
+  const { worker } = createWorker(async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: "Hata ayıklama yanıtı" }] } }]
+  }), { status: 200 }));
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    body: { messages: [{ role: "user", content: "Bu bug nasıl çözülür?" }] }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.task, "coding");
 });
 
 test("chat explicitly rejects web research on providers without search-tool support", async () => {
