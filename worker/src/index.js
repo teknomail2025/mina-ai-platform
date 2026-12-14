@@ -1028,11 +1028,27 @@ export default {
   }
   if(body.taskMode!==undefined){
     const taskMode=body.taskMode;
-    if(taskMode!=="plan"&&taskMode!=="run")return json({error:"taskMode yalnızca plan veya run değerini kabul eder."},400,cors);
+    if(taskMode!=="plan"&&taskMode!=="run"&&taskMode!=="continue")return json({error:"taskMode yalnızca plan, run veya continue değerini kabul eder."},400,cors);
     const taskMaxAdvances=body.taskMaxAdvances===undefined?1:body.taskMaxAdvances;
-    if(taskMode==="run"&&(!Number.isInteger(taskMaxAdvances)||taskMaxAdvances<1||taskMaxAdvances>3))return json({error:"taskMode run için taskMaxAdvances 1-3 arasında bir tam sayı olmalı."},400,cors);
-    if(taskMode==="plan"&&body.taskMaxAdvances!==undefined)return json({error:"taskMaxAdvances yalnızca run modunda kullanılabilir."},400,cors);
+    if((taskMode==="run"||taskMode==="continue")&&(!Number.isInteger(taskMaxAdvances)||taskMaxAdvances<1||taskMaxAdvances>3))return json({error:"taskMode run için taskMaxAdvances 1-3 arasında bir tam sayı olmalı."},400,cors);
+    if(taskMode==="plan"&&body.taskMaxAdvances!==undefined)return json({error:"taskMaxAdvances yalnızca run/continue modunda kullanılabilir."},400,cors);
     if(body.image||body.document||body.fileAttachment)return json({error:"Görev modunda dosya veya görsel eki kullanılamaz."},400,cors);
+    if(taskMode==="continue"){
+      if(typeof body.taskId!=="string"||body.taskId.length!==36)return json({error:"Geçerli taskId gerekli."},400,cors);
+      if(!Number.isInteger(body.taskExpectedVersion)||body.taskExpectedVersion<1)return json({error:"taskExpectedVersion gerekli."},400,cors);
+      const steps=[];let version=body.taskExpectedVersion,stoppedReason=null,executionError=null;
+      for(let index=0;index<taskMaxAdvances;index++){
+        const stepRequest=new Request("https://mina.local/api/tasks/"+body.taskId+"/advance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expectedVersion:version})});
+        const response=await handleTaskAdvance(stepRequest,env,cors,body.taskId);
+        let result={};try{result=await response.json();}catch{}
+        if(!response.ok){if(steps.length===0)executionError={status:response.status,...result};else stoppedReason=result.error||"Görev yürütme durduruldu.";break;}
+        steps.push(result);version=result.version;
+        if(result.done||result.status==="paused"){stoppedReason=result.done?"completed":"step_limit";break;}
+      }
+      const last=steps[steps.length-1];
+      const run={ran:steps.length>0,steps,status:last?.status||"unknown",currentStep:last?.currentStep||0,version:last?.version||version,done:last?.done===true,stoppedReason};
+      return json({choices:[{message:{role:"assistant",content:run.done?"Baba, kayıtlı görevini tamamladım.":steps.length?"Baba, kayıtlı görevini sınırlı adımlarla ilerlettim. Kaldığı yerden devam edebilirsin.":"Baba, kayıtlı görev için yeni adım başlatılamadı."}}],task:{id:body.taskId,status:run.status,currentStep:run.currentStep,version:run.version},taskExecutionStarted:steps.length>0,run,...(executionError?{executionError}:{})},200,{...cors,"Cache-Control":"no-store"});
+    }
     const goal=actualUserRequest.trim();
     if(!goal)return json({error:"Görev planı için son kullanıcı mesajında bir hedef yazılmalı."},400,cors);
     const requestedTitle=typeof body.taskTitle==="string"?body.taskTitle.trim():"";
