@@ -487,12 +487,16 @@ export default {
   }
   const taskMatch=url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})(?:\/(checkpoint|advance))?$/i);
   if(taskMatch&&taskMatch[2]==="advance"&&request.method==="POST"){
+    const advanceRequest=await readJsonLimited(request,1024);
+    if(advanceRequest.tooLarge)return json({error:"Görev adımı isteği çok büyük."},413,cors);
+    if(advanceRequest.invalid||!advanceRequest.value||typeof advanceRequest.value!=="object"||!Number.isInteger(advanceRequest.value.expectedVersion))return json({error:"Görev adımı için geçerli expectedVersion gerekli."},400,cors);
     if(!env.GEMINI_API_KEY)return json({error:"Görev yürütme için Gemini sağlayıcısı yapılandırılmamış."},503,cors);
     try{
       await ensureTaskSchema(env.MINA_DB);
       const ownerId=String(env.ADMIN_USERNAME||"admin"),taskId=taskMatch[1],now=Date.now(),leaseToken=crypto.randomUUID(),leaseUntil=now+5*60*1000;
       const current=await env.MINA_DB.prepare("SELECT * FROM mina_tasks WHERE id = ? AND owner_id = ?").bind(taskId,ownerId).first();
       if(!current)return json({error:"Görev bulunamadı."},404,cors);
+      if(Number(current.version)!==advanceRequest.value.expectedVersion)return json({error:"Görev sürümü değişti. Son durumu okuyup yeniden dene.",conflict:true,currentVersion:Number(current.version)},409,cors);
       if(!["queued","paused","running"].includes(current.status))return json({error:"Bu görev artık yürütülebilir durumda değil."},409,cors);
       if(current.status==="running"&&Number(current.lease_until)>now)return json({error:"Bu görev başka bir işlem tarafından yürütülüyor.",busy:true,retryAfterSeconds:Math.max(1,Math.ceil((Number(current.lease_until)-now)/1000))},409,cors);
       if(Number(current.current_step)>=Number(current.max_steps))return json({error:"Görev adım sınırına ulaştı. Yeni bir görev oluşturarak devam ettirebilirsin."},409,cors);
