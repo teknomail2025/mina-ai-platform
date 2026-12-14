@@ -333,14 +333,17 @@ test("task executor advances one AI step, persists a checkpoint, and completes w
   const token=login.data.token;
   const created=await call(worker,"/api/tasks",{token,body:{title:"Araştırma görevi",goal:"Kaynakları incele ve kısa bir rapor hazırla.",maxSteps:2}});
   const id=created.data.task.id;
-  const first=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{}});
+  const first=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
   assert.equal(first.status,200);
   assert.equal(first.data.status,"queued");
   assert.equal(first.data.currentStep,1);
   assert.equal(first.data.done,false);
   assert.equal(first.data.checkpoint.state.sources.length,2);
   assert.equal(taskStore.get(id).lease_token,null);
-  const second=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{}});
+  const duplicate=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
+  assert.equal(duplicate.status,409);
+  assert.equal(providerCalls,1,"a retry with the stale version must not execute or charge a second step");
+  const second=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:first.data.version}});
   assert.equal(second.status,200);
   assert.equal(second.data.status,"completed");
   assert.equal(second.data.currentStep,2);
@@ -369,7 +372,7 @@ test("task step limit can be safely extended after the runner pauses at its cap"
   assert.equal(first.data.status,"paused");
   const extended=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:first.data.version,status:"running",currentStep:1,maxSteps:2,checkpoint:first.data.checkpoint}});
   assert.equal(extended.status,200);
-  const second=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{}});
+  const second=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:extended.data.version}});
   assert.equal(second.status,200);
   assert.equal(second.data.status,"completed");
   assert.equal(second.data.currentStep,2);
@@ -387,7 +390,7 @@ test("task executor refuses an active lease without calling the provider or cons
   const created=await call(worker,"/api/tasks",{token,body:{title:"Kilit testi",goal:"Bir görevi yürüt."}});
   const row=taskStore.get(created.data.task.id);
   row.status="running";row.lease_token="active-worker";row.lease_until=Date.now()+30000;
-  const blocked=await call(worker,"/api/tasks/"+row.id+"/advance",{token,method:"POST",body:{}});
+  const blocked=await call(worker,"/api/tasks/"+row.id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
   assert.equal(blocked.status,409);
   assert.equal(blocked.data.busy,true);
   assert.equal(providerCalls,0);
