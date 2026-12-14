@@ -353,6 +353,30 @@ test("AI task planner validates and stores an ordered bounded plan", async () =>
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",planned.data.quota.day)).used,2);
 });
 
+test("chat run mode explicitly executes at most the requested three task steps", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,requestedPayloads}=createWorker(async ()=>{
+    providerCalls++;
+    const result=providerCalls===1
+      ? {plan:["İlk adımı tamamla.","İkinci adımı doğrula."]}
+      : {summary:"Adım "+(providerCalls-1)+" tamamlandı.",checkpoint:{completed:providerCalls-1},done:providerCalls===3};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const result=await call(worker,"/api/chat",{token,body:{taskMode:"run",taskMaxAdvances:2,taskTitle:"Sınırlı görev",messages:[{role:"user",content:"İki adımlı bir görevi tamamla."}]}});
+  assert.equal(result.status,201);
+  assert.equal(providerCalls,3,"one planning call plus exactly two bounded execution calls");
+  assert.equal(result.data.taskExecutionStarted,true);
+  assert.equal(result.data.run.steps.length,2);
+  assert.equal(result.data.run.currentStep,2);
+  assert.equal(result.data.run.status,"completed");
+  assert.equal(result.data.run.done,true);
+  assert.equal(taskStore.get(result.data.task.id).status,"completed");
+  assert.match(requestedPayloads[1].systemInstruction.parts[0].text,/GÖREV YÜRÜTME MODU/);
+  assert.match(requestedPayloads[2].systemInstruction.parts[0].text,/GÖREV YÜRÜTME MODU/);
+});
+
 test("chat can explicitly create a durable task plan without starting execution", async () => {
   let providerCalls=0;
   const {worker,taskStore,requestedPayloads}=createWorker(async (_url,options)=>{
@@ -374,13 +398,15 @@ test("chat can explicitly create a durable task plan without starting execution"
   assert.match(requestedPayloads[0].systemInstruction.parts[0].text,/GÖREV PLANLAMA MODU/);
 });
 
-test("chat task mode rejects invalid mode and empty goals before provider usage", async () => {
+test("chat task mode rejects invalid mode, run bounds, and empty goals before provider usage", async () => {
   let providerCalls=0;
   const {worker}=createWorker(async ()=>{providerCalls++;return new Response("{}",{status:200});});
   const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
   const token=login.data.token;
-  const invalid=await call(worker,"/api/chat",{token,body:{taskMode:"run",messages:[{role:"user",content:"Bir görev"}]}});
+  const invalid=await call(worker,"/api/chat",{token,body:{taskMode:"unknown",messages:[{role:"user",content:"Bir görev"}]}});
   assert.equal(invalid.status,400);
+  const invalidBound=await call(worker,"/api/chat",{token,body:{taskMode:"run",taskMaxAdvances:4,messages:[{role:"user",content:"Bir görev"}]}});
+  assert.equal(invalidBound.status,400);
   const empty=await call(worker,"/api/chat",{token,body:{taskMode:"plan",messages:[{role:"user",content:"   "}]}});
   assert.equal(empty.status,400);
   assert.equal(providerCalls,0);
