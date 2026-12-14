@@ -584,7 +584,7 @@ test("truncated Gemini responses receive exactly one continuation and aggregate 
   const result=await call(worker,"/api/chat",{token:login.data.token,body:{messages:[{role:"user",content:"Uzun bir açıklama hazırla."}]}});
   assert.equal(result.status,200);
   assert.equal(callCount,2,"only one continuation provider call is allowed");
-  assert.equal(result.data.choices[0].message.content,"İlk bölüm.\\n\\nDevam bölümü.");
+  assert.equal(result.data.choices[0].message.content,"İlk bölüm.\n\nDevam bölümü.");
   assert.equal(result.data.generation.continuation_attempted,true);
   assert.equal(result.data.generation.continuation_count,1);
   assert.equal(result.data.generation.truncated,false);
