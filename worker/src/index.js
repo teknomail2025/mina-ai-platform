@@ -154,7 +154,7 @@ async function recordDisciplineViolation(db, userId) {
 function chooseTask(messages) {
   const latest = [...messages].reverse().find(m => m.role === "user")?.content || "";
   const s = latest.toLocaleLowerCase("tr-TR");
-  const coding = /(kod|program|yazılım|debug|hata ayıkla|\bbug\b|javascript|typescript|python|html|css|sql|api|backend|frontend|react|node|terminal|script|fonksiyon|algoritma|repo|github|derle|compile|refactor)/i.test(s);
+  const coding = /(kod|program|yazılım|debug|hata ayıkla|(?<![a-z0-9_ğüşöçı])bug(?![a-z0-9_ğüşöçı])|javascript|typescript|python|html|css|sql|api|backend|frontend|react|node|terminal|script|fonksiyon|algoritma|repo|github|derle|compile|refactor)/i.test(s);
   const research = /(internette ara|web'de ara|webde ara|güncel bilgi|güncel veri|kaynak bul|araştır|son haber|en son haber|haberleri|bugünkü (haber|fiyat|kur|hava|gelişme)|şu anki (haber|fiyat|kur|hava|gelişme)|fiyatı ne|en yeni)/i.test(s);
   const reasoning = /(adım adım|karşılaştır|analiz et|detaylı|karmaşık|matematik|ispat|strateji|mimari|tasarla|planla|uzun belge|neden böyle|nasıl çalışır)/i.test(s) || latest.length > 1800;
   const creative = /(hikâye|şiir|senaryo|karakter|yaratıcı|fikir üret|metin yaz|reklam metni)/i.test(s);
