@@ -52,6 +52,7 @@ function createWorker(fetchOverride) {
   const disciplineStore = { row: null, events: [] };
   const usageStore = new Map();
   const loginAttempts = new Map();
+  const adminSessions = new Map();
   const r2Objects = new Map();
   const mockR2 = {
     async put(key,value,options={}) {
@@ -90,12 +91,17 @@ function createWorker(fetchOverride) {
               }
               if (sql.startsWith("SELECT used FROM mina_daily_usage") && sql.includes("'file_bytes'")) return usageStore.get(usageKey(values[0],"file_bytes",values[1]))||null;
               if (sql.startsWith("SELECT used FROM mina_daily_usage")) return usageStore.get(usageKey(values[0],values[1],values[2]))||null;
+              if (sql.includes("mina_admin_sessions")) { const row=adminSessions.get(values[0]); return row && row.revoked_at===null && row.expires_at>values[1] ? {jti:values[0]} : null; }
               if (sql.includes("mina_admin_login_attempts")) return loginAttempts.get(values[0]) || null;
               return sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
             },
             all: async () => ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("INSERT INTO mina_admin_login_attempts")) {
+              if (sql.startsWith("INSERT INTO mina_admin_sessions")) {
+                adminSessions.set(values[0], { expires_at: values[1], revoked_at: null, created_at: values[2] });
+              } else if (sql.startsWith("DELETE FROM mina_admin_sessions")) {
+                adminSessions.delete(values[0]);
+              } else if (sql.startsWith("INSERT INTO mina_admin_login_attempts")) {
                 const [ipHash, now] = values;
                 const current = loginAttempts.get(ipHash);
                 const expired = !current || now - current.window_started_at >= 900;
@@ -140,9 +146,7 @@ function createWorker(fetchOverride) {
   const worker = new Function("minaTraining", "fetch", workerSource)(training, mockFetch);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
-    const pathname = new URL(request.url).pathname;
-    const needsDisciplineDb = pathname === "/api/auth/login" || pathname === "/api/files" || pathname === "/api/chat" || pathname === "/api/image" || pathname === "/api/usage" || pathname === "/api/live-minute" || pathname === "/api/live-token" || pathname === "/api/workspace" || pathname === "/api/preferences" || pathname === "/api/discipline/voice-check" || pathname === "/api/discipline/appeal" || pathname.startsWith("/api/admin/discipline");
-    return originalFetch(request, { ...(needsDisciplineDb ? { MINA_DB: mockDb } : {}), MINA_FILES: mockR2, ...bindings });
+    return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
   return { worker, requestedModels, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
@@ -177,6 +181,19 @@ test("CORS preflight allows MinaData PUT with authorization", async () => {
   assert.match(response.headers.get("Access-Control-Allow-Headers") || "", /Authorization/i);
 });
 
+test("admin logout revokes the server-side session immediately", async () => {
+  const { worker, mockDb } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  assert.equal(login.status, 200);
+  const before = await call(worker, "/api/auth/me", { token: login.data.token });
+  assert.equal(before.status, 200);
+  const logout = await call(worker, "/api/auth/logout", { method: "POST", token: login.data.token });
+  assert.equal(logout.status, 200);
+  assert.equal(logout.data.loggedOut, true);
+  const after = await call(worker, "/api/auth/me", { token: login.data.token });
+  assert.equal(after.status, 401, "revoked token must stop authorizing protected routes");
+});
+ 
 test("health endpoint is public and reports service status", async () => {
   const { worker } = createWorker();
   const result = await call(worker, "/api/health");
