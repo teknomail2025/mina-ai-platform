@@ -841,13 +841,14 @@ export default {
     const generationStartedAt = Date.now();
     let upstream;
     const requestedModel = model;
+    const providerModel=body.model==="advanced"||(body.model!=="fast"&&(routing.task==="coding"||routing.task==="reasoning")&&capabilities.code!==false)?"advanced":"fast";
     if(provider==="gemini") {
       const result = await callGeminiWithFallback(env, model, payload);
       upstream = result.response;
       model = result.model;
     }
-    else if(provider==="openai") upstream=await callOpenAI(env,body.model==="advanced"?"advanced":"fast",payload);
-    else if(provider==="anthropic") upstream=await callAnthropic(env,body.model==="advanced"?"advanced":"fast",payload);
+    else if(provider==="openai") upstream=await callOpenAI(env,providerModel,payload);
+    else if(provider==="anthropic") upstream=await callAnthropic(env,providerModel,payload);
     else {await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);return json({error:"Hugging Face sohbet bağlantısı henüz etkinleştirilmedi."},501,cors);}
     const raw=await upstream.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
     if(!upstream.ok){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);return json({error:"Yapay zekâ sağlayıcısı isteği tamamlayamadı. Lütfen daha sonra tekrar dene.",provider_status:upstream.status,requested_model:requestedModel,last_model:model},upstream.status===429?429:502,cors);}

@@ -47,6 +47,7 @@ function createWorker(fetchOverride) {
         headers: { "Content-Type": "application/json" }
       });
     }
+    if (fetchOverride) return fetchOverride(target, options);
     throw new Error("Beklenmeyen dış istek: " + target);
   };
   const memoryStore = { row: null };
@@ -478,6 +479,36 @@ test("tampered session token is rejected", async () => {
   const token = payload + "." + changedSignature;
   const result = await call(worker, "/api/providers", { token });
   assert.equal(result.status, 401);
+});
+
+test("OpenAI and Anthropic use advanced models for automatically routed coding and reasoning tasks", async () => {
+  for (const provider of ["openai", "anthropic"]) {
+    let capturedUrl = "";
+    let capturedPayload = null;
+    const { worker } = createWorker(async (url, options) => {
+      capturedUrl = url;
+      capturedPayload = JSON.parse(options.body || "{}");
+      const responseBody = provider === "openai"
+        ? { choices: [{ message: { content: "Provider test yanıtı" } }] }
+        : { content: [{ type: "text", text: "Provider test yanıtı" }] };
+      return new Response(JSON.stringify(responseBody), { status: 200 });
+    });
+    const login = await call(worker, "/api/auth/login", {
+      method: "POST",
+      body: { username: "Argion", password: env.ADMIN_PASSWORD }
+    });
+    const result = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: provider === "openai" ? { OPENAI_API_KEY: "test-openai-key" } : { ANTHROPIC_API_KEY: "test-anthropic-key" },
+      body: {
+        provider,
+        messages: [{ role: "user", content: "Bana JavaScript algoritmasını açıkla." }]
+      }
+    });
+    assert.equal(result.status, 200);
+    assert.match(capturedUrl, provider === "openai" ? /api\.openai\.com\/v1\/chat\/completions/ : /api\.anthropic\.com\/v1\/messages/);
+    assert.equal(capturedPayload.model, provider === "openai" ? "gpt-4.1" : "claude-sonnet-4-5");
+  }
 });
 
 test("Hugging Face is reported unavailable and rejected before quota reservation", async () => {
