@@ -1200,6 +1200,8 @@ test("OpenAI and Anthropic receive the complete system instruction including dur
   assert.match(openAiHelper, /content:systemInstruction/);
   assert.match(anthropicHelper, /payload\.systemInstruction\?\.parts\?\.map/);
   assert.match(anthropicHelper, /system:systemInstruction/);
+  assert.match(openAiHelper, /signal:AbortSignal\.timeout\(45000\)/, "OpenAI requests must have a bounded upstream timeout");
+  assert.match(anthropicHelper, /signal:AbortSignal\.timeout\(45000\)/, "Anthropic requests must have a bounded upstream timeout");
 });
 
 test("Mina persona rules prohibit submissive language and fabricated system status", () => {
