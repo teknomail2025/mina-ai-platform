@@ -54,7 +54,7 @@ test("production deployment and frontend target mina-ai-api with production stor
 });
 
 test("GitHub Pages production deployment is manual-only", () => {
-  const trigger = pagesWorkflow.match(/^on:\\n([\\s\\S]*?)\\n\\npermissions:/m)?.[1] || "";
+  const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
   assert.match(trigger, /^\\s+workflow_dispatch:\\s*$/m);
   assert.doesNotMatch(trigger, /^\\s+push:/m);
 });
