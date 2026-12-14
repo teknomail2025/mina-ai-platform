@@ -902,6 +902,31 @@ test("chat rejects a conversation that does not end with a user message before q
   assert.equal(requestedModels.length,0,"malformed conversation order must not call a provider");
 });
 
+test("ordinary Turkish time references do not trigger web research routing", async () => {
+  for (const message of ["Bugün nasılsın?", "Şu anda ne yapıyorsun?"]) {
+    let capturedUrl = "";
+    const { worker, requestedModels } = createWorker(async (url) => {
+      capturedUrl = url;
+      return new Response(JSON.stringify({
+        model: "gpt-4.1-mini",
+        choices: [{ message: { content: "İyiyim, teşekkür ederim." }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 8, completion_tokens: 7 }
+      }), { status: 200 });
+    });
+    const login = await call(worker, "/api/auth/login", {
+      method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
+    });
+    const result = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: { OPENAI_API_KEY: "test-openai-key" },
+      body: { provider: "openai", messages: [{ role: "user", content: message }] }
+    });
+    assert.equal(result.status, 200, message + " must remain an ordinary chat request");
+    assert.match(capturedUrl, /api\.openai\.com/);
+    assert.equal(requestedModels.length, 0, "ordinary chat must not invoke Gemini");
+  }
+});
+
 test("chat explicitly rejects web research on providers without search-tool support", async () => {
   const { worker, requestedModels }=createWorker();
   const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
