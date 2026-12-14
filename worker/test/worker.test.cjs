@@ -545,6 +545,28 @@ test("OpenAI and Anthropic use advanced models for automatically routed coding a
   }
 });
 
+test("provider generation metadata marks output truncated at provider token limits", async () => {
+  const cases = [
+    { provider: "gemini", response: { candidates: [{ content: { parts: [{ text: "Kısmi yanıt" }] }, finishReason: "MAX_TOKENS" }] }, expected: "MAX_TOKENS" },
+    { provider: "openai", response: { choices: [{ message: { content: "Kısmi yanıt" }, finish_reason: "length" }] }, expected: "length" },
+    { provider: "anthropic", response: { content: [{ type: "text", text: "Kısmi yanıt" }], stop_reason: "max_tokens" }, expected: "max_tokens" }
+  ];
+  for (const item of cases) {
+    const { worker } = createWorker(async () => new Response(JSON.stringify(item.response), { status: 200 }));
+    const login = await call(worker, "/api/auth/login", {
+      method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
+    });
+    const result = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: item.provider === "gemini" ? {} : item.provider === "openai" ? { OPENAI_API_KEY: "test-openai-key" } : { ANTHROPIC_API_KEY: "test-anthropic-key" },
+      body: { provider: item.provider, messages: [{ role: "user", content: "Benzersiz kesilme testi 106." }] }
+    });
+    assert.equal(result.status, 200, item.provider);
+    assert.equal(result.data.generation.finish_reason, item.expected, item.provider);
+    assert.equal(result.data.generation.truncated, true, item.provider);
+  }
+});
+
 test("Hugging Face is reported unavailable and rejected before quota reservation", async () => {
   const { worker, usageStore } = createWorker();
   const login = await call(worker, "/api/auth/login", {
