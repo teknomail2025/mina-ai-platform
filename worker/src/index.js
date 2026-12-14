@@ -486,7 +486,10 @@ export default {
       await ensurePreferencesSchema(env.MINA_DB);
       const row=await env.MINA_DB.prepare("SELECT preferences_json, updated_at FROM mina_admin_preferences WHERE id = 1").first();
       let preferences={};
-      if(row?.preferences_json){try{preferences=JSON.parse(row.preferences_json);}catch{}}
+      if(row){
+        try{preferences=JSON.parse(row.preferences_json);}catch{return json({error:"Mina ayar kaydı okunamadı; mevcut veriler korunuyor. Yönetici incelemesi gerekli."},503,{...cors,"Cache-Control":"no-store"});}
+        if(!preferences||typeof preferences!=="object"||Array.isArray(preferences)||!["dark","light"].includes(preferences.theme)||!["auto","tr","en"].includes(preferences.language)||!["tr","en"].includes(preferences.interfaceLanguage))return json({error:"Mina ayar kaydı doğrulanamadı; mevcut veriler korunuyor. Yönetici incelemesi gerekli."},503,{...cors,"Cache-Control":"no-store"});
+      }
       return json({preferences,initialized:!!row,updatedAt:row?.updated_at||null},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Mina ayarları okunamadı. Veritabanı geçişini kontrol edin."},503,cors);}
   }
