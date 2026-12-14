@@ -393,6 +393,37 @@ test("task executor advances one AI step, persists a checkpoint, and completes w
   assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",second.data.quota.day)).used,2);
 });
 
+test("bounded task run executes at most three sequential steps and stops on completion", async () => {
+  let providerCalls=0;
+  const {worker,usageStore,usageKey}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Adım "+providerCalls+" tamamlandı.",checkpoint:{progress:providerCalls},done:providerCalls===2};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP"}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Otomatik devam",goal:"İki adımda tamamla.",maxSteps:5}});
+  const run=await call(worker,"/api/tasks/"+created.data.task.id+"/run",{token,method:"POST",body:{expectedVersion:created.data.task.version,maxAdvances:3}});
+  assert.equal(run.status,200);
+  assert.equal(run.data.ran,true);
+  assert.equal(run.data.steps.length,2);
+  assert.equal(run.data.status,"completed");
+  assert.equal(run.data.done,true);
+  assert.equal(providerCalls,2,"runner must stop immediately when the task completes");
+  assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",run.data.results[1].quota.day)).used,2);
+});
+
+test("bounded task run rejects unbounded or invalid step counts before provider use", async () => {
+  let providerCalls=0;
+  const {worker}=createWorker(async ()=>{providerCalls++;return new Response("{}",{status:200});});
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Sınır testi",goal:"Bir görevi yürüt."}});
+  const run=await call(worker,"/api/tasks/"+created.data.task.id+"/run",{token,method:"POST",body:{expectedVersion:created.data.task.version,maxAdvances:4}});
+  assert.equal(run.status,400);
+  assert.equal(providerCalls,0);
+});
+
 test("task step limit can be safely extended after the runner pauses at its cap", async () => {
   let providerCalls=0;
   const {worker}=createWorker(async ()=>{
