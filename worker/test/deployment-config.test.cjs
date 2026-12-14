@@ -10,6 +10,7 @@ const previewConfig = fs.readFileSync(path.join(root, "worker/wrangler.toml"), "
 const productionConfig = fs.readFileSync(path.join(root, "worker/wrangler.production.toml"), "utf8");
 const previewMigrationConfig = fs.readFileSync(path.join(root, "worker/wrangler.preview-migrations.toml"), "utf8");
 const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy-worker.yml"), "utf8");
+const pagesWorkflow = fs.readFileSync(path.join(root, ".github/workflows/pages.yml"), "utf8");
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 
@@ -50,4 +51,10 @@ test("production deployment and frontend target mina-ai-api with production stor
   assert.doesNotMatch(deployWorkflow, /branches: \[main\]/);
   assert.match(packageJson.scripts.deploy, /wrangler\.production\.toml/);
   assert.match(packageJson.scripts.test, /^node scripts\/run-tests\.mjs$/);
+});
+
+test("GitHub Pages production deployment is manual-only", () => {
+  const trigger = pagesWorkflow.match(/^on:\\n([\\s\\S]*?)\\n\\npermissions:/m)?.[1] || "";
+  assert.match(trigger, /^\\s+workflow_dispatch:\\s*$/m);
+  assert.doesNotMatch(trigger, /^\\s+push:/m);
 });
