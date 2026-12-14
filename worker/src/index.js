@@ -490,7 +490,7 @@ export default {
     if(!env.GEMINI_API_KEY)return json({error:"Görev yürütme için Gemini sağlayıcısı yapılandırılmamış."},503,cors);
     try{
       await ensureTaskSchema(env.MINA_DB);
-      const ownerId=String(env.ADMIN_USERNAME||"admin"),taskId=taskMatch[1],now=Date.now(),leaseToken=crypto.randomUUID(),leaseUntil=now+60000;
+      const ownerId=String(env.ADMIN_USERNAME||"admin"),taskId=taskMatch[1],now=Date.now(),leaseToken=crypto.randomUUID(),leaseUntil=now+5*60*1000;
       const current=await env.MINA_DB.prepare("SELECT * FROM mina_tasks WHERE id = ? AND owner_id = ?").bind(taskId,ownerId).first();
       if(!current)return json({error:"Görev bulunamadı."},404,cors);
       if(!["queued","paused","running"].includes(current.status))return json({error:"Bu görev artık yürütülebilir durumda değil."},409,cors);
@@ -565,7 +565,7 @@ export default {
     const parsed=await readJsonLimited(request,24000);
     if(parsed.tooLarge)return json({error:"Görev kontrol noktası çok büyük."},413,cors);
     const body=parsed.value;
-    if(parsed.invalid||!body||typeof body!=="object"||Array.isArray(body)||!Number.isInteger(body.expectedVersion)||!Number.isInteger(body.currentStep)||!["running","paused","completed","failed"].includes(body.status)||!validTaskCheckpoint(body.checkpoint)||body.summary!==undefined&&(typeof body.summary!=="string"||body.summary.length>4000))return json({error:"Görev kontrol noktası biçimi geçersiz."},400,cors);
+    if(parsed.invalid||!body||typeof body!=="object"||Array.isArray(body)||!Number.isInteger(body.expectedVersion)||!Number.isInteger(body.currentStep)||body.maxSteps!==undefined&&(!Number.isInteger(body.maxSteps)||body.maxSteps<1||body.maxSteps>20)||!["running","paused","completed","failed"].includes(body.status)||!validTaskCheckpoint(body.checkpoint)||body.summary!==undefined&&(typeof body.summary!=="string"||body.summary.length>4000))return json({error:"Görev kontrol noktası biçimi geçersiz."},400,cors);
     let checkpointJson;
     try{checkpointJson=JSON.stringify(body.checkpoint);}catch{return json({error:"Görev kontrol noktası JSON biçiminde olmalı."},400,cors);}
     if(checkpointJson.length>20000)return json({error:"Görev kontrol noktası en fazla 20000 karakter olabilir."},413,cors);
@@ -577,10 +577,10 @@ export default {
       if(Number(current.version)!==body.expectedVersion)return json({error:"Görev başka bir işlemde güncellendi. Son sürümü alıp yeniden dene.",conflict:true,currentVersion:Number(current.version)},409,cors);
       const allowedTransitions={queued:["running","paused","failed"],running:["running","paused","completed","failed"],paused:["running","failed"]};
       if(!allowedTransitions[current.status]?.includes(body.status))return json({error:"Görev durum geçişine izin verilmiyor."},409,cors);
-      const step=Number(current.current_step),maxSteps=Number(current.max_steps);
-      if(body.currentStep<step||body.currentStep>step+1||body.currentStep>maxSteps||body.status==="completed"&&body.currentStep!==maxSteps)return json({error:"Görev adımı yalnızca birer birer ilerleyebilir; tamamlamak için tüm adımlar bitmeli."},400,cors);
+      const step=Number(current.current_step),storedMaxSteps=Number(current.max_steps),maxSteps=body.maxSteps===undefined?storedMaxSteps:body.maxSteps;
+      if(maxSteps<storedMaxSteps||body.currentStep<step||body.currentStep>step+1||body.currentStep>maxSteps||body.status==="completed"&&body.currentStep!==maxSteps)return json({error:"Görev adımı yalnızca birer birer ilerleyebilir; adım sınırı yalnızca artırılabilir."},400,cors);
       const now=Date.now(),expiresAt=["completed","failed"].includes(body.status)?now+90*24*60*60*1000:null;
-      const updated=await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,current_step=?,checkpoint_json=?,summary=?,version=version+1,updated_at=?,expires_at=? WHERE id=? AND owner_id=? AND version=? AND status=? RETURNING id,version").bind(body.status,body.currentStep,checkpointJson,body.summary??null,now,expiresAt,taskMatch[1],ownerId,body.expectedVersion,current.status).first();
+      const updated=await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,current_step=?,max_steps=?,checkpoint_json=?,summary=?,version=version+1,updated_at=?,expires_at=? WHERE id=? AND owner_id=? AND version=? AND status=? RETURNING id,version").bind(body.status,body.currentStep,maxSteps,checkpointJson,body.summary??null,now,expiresAt,taskMatch[1],ownerId,body.expectedVersion,current.status).first();
       if(!updated)return json({error:"Görev eşzamanlı olarak değiştirildi. Son sürümü alıp yeniden dene.",conflict:true},409,cors);
       return json({saved:true,taskId:taskMatch[1],status:body.status,currentStep:body.currentStep,version:Number(updated.version),updatedAt:now,expiresAt},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Görev kontrol noktası kaydedilemedi."},503,cors);}
