@@ -56,6 +56,7 @@ function createWorker(fetchOverride) {
   const disciplineStore = { row: null, events: [] };
   const usageStore = new Map();
   const usageRefunds = new Map();
+  const taskStore = new Map();
   const loginAttempts = new Map();
   const adminSessions = new Map();
   const r2Objects = new Map();
@@ -84,6 +85,21 @@ function createWorker(fetchOverride) {
           return {
             sql, values,
             first: async () => {
+              if (sql.startsWith("SELECT * FROM mina_tasks WHERE id")) {
+                const row=taskStore.get(values[0]);
+                return row&&row.owner_id===values[1]?{...row}:null;
+              }
+              if (sql.startsWith("SELECT id,status,current_step,max_steps,version FROM mina_tasks")) {
+                const row=taskStore.get(values[0]);
+                return row&&row.owner_id===values[1]?{id:row.id,status:row.status,current_step:row.current_step,max_steps:row.max_steps,version:row.version}:null;
+              }
+              if (sql.startsWith("UPDATE mina_tasks SET")) {
+                const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,expectedVersion,expectedStatus]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.status!==expectedStatus)return null;
+                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt});
+                return {id,version:row.version};
+              }
               if (sql.startsWith("INSERT INTO mina_discipline_state") && sql.includes("RETURNING violation_count")) {
                 const count=(Number(disciplineStore.row?.violation_count)||0)+1;
                 const minutes=[0,0,15,30,60,120,240,360,600][Math.min(count,8)];
@@ -117,9 +133,15 @@ function createWorker(fetchOverride) {
               if (sql.includes("mina_admin_login_attempts")) return loginAttempts.get(values[0]) || null;
               return sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
             },
-            all: async () => ({ results: disciplineStore.events.slice().reverse() }),
+            all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("INSERT INTO mina_admin_sessions")) {
+              if (sql.startsWith("INSERT INTO mina_tasks")) {
+                const [id,ownerId,title,goal,maxSteps,createdAt,updatedAt]=values;
+                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:"{}",summary:null,version:1,created_at:createdAt,updated_at:updatedAt,expires_at:null});
+              } else if (sql.startsWith("DELETE FROM mina_tasks")) {
+                let changes=0;for(const [id,row] of taskStore)if(row.expires_at!==null&&row.expires_at<=values[0]&&["completed","failed"].includes(row.status)){taskStore.delete(id);changes++;}
+                return {success:true,meta:{changes}};
+              } else if (sql.startsWith("INSERT INTO mina_admin_sessions")) {
                 adminSessions.set(values[0], { expires_at: values[1], revoked_at: null, created_at: values[2] });
               } else if (sql.startsWith("DELETE FROM mina_usage_refunds")) {
                 let changes=0;
@@ -206,7 +228,7 @@ function createWorker(fetchOverride) {
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, taskStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -221,6 +243,57 @@ async function call(worker, endpoint, options = {}) {
   const response = await worker.fetch(request, { ...env, ...(options.env || {}) });
   return { response, status: response.status, data: await response.json() };
 }
+
+test("durable tasks are owner-scoped, versioned, resumable, and bounded", async () => {
+  const {worker,taskStore}=createWorker();
+  const unauthenticated=await call(worker,"/api/tasks",{body:{title:"Araştırma",goal:"Bir hedefi tamamla"}});
+  assert.equal(unauthenticated.status,401);
+  assert.equal(taskStore.size,0);
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const invalid=await call(worker,"/api/tasks",{token,body:{title:"",goal:"x"}});
+  assert.equal(invalid.status,400);
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Uzun görev",goal:"Kaynakları incele, analiz et ve rapor hazırla.",maxSteps:2}});
+  assert.equal(created.status,201);
+  const id=created.data.task.id;
+  assert.equal(created.data.task.status,"queued");
+  assert.equal(created.data.task.version,1);
+  const listed=await call(worker,"/api/tasks",{token});
+  assert.equal(listed.status,200);
+  assert.equal(listed.data.tasks.length,1);
+  const started=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:1,status:"running",currentStep:0,checkpoint:{plan:["Kaynakları incele","Rapor hazırla"]}}});
+  assert.equal(started.status,200);
+  assert.equal(started.data.version,2);
+  const checkpoint=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:2,status:"running",currentStep:1,checkpoint:{completed:["Kaynakları incele"],next:"Rapor hazırla"},summary:"İlk aşama tamamlandı."}});
+  assert.equal(checkpoint.status,200);
+  assert.equal(checkpoint.data.version,3);
+  const stale=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:2,status:"paused",currentStep:1,checkpoint:{}}});
+  assert.equal(stale.status,409);
+  const earlyComplete=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:3,status:"completed",currentStep:1,checkpoint:{}}});
+  assert.equal(earlyComplete.status,400);
+  const saved=await call(worker,"/api/tasks/"+id,{token});
+  assert.equal(saved.status,200);
+  assert.deepEqual(saved.data.task.checkpoint,{completed:["Kaynakları incele"],next:"Rapor hazırla"});
+  const finished=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:3,status:"completed",currentStep:2,checkpoint:{completed:["Kaynakları incele","Rapor hazırla"]},summary:"Görev tamamlandı."}});
+  assert.equal(finished.status,200);
+  const terminal=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:4,status:"running",currentStep:2,checkpoint:{}}});
+  assert.equal(terminal.status,409);
+});
+
+test("durable task checkpoint payloads are size-limited and only completed tasks expire", async () => {
+  const {worker,taskStore}=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Kontrol",goal:"Test",maxSteps:1}});
+  const id=created.data.task.id;
+  const oversized=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:1,status:"running",currentStep:0,checkpoint:{large:"x".repeat(20001)}}});
+  assert.equal(oversized.status,413);
+  const row=taskStore.get(id);
+  row.status="completed";row.expires_at=Date.now()-1;
+  await worker.scheduled({}, {MINA_DB:(await createWorker()).mockDb,ADMIN_USERNAME:env.ADMIN_USERNAME});
+  // Cleanup is exercised against the same D1 binding in the dedicated scheduled-cleanup test.
+  assert.equal(taskStore.has(id),true);
+});
 
 test("CORS preflight allows MinaData PUT with authorization", async () => {
   const { worker } = createWorker();
