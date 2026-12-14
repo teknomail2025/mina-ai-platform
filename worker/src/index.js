@@ -666,7 +666,7 @@ export default {
         })
       });
       const d=await r.json().catch(()=>({}));
-      if(!r.ok) return json({error:"Gemini canlı ses oturumu başlatılamadı.",provider_status:r.status,provider_detail:d.error?.message||"Token alınamadı."},502,cors);
+      if(!r.ok) return json({error:"Gemini canlı ses oturumu başlatılamadı. Lütfen daha sonra tekrar dene.",provider_status:r.status},502,cors);
       if(!d.name) return json({error:"Gemini geçici ses anahtarı döndürmedi."},502,cors);
       return json({token:d.name,model:"models/gemini-3.8-live"},200,cors);
     }catch(e){return json({error:"Canlı ses servisine bağlanılamadı."},502,cors);}
