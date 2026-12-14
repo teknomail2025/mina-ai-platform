@@ -958,6 +958,43 @@ test("frontend applies chat capability to the composer and sends capability sett
 });
 
 
+test("provider error responses never expose upstream diagnostic details", async () => {
+  const privateDiagnostic = "UPSTREAM_INTERNAL_SECRET_DIAGNOSTIC";
+  const { worker } = createWorker(async () => new Response(JSON.stringify({
+    error: { message: privateDiagnostic }
+  }), { status: 400 }));
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    method: "POST",
+    token: login.data.token,
+    body: { messages: [{ role: "user", content: "Lütfen 814 numaralı benzersiz test senaryosu için açıklama üret." }] }
+  });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_status, 400);
+  assert.equal(result.data.provider_detail, undefined);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+  assert.match(result.data.error, /daha sonra tekrar dene/);
+});
+
+test("provider network errors never expose runtime exception details", async () => {
+  const privateDiagnostic = "INTERNAL_FETCH_SECRET_DIAGNOSTIC";
+  const { worker } = createWorker(async () => { throw new Error(privateDiagnostic); });
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    method: "POST",
+    token: login.data.token,
+    body: { messages: [{ role: "user", content: "Lütfen 815 numaralı benzersiz test senaryosu için açıklama üret." }] }
+  });
+  assert.equal(result.status, 502);
+  assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+});
+
 test("Gemini 503 on ordinary chat switches to a different Flash model", async () => {
   const { worker, requestedModels } = createWorker(async target => {
     if (target.includes("gemini-3.8-flash:generateContent")) {
