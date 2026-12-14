@@ -634,6 +634,28 @@ test("network failures also try the next free-tier model", async () => {
   assert.equal(requested.length, 2, "primary network failure is followed by the backup model");
 });
 
+test("Gemini fallback errors report the model that produced the returned HTTP response", async () => {
+  const requested = [];
+  const { worker } = createWorker(async (url) => {
+    requested.push(url);
+    if (url.includes("gemini-3.8-flash:generateContent")) {
+      return new Response(JSON.stringify({ error: { message: "temporary capacity failure" } }), { status: 503 });
+    }
+    throw new Error("backup model network unavailable");
+  });
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    method: "POST", token: login.data.token,
+    body: { messages: [{ role: "user", content: "Merhaba, nasılsın?" }] }
+  });
+  assert.equal(result.status, 502);
+  assert.equal(result.data.provider_status, 503);
+  assert.equal(result.data.last_model, "gemini-3.8-flash");
+  assert.equal(requested.length, 3, "the primary response is retained after both backup network failures");
+});
+
 test("auto language preference keeps Mina replies in Turkish by default", async () => {
   const { worker, requestedPayloads } = createWorker();
   const login = await call(worker, "/api/auth/login", {
