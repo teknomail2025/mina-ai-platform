@@ -162,8 +162,11 @@ function createWorker(fetchOverride) {
                 const row=taskStore.get(id);
                 if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status,lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
               } else if (sql.startsWith("INSERT INTO mina_tasks")) {
-                const [id,ownerId,title,goal,maxSteps,createdAt,updatedAt]=values;
-                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:"{}",summary:null,version:1,created_at:createdAt,updated_at:updatedAt,expires_at:null,lease_token:null,lease_until:null});
+                const [id,ownerId,title,goal,maxSteps,checkpointOrCreatedAt,createdAtOrUpdatedAt,updatedAt]=values;
+                const checkpointJson=updatedAt===undefined?"{}":checkpointOrCreatedAt;
+                const createdAt=updatedAt===undefined?checkpointOrCreatedAt:createdAtOrUpdatedAt;
+                const finalUpdatedAt=updatedAt===undefined?createdAtOrUpdatedAt:updatedAt;
+                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:checkpointJson,summary:null,version:1,created_at:createdAt,updated_at:finalUpdatedAt,expires_at:null,lease_token:null,lease_until:null});
               } else if (sql.startsWith("DELETE FROM mina_tasks")) {
                 let changes=0;for(const [id,row] of taskStore)if(row.expires_at!==null&&row.expires_at<=values[0]&&["completed","failed"].includes(row.status)){taskStore.delete(id);changes++;}
                 return {success:true,meta:{changes}};
@@ -310,7 +313,10 @@ test("AI task planner validates and stores an ordered bounded plan", async () =>
   let providerCalls=0;
   const {worker,taskStore,usageStore,usageKey,requestedPayloads}=createWorker(async ()=>{
     providerCalls++;
-    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify({plan:["Kaynakları belirle ve güvenilirliklerini kontrol et.","Kaynakları karşılaştırıp bulguları çıkar.","Türkçe sonuç raporunu hazırla."]})}]}}]}),{status:200});
+    const result=providerCalls===1
+      ? {plan:["Kaynakları belirle ve güvenilirliklerini kontrol et.","Kaynakları karşılaştırıp bulguları çıkar.","Türkçe sonuç raporunu hazırla."]}
+      : {summary:"İlk plan adımı tamamlandı.",checkpoint:{sources:["Kaynak A"]},done:false};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}),{status:200});
   });
   const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
   const token=login.data.token;
@@ -327,7 +333,11 @@ test("AI task planner validates and stores an ordered bounded plan", async () =>
   assert.deepEqual(planned.data.plan,["Kaynakları belirle ve güvenilirliklerini kontrol et.","Kaynakları karşılaştırıp bulguları çıkar.","Türkçe sonuç raporunu hazırla."]);
   assert.equal(taskStore.get(planned.data.task.id).checkpoint_json,JSON.stringify({plan:planned.data.plan,history:[]}));
   assert.match(requestedPayloads[0].systemInstruction.parts[0].text,/GÖREV PLANLAMA MODU/);
-  assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",planned.data.quota.day)).used,1);
+  const advanced=await call(worker,"/api/tasks/"+planned.data.task.id+"/advance",{token,method:"POST",body:{expectedVersion:planned.data.task.version}});
+  assert.equal(advanced.status,200);
+  assert.equal(advanced.data.checkpoint.plan.length,3,"the ordered plan must survive every execution checkpoint");
+  assert.equal(requestedPayloads[1].contents[0].parts[0].text.includes('"plannedStep":"Kaynakları belirle ve güvenilirliklerini kontrol et."'),true);
+  assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",planned.data.quota.day)).used,2);
 });
 
 test("durable task checkpoint payloads are size-limited and only completed tasks expire", async () => {
