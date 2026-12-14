@@ -409,6 +409,7 @@ export default {
    await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/");
    await cleanupExpiredAdminSecurityRecords(env.MINA_DB);
    await cleanupExpiredDailyUsage(env.MINA_DB);
+   await cleanupExpiredTasks(env.MINA_DB);
  } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
