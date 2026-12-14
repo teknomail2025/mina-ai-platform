@@ -653,7 +653,7 @@ test("Gemini fallback errors report the model that produced the returned HTTP re
   assert.equal(result.status, 502);
   assert.equal(result.data.provider_status, 503);
   assert.equal(result.data.last_model, "gemini-3.8-flash");
-  assert.equal(requested.length, 5, "the primary response is retained after both backup network retries fail");
+  assert.equal(requested.length, 3, "the primary response is retained after both backup network failures");
 });
 
 test("auto language preference keeps Mina replies in Turkish by default", async () => {
