@@ -142,6 +142,14 @@ function createWorker(fetchOverride) {
                 else if (workspaceStore.row && workspaceStore.row.version === values[2]) workspaceStore.row = { data_json: values[0], version: workspaceStore.row.version + 1, updated_at: values[1] };
                 else return { success: true, meta: { changes: 0 } };
                 return { success: true, meta: { changes: 1 } };
+              } else if (sql.startsWith("INSERT OR IGNORE INTO mina_admin_memory")) {
+                if (!memoryStore.row) memoryStore.row = { memory_text: "", updated_at: values[0] };
+              } else if (sql.startsWith("UPDATE mina_admin_memory")) {
+                if (memoryStore.row && memoryStore.row.memory_text === values[2]) {
+                  memoryStore.row = { memory_text: values[0], updated_at: values[1] };
+                  return { success: true, meta: { changes: 1 } };
+                }
+                return { success: true, meta: { changes: 0 } };
               } else if (sql.startsWith("INSERT INTO mina_admin_memory")) {
                 memoryStore.row = { memory_text: values[0], updated_at: values[1] };
               } else if (sql.startsWith("INSERT INTO mina_admin_preferences")) {
@@ -1351,6 +1359,19 @@ test("Mina only saves long-term memory when the user explicitly asks", async () 
   assert.equal(secret.data.memory_saved, false);
   const finalMemory = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
   assert.doesNotMatch(finalMemory.data.memory, /gizli-değer/);
+});
+
+test("MinaData memory append uses compare-and-swap to preserve concurrent notes", async () => {
+  const { worker, mockDb } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const requests = ["Birinci eşzamanlı not", "İkinci eşzamanlı not"].map(note =>
+    call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Bunu hatırla: " + note }] } })
+  );
+  const results = await Promise.all(requests);
+  assert.ok(results.every(result => result.status === 200));
+  const loaded = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
+  assert.match(loaded.data.memory, /Birinci eşzamanlı not/);
+  assert.match(loaded.data.memory, /İkinci eşzamanlı not/);
 });
 
 test("Mina system prompt limits long-term memory to explicit, safe requests", () => {
