@@ -182,7 +182,7 @@ async function readJsonLimited(request,maxBytes){
     return {value:JSON.parse(new TextDecoder().decode(bytes))};
   }catch{return {invalid:true};}
 }
-function validMessages(messages){return Array.isArray(messages)&&messages.length>0&&messages.length<=20&&messages.every(m=>m&&["user","assistant"].includes(m.role)&&typeof m.content==="string"&&m.content.length<=20000);}
+function validMessages(messages){return Array.isArray(messages)&&messages.length>0&&messages.length<=20&&messages[messages.length-1]?.role==="user"&&messages.every(m=>m&&["user","assistant"].includes(m.role)&&typeof m.content==="string"&&m.content.length<=20000);}
 function imageDataIsValid(image){
   if(!image||typeof image.data!=="string"||!["image/jpeg","image/png","image/webp"].includes(image.mimeType))return false;
   const encoded=image.data;
