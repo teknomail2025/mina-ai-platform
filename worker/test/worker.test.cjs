@@ -863,6 +863,22 @@ test("chat rejects stored PDF attachments for providers that cannot receive PDF 
   assert.match(result.data.error,/yalnızca Gemini/);
 });
 
+test("chat rejects a conversation that does not end with a user message before quota reservation", async () => {
+  const { worker, usageStore, requestedModels }=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const result=await call(worker,"/api/chat",{
+    token:login.data.token,
+    body:{messages:[
+      {role:"user",content:"Önceki soru."},
+      {role:"assistant",content:"Önceki yanıt."}
+    ]}
+  });
+  assert.equal(result.status,400);
+  assert.match(result.data.error,/Mesaj biçimi geçersiz/);
+  assert.equal(usageStore.size,0,"malformed conversation order must not reserve quota");
+  assert.equal(requestedModels.length,0,"malformed conversation order must not call a provider");
+});
+
 test("chat explicitly rejects web research on providers without search-tool support", async () => {
   const { worker, requestedModels }=createWorker();
   const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
