@@ -567,6 +567,35 @@ test("provider generation metadata marks output truncated at provider token limi
   }
 });
 
+test("truncated Gemini responses receive exactly one continuation and aggregate usage", async () => {
+  let callCount=0;
+  const {worker,requestedPayloads}=createWorker(async (url,options)=>{
+    callCount++;
+    if(callCount===1)return new Response(JSON.stringify({
+      candidates:[{content:{parts:[{text:"İlk bölüm."}]},finishReason:"MAX_TOKENS"}],
+      usageMetadata:{promptTokenCount:20,candidatesTokenCount:100,thoughtsTokenCount:5}
+    }),{status:200});
+    return new Response(JSON.stringify({
+      candidates:[{content:{parts:[{text:"Devam bölümü."}]},finishReason:"STOP"}],
+      usageMetadata:{promptTokenCount:8,candidatesTokenCount:40,thoughtsTokenCount:2}
+    }),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const result=await call(worker,"/api/chat",{token:login.data.token,body:{messages:[{role:"user",content:"Uzun bir açıklama hazırla."}]}});
+  assert.equal(result.status,200);
+  assert.equal(callCount,2,"only one continuation provider call is allowed");
+  assert.equal(result.data.choices[0].message.content,"İlk bölüm.\\n\\nDevam bölümü.");
+  assert.equal(result.data.generation.continuation_attempted,true);
+  assert.equal(result.data.generation.continuation_count,1);
+  assert.equal(result.data.generation.truncated,false);
+  assert.equal(result.data.generation.prompt_tokens,28);
+  assert.equal(result.data.generation.output_tokens,140);
+  assert.equal(result.data.generation.thinking_tokens,7);
+  assert.equal(requestedPayloads[1].contents.at(-2).role,"model");
+  assert.equal(requestedPayloads[1].contents.at(-2).parts[0].text,"İlk bölüm.");
+  assert.match(requestedPayloads[1].contents.at(-1).parts[0].text,/Önceki metni tekrarlama/);
+});
+
 test("Hugging Face is reported unavailable and rejected before quota reservation", async () => {
   const { worker, usageStore } = createWorker();
   const login = await call(worker, "/api/auth/login", {
