@@ -615,7 +615,7 @@ export default {
     if(runRequest.invalid||!body||typeof body!=="object"||Array.isArray(body)||!Number.isInteger(body.expectedVersion)||!Number.isInteger(body.maxAdvances)||body.maxAdvances<1||body.maxAdvances>3)return json({error:"expectedVersion ve 1-3 arası maxAdvances gerekli."},400,cors);
     const steps=[];let version=body.expectedVersion,stoppedReason=null;
     for(let index=0;index<body.maxAdvances;index++){
-      const stepUrl=new URL(request.url);stepUrl.pathname=stepUrl.pathname.replace(/\\/run$/,"/advance");
+      const stepUrl=new URL(request.url);stepUrl.pathname=stepUrl.pathname.slice(0,-4)+"/advance";
       const stepRequest=new Request(stepUrl.toString(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expectedVersion:version})});
       const response=await handleTaskAdvance(stepRequest,env,cors,taskMatch[1]);
       let result={};try{result=await response.json();}catch{}
