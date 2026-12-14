@@ -220,12 +220,14 @@ test("scheduled cleanup removes expired admin sessions and old login attempts", 
 
 test("admin UI logout calls the server revocation endpoint before clearing its token", () => {
   const authSource = fs.readFileSync(path.resolve(workerDir, "..", "auth.js"), "utf8");
-  const logoutHandler = authSource.match(/minaLogoutBtn[\\s\\S]*?\n  \}\);/);
-  assert.ok(logoutHandler, "logout click handler must exist");
-  assert.match(logoutHandler[0], /\/api\/auth\/logout/);
-  assert.match(logoutHandler[0], /Authorization:\\s*"Bearer "\\s*\\+\\s*current/);
-  assert.match(logoutHandler[0], /await nativeFetch/);
-  assert.match(logoutHandler[0], /setToken\\(" "\\)/);
+  const start = authSource.indexOf('document.getElementById("minaLogoutBtn")');
+  const end = authSource.indexOf("\n  });", start);
+  assert.ok(start >= 0 && end > start, "logout click handler must exist");
+  const handler = authSource.slice(start, end);
+  assert.ok(handler.includes("/api/auth/logout"));
+  assert.ok(handler.includes("await nativeFetch"));
+  assert.ok(handler.includes('Authorization:"Bearer "+current'));
+  assert.ok(handler.indexOf("await nativeFetch") < handler.indexOf('setToken("")'), "server revocation must be attempted before local token removal");
 });
 
 test("admin logout revokes the server-side session immediately", async () => {
