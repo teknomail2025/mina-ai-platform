@@ -100,18 +100,18 @@ function createWorker(fetchOverride) {
                 Object.assign(row,{status:"running",lease_token:leaseToken,lease_until:leaseUntil,version:row.version+1,updated_at:updatedAt});
                 return {...row};
               }
-              if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=")) {
+              if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=") && sql.includes("lease_token=NULL")) {
                 const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,leaseToken,expectedVersion]=values;
                 const row=taskStore.get(id);
                 if(!row||row.owner_id!==ownerId||row.lease_token!==leaseToken||row.version!==expectedVersion)return null;
                 Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt,lease_token:null,lease_until:null});
                 return {version:row.version};
               }
-              if (sql.startsWith("UPDATE mina_tasks SET")) {
-                const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,expectedVersion,expectedStatus]=values;
+              if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=")) {
+                const [status,currentStep,maxSteps,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,expectedVersion,expectedStatus]=values;
                 const row=taskStore.get(id);
                 if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.status!==expectedStatus)return null;
-                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt});
+                Object.assign(row,{status,current_step:currentStep,max_steps:maxSteps,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt});
                 return {id,version:row.version};
               }
               if (sql.startsWith("INSERT INTO mina_discipline_state") && sql.includes("RETURNING violation_count")) {
