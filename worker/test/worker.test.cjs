@@ -51,6 +51,7 @@ function createWorker(fetchOverride) {
   const workspaceStore = { row: null };
   const disciplineStore = { row: null, events: [] };
   const usageStore = new Map();
+  const loginAttempts = new Map();
   const r2Objects = new Map();
   const mockR2 = {
     async put(key,value,options={}) {
@@ -89,11 +90,19 @@ function createWorker(fetchOverride) {
               }
               if (sql.startsWith("SELECT used FROM mina_daily_usage") && sql.includes("'file_bytes'")) return usageStore.get(usageKey(values[0],"file_bytes",values[1]))||null;
               if (sql.startsWith("SELECT used FROM mina_daily_usage")) return usageStore.get(usageKey(values[0],values[1],values[2]))||null;
+              if (sql.includes("mina_admin_login_attempts")) return loginAttempts.get(values[0]) || null;
               return sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
             },
             all: async () => ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("UPDATE mina_daily_usage") && sql.includes("used - ?")) {
+              if (sql.startsWith("INSERT INTO mina_admin_login_attempts")) {
+                const [ipHash, now] = values;
+                const current = loginAttempts.get(ipHash);
+                const expired = !current || now - current.window_started_at >= 900;
+                loginAttempts.set(ipHash, { window_started_at: expired ? now : current.window_started_at, attempts: expired ? 1 : current.attempts + 1 });
+              } else if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) {
+                loginAttempts.delete(values[0]);
+              } else if (sql.startsWith("UPDATE mina_daily_usage") && sql.includes("used - ?")) {
                 const row=usageStore.get(usageKey(values[2],"file_bytes",values[3]));
                 if(row)row.used=Math.max(0,row.used-values[0]);
               } else if (sql.startsWith("UPDATE mina_daily_usage")) {
@@ -132,7 +141,7 @@ function createWorker(fetchOverride) {
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     const pathname = new URL(request.url).pathname;
-    const needsDisciplineDb = pathname === "/api/files" || pathname === "/api/chat" || pathname === "/api/image" || pathname === "/api/usage" || pathname === "/api/live-minute" || pathname === "/api/live-token" || pathname === "/api/workspace" || pathname === "/api/preferences" || pathname === "/api/discipline/voice-check" || pathname === "/api/discipline/appeal" || pathname.startsWith("/api/admin/discipline");
+    const needsDisciplineDb = pathname === "/api/auth/login" || pathname === "/api/files" || pathname === "/api/chat" || pathname === "/api/image" || pathname === "/api/usage" || pathname === "/api/live-minute" || pathname === "/api/live-token" || pathname === "/api/workspace" || pathname === "/api/preferences" || pathname === "/api/discipline/voice-check" || pathname === "/api/discipline/appeal" || pathname.startsWith("/api/admin/discipline");
     return originalFetch(request, { ...(needsDisciplineDb ? { MINA_DB: mockDb } : {}), MINA_FILES: mockR2, ...bindings });
   };
   return { worker, requestedModels, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
@@ -284,6 +293,24 @@ test("login rejects an incorrect password", async () => {
   });
   assert.equal(result.status, 401);
   assert.equal(result.data.token, undefined);
+});
+
+test("admin login is throttled after five attempts from the same IP", async () => {
+  const { worker } = createWorker();
+  let last;
+  for (let i = 0; i < 5; i++) {
+    last = await call(worker, "/api/auth/login", {
+      method: "POST",
+      body: { username: "Argion", password: "wrong-password" }
+    });
+    assert.equal(last.status, 401);
+  }
+  const blocked = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.response.headers.get("Retry-After")) > 0);
 });
 
 test("admin can log in and access protected endpoints", async () => {
