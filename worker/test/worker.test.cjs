@@ -20,6 +20,7 @@ const env = {
 
 function createWorker(fetchOverride) {
   const requestedModels = [];
+  const requestedPayloads = [];
   const liveTokenRequests = [];
   const mockFetch = async (url, options = {}) => {
     const target = String(url);
@@ -33,8 +34,9 @@ function createWorker(fetchOverride) {
     }
     if (target.includes(":generateContent")) {
       requestedModels.push(target);
-      if (fetchOverride) return fetchOverride(target, options);
       const payload = JSON.parse(options.body || "{}");
+      requestedPayloads.push(payload);
+      if (fetchOverride) return fetchOverride(target, options);
       const wantsImage = payload.generationConfig?.responseModalities?.includes("IMAGE");
       const parts = wantsImage
         ? [{ text: "Test görsel açıklaması" }, { inlineData: { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/z9sAAAAASUVORK5CYII=" } }]
@@ -135,7 +137,7 @@ function createWorker(fetchOverride) {
     const needsDisciplineDb = pathname === "/api/files" || pathname === "/api/chat" || pathname === "/api/image" || pathname === "/api/usage" || pathname === "/api/live-minute" || pathname === "/api/live-token" || pathname === "/api/workspace" || pathname === "/api/preferences" || pathname === "/api/discipline/voice-check" || pathname === "/api/discipline/appeal" || pathname.startsWith("/api/admin/discipline");
     return originalFetch(request, { ...(needsDisciplineDb ? { MINA_DB: mockDb } : {}), MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -427,6 +429,23 @@ test("network failures also try the next free-tier model", async () => {
   assert.equal(result.data.choices[0].message.content, "Yedek model yanıtı");
   assert.equal(result.data.model, "gemini-3.5-flash-lite");
   assert.equal(requested.length, 2, "primary network failure is followed by the backup model");
+});
+
+test("auto language preference keeps Mina replies in Turkish by default", async () => {
+  const { worker, requestedPayloads } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    method: "POST",
+    token: login.data.token,
+    body: { language: "auto", messages: [{ role: "user", content: "Hello, how are you?" }] }
+  });
+  assert.equal(result.status, 200);
+  const instruction = requestedPayloads[0].systemInstruction.parts[0].text;
+  assert.match(instruction, /Yanıt dili sabit olarak Türkçe/);
+  assert.doesNotMatch(instruction, /Detect whether the latest user message/);
 });
 
 test("ordinary chat uses the Flash model", async () => {
