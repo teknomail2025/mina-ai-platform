@@ -772,6 +772,22 @@ test("file upload rejects files larger than 10 MB", async () => {
   assert.equal(r2Objects.size,0);
 });
 
+test("chat rejects stored PDF attachments for providers that cannot receive PDF bytes", async () => {
+  const { worker }=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const pdf=Buffer.from("%PDF-1.4\\n%%EOF").toString("base64");
+  const uploaded=await call(worker,"/api/files",{token:login.data.token,method:"POST",body:{name:"report.pdf",data:pdf}});
+  assert.equal(uploaded.status,201);
+  const result=await call(worker,"/api/chat",{token:login.data.token,env:{OPENAI_API_KEY:"test-openai-key"},body:{
+    provider:"openai",
+    messages:[{role:"user",content:"Bu PDF dosyasını özetle."}],
+    document:{mimeType:"application/pdf",data:pdf},
+    storedFileId:uploaded.data.id
+  }});
+  assert.equal(result.status,400);
+  assert.match(result.data.error,/yalnızca Gemini/);
+});
+
 test("chat sends a validated, stored PDF attachment to Gemini as application/pdf", async () => {
   let capturedPayload;
   const { worker }=createWorker(async(url,options)=>{
