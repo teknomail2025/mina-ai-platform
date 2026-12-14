@@ -63,6 +63,9 @@ const watchdog = setTimeout(() => {
     fs.mkdirSync("artifacts", { recursive: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.locator("#themeToggle").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#fileChip").isVisible(), false, "empty attachment chip must stay hidden");
+    assert.equal(await page.locator("#newChatBtn svg").count(), 1, "new chat action must use a visible inline icon");
+    assert.equal(await page.locator("#addProjectBtn svg").count(), 1, "add project action must use a visible inline icon");
     await page.screenshot({ path: "artifacts/mina-dark-desktop.png", fullPage: true });
     await page.locator("#themeToggle").click();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "light", "header control must switch to light theme");
