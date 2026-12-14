@@ -281,7 +281,7 @@ test("durable tasks are owner-scoped, versioned, resumable, and bounded", async 
 });
 
 test("durable task checkpoint payloads are size-limited and only completed tasks expire", async () => {
-  const {worker,taskStore,mockDb}=createWorker();
+  const {worker,taskStore,mockDb,mockR2}=createWorker();
   const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
   const token=login.data.token;
   const created=await call(worker,"/api/tasks",{token,body:{title:"Kontrol",goal:"Test",maxSteps:1}});
@@ -290,7 +290,7 @@ test("durable task checkpoint payloads are size-limited and only completed tasks
   assert.equal(oversized.status,413);
   const row=taskStore.get(id);
   row.status="completed";row.expires_at=Date.now()-1;
-  await worker.scheduled({}, {MINA_DB:mockDb,ADMIN_USERNAME:env.ADMIN_USERNAME});
+  await worker.scheduled({}, {MINA_DB:mockDb,MINA_FILES:mockR2,ADMIN_USERNAME:env.ADMIN_USERNAME});
   assert.equal(taskStore.has(id),false);
 });
 
