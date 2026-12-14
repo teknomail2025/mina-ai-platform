@@ -87,6 +87,14 @@ function createWorker(fetchOverride) {
                 disciplineStore.row={user_id:values[0],violation_count:count,restricted_until,appeal_status:"none",appeal_text:null,updated_at:values[1]};
                 return {violation_count:count,restricted_until};
               }
+              if (sql.startsWith("INSERT INTO mina_daily_usage") && sql.includes("'live_minutes'")) {
+                const key=usageKey(values[0],"live_minutes",values[1]);
+                const row=usageStore.get(key);
+                if(!row){const created={used:1,updated_at:values[2]};usageStore.set(key,created);return {used:1};}
+                if(row.used>=values[3]||row.updated_at>values[4]-60000)return null;
+                row.used+=1;row.updated_at=values[2];return {used:row.used};
+              }
+              if (sql.startsWith("SELECT used, updated_at FROM mina_daily_usage")) return usageStore.get(usageKey(values[0],"live_minutes",values[1]))||null;
               if (sql.startsWith("INSERT INTO mina_daily_usage") && sql.includes("'file_bytes'")) {
                 const key=usageKey(values[0],"file_bytes",values[1]);
                 const row=usageStore.get(key)||{used:0};
@@ -613,17 +621,29 @@ test("image analysis has its own five-request daily quota", async () => {
   assert.equal(requestedModels.length,5);
 });
 
-test("Live voice is limited to ten server-counted minutes per Istanbul day", async () => {
+test("Live voice minute endpoint is idempotent within each 60-second interval", async () => {
   const { worker }=createWorker();
-  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
-  for(let minute=0;minute<10;minute++){
-    const result=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
-    assert.equal(result.status,200);
-    assert.equal(result.data.usedMinutes,minute+1);
-  }
-  const blocked=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
-  assert.equal(blocked.status,429);
-  assert.equal(blocked.data.quota.remaining,0);
+  const realNow=Date.now;let fakeNow=realNow();
+  Date.now=()=>fakeNow;
+  try {
+    const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+    const first=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
+    const duplicate=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
+    assert.equal(first.status,200);
+    assert.equal(first.data.usedMinutes,1);
+    assert.equal(duplicate.status,200);
+    assert.equal(duplicate.data.usedMinutes,1);
+    for(let minute=1;minute<10;minute++){
+      fakeNow+=60000;
+      const result=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
+      assert.equal(result.status,200);
+      assert.equal(result.data.usedMinutes,minute+1);
+    }
+    fakeNow+=60000;
+    const blocked=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
+    assert.equal(blocked.status,429);
+    assert.equal(blocked.data.quota.remaining,0);
+  } finally { Date.now=realNow; }
 });
 
 test("daily 100 MB file quota is enforced at R2 upload time", async () => {
