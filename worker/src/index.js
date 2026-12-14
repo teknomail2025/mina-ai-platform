@@ -533,7 +533,12 @@ export default {
       await ensureWorkspaceSchema(env.MINA_DB);
       const row=await env.MINA_DB.prepare("SELECT data_json, version, updated_at FROM mina_admin_workspace WHERE id = 1").first();
       let data={conversations:[],projects:[],pinnedIds:[],libraryItems:[]};
-      if(row?.data_json){try{const parsed=JSON.parse(row.data_json);if(validWorkspaceData(parsed))data=parsed;}catch{}}
+      if(row){
+        let parsed;
+        try{parsed=JSON.parse(row.data_json);}catch{return json({error:"Çalışma alanı kaydı okunamadı; mevcut veriler korunuyor. Yönetici incelemesi gerekli."},503,{...cors,"Cache-Control":"no-store"});}
+        if(!validWorkspaceData(parsed))return json({error:"Çalışma alanı kaydı doğrulanamadı; mevcut veriler korunuyor. Yönetici incelemesi gerekli."},503,{...cors,"Cache-Control":"no-store"});
+        data=parsed;
+      }
       return json({data,initialized:!!row,version:Number(row?.version)||0,updatedAt:row?.updated_at||null},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Mina çalışma alanı okunamadı."},503,cors);}
   }
