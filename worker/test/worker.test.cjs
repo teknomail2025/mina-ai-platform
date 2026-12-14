@@ -489,8 +489,8 @@ test("OpenAI and Anthropic use advanced models for automatically routed coding a
       capturedUrl = url;
       capturedPayload = JSON.parse(options.body || "{}");
       const responseBody = provider === "openai"
-        ? { choices: [{ message: { content: "Provider test yanıtı" } }] }
-        : { content: [{ type: "text", text: "Provider test yanıtı" }] };
+        ? { model: "gpt-4.1", choices: [{ message: { content: "Provider test yanıtı" }, finish_reason: "stop" }], usage: { prompt_tokens: 31, completion_tokens: 17 } }
+        : { model: "claude-sonnet-4-5", content: [{ type: "text", text: "Provider test yanıtı" }], stop_reason: "end_turn", usage: { input_tokens: 29, output_tokens: 19 } };
       return new Response(JSON.stringify(responseBody), { status: 200 });
     });
     const login = await call(worker, "/api/auth/login", {
@@ -508,6 +508,10 @@ test("OpenAI and Anthropic use advanced models for automatically routed coding a
     assert.equal(result.status, 200);
     assert.match(capturedUrl, provider === "openai" ? /api\.openai\.com\/v1\/chat\/completions/ : /api\.anthropic\.com\/v1\/messages/);
     assert.equal(capturedPayload.model, provider === "openai" ? "gpt-4.1" : "claude-sonnet-4-5");
+    assert.equal(result.data.model, capturedPayload.model);
+    assert.equal(result.data.generation.finish_reason, provider === "openai" ? "stop" : "end_turn");
+    assert.equal(result.data.generation.prompt_tokens, provider === "openai" ? 31 : 29);
+    assert.equal(result.data.generation.output_tokens, provider === "openai" ? 17 : 19);
   }
 });
 

@@ -857,9 +857,16 @@ export default {
     if(!answer){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);return json({error:"Yapay zekâ sağlayıcısı kullanılabilir bir yanıt üretemedi. Lütfen tekrar dene."},502,cors);}
     const sources=(parsed?.candidates?.[0]?.groundingMetadata?.groundingChunks||[]).map(x=>x.web).filter(x=>x?.uri).slice(0,8).map(x=>({title:x.title||x.uri,url:x.uri}));
     const candidate=parsed?.candidates?.[0];
-    const usage=parsed?.usageMetadata||{};
-    const generation={duration_ms:Date.now()-generationStartedAt,finish_reason:candidate?.finishReason||null,prompt_tokens:usage.promptTokenCount??null,output_tokens:usage.candidatesTokenCount??null,thinking_tokens:usage.thoughtsTokenCount??null};
-    return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":"Anthropic Claude",model:provider==="gemini"?model:body.model,requested_model:provider==="gemini"?requestedModel:undefined,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.image?"vision":routing.task,selection_reason:body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
+    const usage=provider==="gemini"?(parsed?.usageMetadata||{}):(parsed?.usage||{});
+    const resolvedModel=provider==="gemini"?model:provider==="openai"?(providerModel==="advanced"?"gpt-4.1":"gpt-4.1-mini"):(providerModel==="advanced"?"claude-sonnet-4-5":"claude-haiku-4-5");
+    const generation={
+      duration_ms:Date.now()-generationStartedAt,
+      finish_reason:provider==="gemini"?(candidate?.finishReason||null):provider==="openai"?(parsed?.choices?.[0]?.finish_reason||null):(parsed?.stop_reason||null),
+      prompt_tokens:provider==="gemini"?(usage.promptTokenCount??null):provider==="openai"?(usage.prompt_tokens??null):(usage.input_tokens??null),
+      output_tokens:provider==="gemini"?(usage.candidatesTokenCount??null):provider==="openai"?(usage.completion_tokens??null):(usage.output_tokens??null),
+      thinking_tokens:provider==="gemini"?(usage.thoughtsTokenCount??null):null
+    };
+    return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":"Anthropic Claude",model:resolvedModel,requested_model:requestedModel,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.image?"vision":routing.task,selection_reason:body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
   }catch(e){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day);return json({error:"Yapay zekâ servisine şu anda bağlanılamıyor. Lütfen daha sonra tekrar dene."},502,cors);}
   } catch(error) {
    await recordSelfHealingIncident(env,url.pathname,error);
