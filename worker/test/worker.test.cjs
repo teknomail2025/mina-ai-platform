@@ -402,6 +402,13 @@ test("remember-me login creates a 30-day session", async () => {
   assert.equal(profile.status, 200);
 });
 
+test("oversized bearer credentials are rejected before session decoding", async () => {
+  const { worker }=createWorker();
+  const response=await worker.fetch(new Request("https://mina.test/api/auth/me",{headers:{Authorization:"Bearer "+"A".repeat(5000)}}),env);
+  assert.equal(response.status,401);
+  assert.equal((await response.json()).error,"Bu işlem için yönetici girişi gerekiyor.");
+});
+
 test("tampered session token is rejected", async () => {
   const { worker } = createWorker();
   const login = await call(worker, "/api/auth/login", {
