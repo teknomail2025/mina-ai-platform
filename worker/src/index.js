@@ -339,8 +339,17 @@ async function cleanupExpiredStoredFiles(bucket,now=Date.now(),prefix="") {
   return {deleted};
 }
 
+async function cleanupExpiredAdminSecurityRecords(db,now=Math.floor(Date.now()/1000)) {
+ if(!db)return {sessions:0,loginAttempts:0};
+ const sessions=await db.prepare("DELETE FROM mina_admin_sessions WHERE expires_at <= ?").bind(now).run();
+ const attempts=await db.prepare("DELETE FROM mina_admin_login_attempts WHERE updated_at < ?").bind(now-24*60*60).run();
+ return {sessions:Number(sessions.meta?.changes??sessions.changes??0),loginAttempts:Number(attempts.meta?.changes??attempts.changes??0)};
+}
 export default {
- async scheduled(controller,env){ try { await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/"); } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
+ async scheduled(controller,env){ try {
+   await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/");
+   await cleanupExpiredAdminSecurityRecords(env.MINA_DB);
+ } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
   if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
