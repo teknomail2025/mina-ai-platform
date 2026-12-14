@@ -788,6 +788,18 @@ test("chat rejects stored PDF attachments for providers that cannot receive PDF 
   assert.match(result.data.error,/yalnızca Gemini/);
 });
 
+test("chat explicitly rejects web research on providers without search-tool support", async () => {
+  const { worker, requestedModels }=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const result=await call(worker,"/api/chat",{token:login.data.token,env:{OPENAI_API_KEY:"test-openai-key"},body:{
+    provider:"openai",
+    messages:[{role:"user",content:"İnternette ara ve en yeni gelişmeleri kaynaklarıyla araştır."}]
+  }});
+  assert.equal(result.status,501);
+  assert.match(result.data.error,/yalnızca Gemini/);
+  assert.equal(requestedModels.length,0,"unsupported research must be rejected before any provider call");
+});
+
 test("chat sends a validated, stored PDF attachment to Gemini as application/pdf", async () => {
   let capturedPayload;
   const { worker }=createWorker(async(url,options)=>{
