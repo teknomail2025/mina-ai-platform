@@ -212,13 +212,15 @@ async function callGemini(env,model,payload){
 async function callGeminiWithFallback(env, initialModel, payload) {
   const candidates = [...new Set([initialModel, FALLBACK_MODEL, SECONDARY_FALLBACK_MODEL])];
   let response = null;
+  let responseModel = initialModel;
   let selectedModel = initialModel;
   let lastError = null;
   for (let index = 0; index < candidates.length; index++) {
     selectedModel = candidates[index];
     try {
       response = await callGemini(env, selectedModel, payload);
-      if (response.ok) return { response, model: selectedModel };
+      responseModel = selectedModel;
+      if (response.ok) return { response, model: responseModel };
       // Only transient capacity, rate-limit, and upstream failures should trigger model fallback.
       if (![429, 500, 502, 503, 504, 524].includes(response.status)) break;
     } catch (error) {
@@ -227,7 +229,7 @@ async function callGeminiWithFallback(env, initialModel, payload) {
     }
   }
   if (!response && lastError) throw lastError;
-  return { response, model: selectedModel };
+  return { response, model: responseModel };
 }
 async function callOpenAI(env,model,payload){
   const systemInstruction=payload.systemInstruction?.parts?.map(part=>part.text||"").join("\n")||SYSTEM_PROMPT;
