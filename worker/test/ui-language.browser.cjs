@@ -57,6 +57,21 @@ const watchdog = setTimeout(() => {
     await page.locator("#minaPassword").fill("ci-test-password-at-least-12");
     await page.locator("#minaLoginSubmit").click();
     await page.locator("body.mina-authenticated").waitFor();
+
+    // Capture the actual authenticated workspace in desktop dark/light and mobile layouts.
+    const fs = require("node:fs");
+    fs.mkdirSync("artifacts", { recursive: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator("#themeToggle").waitFor({ state: "visible" });
+    await page.screenshot({ path: "artifacts/mina-dark-desktop.png", fullPage: true });
+    await page.locator("#themeToggle").click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "light", "header control must switch to light theme");
+    await page.screenshot({ path: "artifacts/mina-light-desktop.png", fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: "artifacts/mina-light-mobile.png", fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator("#themeToggle").click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark", "header control must restore dark theme");
     await page.locator("#sidebarProfile").click();
     assert.equal(await page.locator(".profile-menu-heading span").innerText(), "Hesap ve ayarlar");
     await page.locator('[data-settings-section="language"]').click();
