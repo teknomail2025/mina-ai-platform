@@ -93,6 +93,29 @@ const watchdog = setTimeout(() => {
     assert.ok(mobileSidebarMetrics.right <= 0, "mobile drawer must be hidden");
     const mobileMainWidth = await page.locator(".main-panel").evaluate(element => element.getBoundingClientRect().width);
     assert.ok(mobileMainWidth >= 380, "mobile chat must use the available viewport width");
+    const mobileComposerMetrics = await page.evaluate(() => {
+      const selectors = [".composer", "#messageInput", "#toolsToggle", "#voiceInputBtn", "#sendBtn"];
+      return Object.fromEntries(selectors.map(selector => {
+        const element = document.querySelector(selector);
+        const rect = element.getBoundingClientRect();
+        return [selector, {
+          visible: rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== "hidden",
+          left: rect.left,
+          right: rect.right,
+          width: rect.width
+        }];
+      }));
+    });
+    console.log("MOBILE_COMPOSER_METRICS", JSON.stringify(mobileComposerMetrics));
+    for (const [selector, metrics] of Object.entries(mobileComposerMetrics)) {
+      assert.ok(metrics.visible, selector + " must remain visible on mobile");
+      assert.ok(metrics.left >= 0 && metrics.right <= 390, selector + " must stay inside the mobile viewport");
+    }
+    assert.ok(mobileComposerMetrics["#messageInput"].width >= 180, "mobile message input must remain comfortably usable");
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+      "mobile layout must not introduce horizontal page scrolling"
+    );
     await page.screenshot({ path: "artifacts/mina-light-mobile.png", fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.waitForTimeout(300);
