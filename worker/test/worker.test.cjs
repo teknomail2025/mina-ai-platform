@@ -93,11 +93,25 @@ function createWorker(fetchOverride) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{id:row.id,status:row.status,current_step:row.current_step,max_steps:row.max_steps,version:row.version}:null;
               }
-              if (sql.startsWith("UPDATE mina_tasks SET")) {
-                const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,expectedVersion,expectedStatus]=values;
+              if (sql.startsWith("UPDATE mina_tasks SET status='running',lease_token")) {
+                const [leaseToken,leaseUntil,updatedAt,id,ownerId,expectedVersion,now]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!(["queued","paused"].includes(row.status)||(row.status==="running"&&(row.lease_until===null||row.lease_until<=now))))return null;
+                Object.assign(row,{status:"running",lease_token:leaseToken,lease_until:leaseUntil,version:row.version+1,updated_at:updatedAt});
+                return {...row};
+              }
+              if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=") && sql.includes("lease_token=NULL")) {
+                const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,leaseToken,expectedVersion]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.lease_token!==leaseToken||row.version!==expectedVersion)return null;
+                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt,lease_token:null,lease_until:null});
+                return {version:row.version};
+              }
+              if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=")) {
+                const [status,currentStep,maxSteps,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,expectedVersion,expectedStatus]=values;
                 const row=taskStore.get(id);
                 if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.status!==expectedStatus)return null;
-                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt});
+                Object.assign(row,{status,current_step:currentStep,max_steps:maxSteps,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt});
                 return {id,version:row.version};
               }
               if (sql.startsWith("INSERT INTO mina_discipline_state") && sql.includes("RETURNING violation_count")) {
@@ -135,9 +149,21 @@ function createWorker(fetchOverride) {
             },
             all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("INSERT INTO mina_tasks")) {
+              if (sql.startsWith("UPDATE mina_tasks SET status=? ,lease_token=NULL")) {
+                const [status,updatedAt,id,ownerId,leaseToken]=values;
+                const row=taskStore.get(id);
+                if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status,lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+              } else if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL")) {
+                const [updatedAt,id,ownerId,leaseToken]=values;
+                const row=taskStore.get(id);
+                if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status:"paused",lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+              } else if (sql.startsWith("UPDATE mina_tasks SET status=?,lease_token=NULL")) {
+                const [status,updatedAt,id,ownerId,leaseToken]=values;
+                const row=taskStore.get(id);
+                if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status,lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+              } else if (sql.startsWith("INSERT INTO mina_tasks")) {
                 const [id,ownerId,title,goal,maxSteps,createdAt,updatedAt]=values;
-                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:"{}",summary:null,version:1,created_at:createdAt,updated_at:updatedAt,expires_at:null});
+                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:"{}",summary:null,version:1,created_at:createdAt,updated_at:updatedAt,expires_at:null,lease_token:null,lease_until:null});
               } else if (sql.startsWith("DELETE FROM mina_tasks")) {
                 let changes=0;for(const [id,row] of taskStore)if(row.expires_at!==null&&row.expires_at<=values[0]&&["completed","failed"].includes(row.status)){taskStore.delete(id);changes++;}
                 return {success:true,meta:{changes}};
@@ -292,6 +318,83 @@ test("durable task checkpoint payloads are size-limited and only completed tasks
   row.status="completed";row.expires_at=Date.now()-1;
   await worker.scheduled({}, {MINA_DB:mockDb,MINA_FILES:mockR2,ADMIN_USERNAME:env.ADMIN_USERNAME});
   assert.equal(taskStore.has(id),false);
+});
+
+test("task executor advances one AI step, persists a checkpoint, and completes within its step cap", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,usageStore,usageKey,requestedPayloads}=createWorker(async (url,options)=>{
+    providerCalls++;
+    const result=providerCalls===1
+      ? {summary:"İlk aşamada gerekli kaynak başlıkları belirlendi.",checkpoint:{sources:["Kaynak A","Kaynak B"]},done:false}
+      : {summary:"Analiz tamamlandı ve sonuç birleştirildi.",checkpoint:{report:"Sonuç raporu"},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP"}],usageMetadata:{promptTokenCount:100,candidatesTokenCount:80}}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Araştırma görevi",goal:"Kaynakları incele ve kısa bir rapor hazırla.",maxSteps:2}});
+  const id=created.data.task.id;
+  const first=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
+  assert.equal(first.status,200);
+  assert.equal(first.data.status,"queued");
+  assert.equal(first.data.currentStep,1);
+  assert.equal(first.data.done,false);
+  assert.equal(first.data.checkpoint.state.sources.length,2);
+  assert.equal(taskStore.get(id).lease_token,null);
+  const duplicate=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
+  assert.equal(duplicate.status,409);
+  assert.equal(providerCalls,1,"a retry with the stale version must not execute or charge a second step");
+  const second=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:first.data.version}});
+  assert.equal(second.status,200);
+  assert.equal(second.data.status,"completed");
+  assert.equal(second.data.currentStep,2);
+  assert.equal(second.data.done,true);
+  assert.equal(providerCalls,2);
+  assert.equal(requestedPayloads[0].generationConfig.responseMimeType,"application/json");
+  assert.match(requestedPayloads[1].contents[0].parts[0].text,/previousCheckpoint/);
+  assert.equal(usageStore.get(usageKey(env.ADMIN_USERNAME,"chat",second.data.quota.day)).used,2);
+});
+
+test("task step limit can be safely extended after the runner pauses at its cap", async () => {
+  let providerCalls=0;
+  const {worker}=createWorker(async ()=>{
+    providerCalls++;
+    const result=providerCalls===1
+      ? {summary:"İlk adım kaydedildi.",checkpoint:{progress:"ilk"},done:false}
+      : {summary:"İkinci adım tamamlandı.",checkpoint:{progress:"bitti"},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]},finishReason:"STOP"}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Adım sınırı",goal:"İki adımda tamamla.",maxSteps:1}});
+  const id=created.data.task.id;
+  const first=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
+  assert.equal(first.status,200);
+  assert.equal(first.data.status,"paused");
+  const extended=await call(worker,"/api/tasks/"+id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:first.data.version,status:"running",currentStep:1,maxSteps:2,checkpoint:first.data.checkpoint}});
+  assert.equal(extended.status,200);
+  const second=await call(worker,"/api/tasks/"+id+"/advance",{token,method:"POST",body:{expectedVersion:extended.data.version}});
+  assert.equal(second.status,200);
+  assert.equal(second.data.status,"completed");
+  assert.equal(second.data.currentStep,2);
+  assert.equal(providerCalls,2);
+});
+
+test("task executor refuses an active lease without calling the provider or consuming quota", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,usageStore}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Kilit testi",goal:"Bir görevi yürüt."}});
+  const row=taskStore.get(created.data.task.id);
+  row.status="running";row.lease_token="active-worker";row.lease_until=Date.now()+30000;
+  const blocked=await call(worker,"/api/tasks/"+row.id+"/advance",{token,method:"POST",body:{expectedVersion:created.data.task.version}});
+  assert.equal(blocked.status,409);
+  assert.equal(blocked.data.busy,true);
+  assert.equal(providerCalls,0);
+  assert.equal(usageStore.size,0);
 });
 
 test("CORS preflight allows MinaData PUT with authorization", async () => {
