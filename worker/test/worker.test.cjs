@@ -1147,6 +1147,15 @@ test("Mina sidebar has no duplicate settings button or secondary page navigation
 });
 
  
+test("OpenAI and Anthropic receive the complete system instruction including durable memory policy", () => {
+  const openAiHelper = workerSource.slice(workerSource.indexOf("async function callOpenAI"), workerSource.indexOf("async function callAnthropic"));
+  const anthropicHelper = workerSource.slice(workerSource.indexOf("async function callAnthropic"), workerSource.indexOf("const AUTH_TOKEN_TTL_SECONDS"));
+  assert.match(openAiHelper, /payload\.systemInstruction\?\.parts\?\.map/);
+  assert.match(openAiHelper, /content:systemInstruction/);
+  assert.match(anthropicHelper, /payload\.systemInstruction\?\.parts\?\.map/);
+  assert.match(anthropicHelper, /system:systemInstruction/);
+});
+
 test("Mina persona rules prohibit submissive language and fabricated system status", () => {
   assert.match(workerSource, /kendi tutarlı değerlerini, sınırlarını/);
   assert.match(workerSource, /emrindeyim.*ne emredersin.*ifadeler kullanma/);
