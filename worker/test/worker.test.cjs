@@ -52,6 +52,7 @@ function createWorker(fetchOverride) {
   const disciplineStore = { row: null, events: [] };
   const usageStore = new Map();
   const loginAttempts = new Map();
+  const adminSessions = new Map();
   const r2Objects = new Map();
   const mockR2 = {
     async put(key,value,options={}) {
@@ -90,16 +91,25 @@ function createWorker(fetchOverride) {
               }
               if (sql.startsWith("SELECT used FROM mina_daily_usage") && sql.includes("'file_bytes'")) return usageStore.get(usageKey(values[0],"file_bytes",values[1]))||null;
               if (sql.startsWith("SELECT used FROM mina_daily_usage")) return usageStore.get(usageKey(values[0],values[1],values[2]))||null;
+              if (sql.includes("mina_admin_sessions")) { const row=adminSessions.get(values[0]); return row && row.revoked_at===null && row.expires_at>values[1] ? {jti:values[0]} : null; }
               if (sql.includes("mina_admin_login_attempts")) return loginAttempts.get(values[0]) || null;
               return sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
             },
             all: async () => ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("INSERT INTO mina_admin_login_attempts")) {
+              if (sql.startsWith("INSERT INTO mina_admin_sessions")) {
+                adminSessions.set(values[0], { expires_at: values[1], revoked_at: null, created_at: values[2] });
+              } else if (sql.startsWith("DELETE FROM mina_admin_sessions WHERE expires_at")) {
+                for (const [key,row] of adminSessions) if(row.expires_at<=values[0]) adminSessions.delete(key);
+              } else if (sql.startsWith("DELETE FROM mina_admin_sessions")) {
+                adminSessions.delete(values[0]);
+              } else if (sql.startsWith("INSERT INTO mina_admin_login_attempts")) {
                 const [ipHash, now] = values;
                 const current = loginAttempts.get(ipHash);
                 const expired = !current || now - current.window_started_at >= 900;
                 loginAttempts.set(ipHash, { window_started_at: expired ? now : current.window_started_at, attempts: expired ? 1 : current.attempts + 1 });
+              } else if (sql.startsWith("DELETE FROM mina_admin_login_attempts WHERE updated_at")) {
+                for (const [key,row] of loginAttempts) if(row.updated_at<values[0]) loginAttempts.delete(key);
               } else if (sql.startsWith("DELETE FROM mina_admin_login_attempts")) {
                 loginAttempts.delete(values[0]);
               } else if (sql.startsWith("UPDATE mina_daily_usage") && sql.includes("used - ?")) {
@@ -140,11 +150,9 @@ function createWorker(fetchOverride) {
   const worker = new Function("minaTraining", "fetch", workerSource)(training, mockFetch);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
-    const pathname = new URL(request.url).pathname;
-    const needsDisciplineDb = pathname === "/api/auth/login" || pathname === "/api/files" || pathname === "/api/chat" || pathname === "/api/image" || pathname === "/api/usage" || pathname === "/api/live-minute" || pathname === "/api/live-token" || pathname === "/api/workspace" || pathname === "/api/preferences" || pathname === "/api/discipline/voice-check" || pathname === "/api/discipline/appeal" || pathname.startsWith("/api/admin/discipline");
-    return originalFetch(request, { ...(needsDisciplineDb ? { MINA_DB: mockDb } : {}), MINA_FILES: mockR2, ...bindings });
+    return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects };
+  return { worker, requestedModels, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -177,6 +185,33 @@ test("CORS preflight allows MinaData PUT with authorization", async () => {
   assert.match(response.headers.get("Access-Control-Allow-Headers") || "", /Authorization/i);
 });
 
+test("scheduled cleanup removes expired admin sessions and old login attempts", async () => {
+  const { worker, mockDb, adminSessions, loginAttempts } = createWorker();
+  const now = Math.floor(Date.now() / 1000);
+  adminSessions.set("expired-session", { expires_at: now - 1, revoked_at: null, created_at: now - 100 });
+  adminSessions.set("active-session", { expires_at: now + 3600, revoked_at: null, created_at: now });
+  loginAttempts.set("old-ip", { window_started_at: now - 90000, attempts: 3, updated_at: now - 90000 });
+  loginAttempts.set("recent-ip", { window_started_at: now - 60, attempts: 2, updated_at: now - 60 });
+  await worker.scheduled({ cron: "*/15 * * * *" }, { MINA_DB: mockDb, ADMIN_USERNAME: "Argion" });
+  assert.equal(adminSessions.has("expired-session"), false);
+  assert.equal(adminSessions.has("active-session"), true);
+  assert.equal(loginAttempts.has("old-ip"), false);
+  assert.equal(loginAttempts.has("recent-ip"), true);
+});
+
+test("admin logout revokes the server-side session immediately", async () => {
+  const { worker, mockDb } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  assert.equal(login.status, 200);
+  const before = await call(worker, "/api/auth/me", { token: login.data.token });
+  assert.equal(before.status, 200);
+  const logout = await call(worker, "/api/auth/logout", { method: "POST", token: login.data.token });
+  assert.equal(logout.status, 200);
+  assert.equal(logout.data.loggedOut, true);
+  const after = await call(worker, "/api/auth/me", { token: login.data.token });
+  assert.equal(after.status, 401, "revoked token must stop authorizing protected routes");
+});
+ 
 test("health endpoint is public and reports service status", async () => {
   const { worker } = createWorker();
   const result = await call(worker, "/api/health");
@@ -271,7 +306,7 @@ test("MinaData rejects oversized memory and reports missing D1 configuration", a
     method: "POST",
     body: { username: "Argion", password: env.ADMIN_PASSWORD }
   });
-  const missing = await call(worker, "/api/memory", { token: login.data.token });
+  const missing = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: null } });
   assert.equal(missing.status, 503);
   const oversized = await call(worker, "/api/memory", {
     method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "x".repeat(2001) }
