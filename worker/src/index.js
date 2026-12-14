@@ -485,7 +485,7 @@ export default {
       return json({tasks:(rows.results||[]).map(row=>({id:row.id,title:row.title,goal:row.goal,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),summary:row.summary??null,version:Number(row.version),createdAt:Number(row.created_at),updatedAt:Number(row.updated_at),expiresAt:row.expires_at===null?null:Number(row.expires_at)}))},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Görev listesi okunamadı."},503,cors);}
   }
-  const taskMatch=url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})(?:\/(checkpoint))?$/i);
+  const taskMatch=url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})(?:\/(checkpoint|advance))?$/i);
   if(taskMatch&&taskMatch[2]==="advance"&&request.method==="POST"){
     if(!env.GEMINI_API_KEY)return json({error:"Görev yürütme için Gemini sağlayıcısı yapılandırılmamış."},503,cors);
     try{
