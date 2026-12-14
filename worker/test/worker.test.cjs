@@ -121,6 +121,10 @@ function createWorker(fetchOverride) {
             run: async () => {
               if (sql.startsWith("INSERT INTO mina_admin_sessions")) {
                 adminSessions.set(values[0], { expires_at: values[1], revoked_at: null, created_at: values[2] });
+              } else if (sql.startsWith("DELETE FROM mina_usage_refunds")) {
+                let changes=0;
+                for (const [key,row] of usageRefunds) if(row.created_at<values[0]&&row.state==="completed") { usageRefunds.delete(key); changes++; }
+                return { success: true, meta: { changes } };
               } else if (sql.startsWith("DELETE FROM mina_daily_usage WHERE usage_day <")) {
                 let changes=0;
                 for (const [key] of usageStore) if(key.split("|")[2]<values[0]) { usageStore.delete(key); changes++; }
@@ -202,7 +206,7 @@ function createWorker(fetchOverride) {
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -249,15 +253,22 @@ test("scheduled cleanup removes expired admin sessions and old login attempts", 
   assert.equal(loginAttempts.has("recent-ip"), true);
 });
 
-test("scheduled cleanup expires daily usage rows older than 90 days and preserves recent rows", async () => {
-  const { worker, mockDb, usageStore, usageKey } = createWorker();
-  const oldDay = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const recentDay = new Date().toISOString().slice(0, 10);
-  usageStore.set(usageKey("Argion", "chat", oldDay), { used: 4, updated_at: Date.now() });
-  usageStore.set(usageKey("Argion", "file_bytes", recentDay), { used: 1024, updated_at: Date.now() });
+test("scheduled cleanup expires daily usage and completed refund ledger rows older than 90 days", async () => {
+  const { worker, mockDb, usageStore, usageRefunds, usageKey } = createWorker();
+  const now=Date.now();
+  const oldDay = new Date(now - 100 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const recentDay = new Date(now).toISOString().slice(0, 10);
+  usageStore.set(usageKey("Argion", "chat", oldDay), { used: 4, updated_at: now });
+  usageStore.set(usageKey("Argion", "file_bytes", recentDay), { used: 1024, updated_at: now });
+  usageRefunds.set("old-completed",{state:"completed",created_at:now-100*24*60*60*1000});
+  usageRefunds.set("recent-completed",{state:"completed",created_at:now});
+  usageRefunds.set("old-pending",{state:"pending",created_at:now-100*24*60*60*1000});
   await worker.scheduled({}, { MINA_DB: mockDb, ADMIN_USERNAME: "Argion" });
   assert.equal(usageStore.has(usageKey("Argion", "chat", oldDay)), false);
   assert.equal(usageStore.has(usageKey("Argion", "file_bytes", recentDay)), true);
+  assert.equal(usageRefunds.has("old-completed"),false);
+  assert.equal(usageRefunds.has("recent-completed"),true);
+  assert.equal(usageRefunds.has("old-pending"),true);
 });
 
 test("admin UI logout calls the server revocation endpoint before clearing its token", () => {

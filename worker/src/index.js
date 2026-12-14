@@ -374,10 +374,18 @@ async function cleanupExpiredAdminSecurityRecords(db,now=Math.floor(Date.now()/1
  return {sessions:Number(sessions.meta?.changes??sessions.changes??0),loginAttempts:Number(attempts.meta?.changes??attempts.changes??0)};
 }
 async function cleanupExpiredDailyUsage(db,now=Date.now()) {
- if(!db)return {usageRows:0};
+ if(!db)return {usageRows:0,refundRows:0};
+ await ensureUsageSchema(db);
  const cutoffDay=istanbulUsageDay(now-90*24*60*60*1000);
- const result=await db.prepare("DELETE FROM mina_daily_usage WHERE usage_day < ?").bind(cutoffDay).run();
- return {usageRows:Number(result.meta?.changes??result.changes??0)};
+ const cutoffTimestamp=now-90*24*60*60*1000;
+ const [usageResult,refundResult]=await Promise.all([
+   db.prepare("DELETE FROM mina_daily_usage WHERE usage_day < ?").bind(cutoffDay).run(),
+   db.prepare("DELETE FROM mina_usage_refunds WHERE created_at < ? AND state = 'completed'").bind(cutoffTimestamp).run()
+ ]);
+ return {
+   usageRows:Number(usageResult.meta?.changes??usageResult.changes??0),
+   refundRows:Number(refundResult.meta?.changes??refundResult.changes??0)
+ };
 }
 export default {
  async scheduled(controller,env){ try {
