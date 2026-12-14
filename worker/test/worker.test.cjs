@@ -171,7 +171,7 @@ function createWorker(fetchOverride) {
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -299,6 +299,17 @@ test("workspace data is private, versioned, and rejects stale device writes", as
   assert.equal(stale.data.conflict, true);
   const invalid = await call(worker, "/api/workspace", { method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { version: 1, data: { ...data, libraryItems: [{ id: "x", name: "large.txt", content: "x".repeat(500001) }] } } });
   assert.equal(invalid.status, 400);
+});
+
+test("workspace GET refuses corrupt stored JSON without replacing the existing record", async () => {
+  const { worker, mockDb, workspaceStore } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const original = { data_json: "{broken-json", version: 7, updated_at: 123 };
+  workspaceStore.row = { ...original };
+  const result = await call(worker, "/api/workspace", { token: login.data.token, env: { MINA_DB: mockDb } });
+  assert.equal(result.status, 503);
+  assert.match(result.data.error, /mevcut veriler korunuyor/);
+  assert.deepEqual(workspaceStore.row, original, "corrupt workspace must never be silently converted to empty data");
 });
 
 test("workspace API enforces payload size and D1 configuration", async () => {
