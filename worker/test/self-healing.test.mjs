@@ -205,3 +205,22 @@ test("self-healing patch dispatch claims an approved proposal atomically before 
   assert.match(worker, /UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = \? AND status = 'patch_queued'/);
   assert.match(worker, /Bu önerinin patch süreci başka bir istek tarafından başlatıldı/);
 });
+
+
+test("self-healing runner dispatch timeout fails closed instead of allowing a duplicate retry", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const dispatchStart = worker.indexOf("let dispatchResponse;");
+  const rejectedStart = worker.indexOf("if (!dispatchResponse.ok)", dispatchStart);
+  const successStart = worker.indexOf("SET status = 'runner_dispatched'", rejectedStart);
+  assert.ok(dispatchStart >= 0 && rejectedStart > dispatchStart && successStart > rejectedStart);
+  const ambiguous = worker.slice(dispatchStart, rejectedStart);
+  const rejected = worker.slice(rejectedStart, successStart);
+  assert.match(ambiguous, /catch \{/);
+  assert.match(ambiguous, /SET status = 'dispatch_unknown'/);
+  assert.match(ambiguous, /dispatchStatus: "unknown"/);
+  assert.doesNotMatch(ambiguous, /SET status = 'approved_for_manual_test'/);
+  assert.match(rejected, /SET status = 'dispatch_failed'/);
+  assert.match(rejected, /SET status = 'approved_for_manual_test'/);
+  assert.match(rejected, /dispatchStatus: "rejected"/);
+});

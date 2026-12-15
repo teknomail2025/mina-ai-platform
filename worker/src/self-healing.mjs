@@ -315,16 +315,22 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run();
         throw error;
       }
-      const dispatchResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/dispatches", {
-        method: "POST",
-        headers: { "Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
-        body: JSON.stringify({ ref: "main", inputs: { proposal_id: proposalId, base_sha: baseSha, patch: generated.patch, approval_issued_at: approvalIssuedAt, approval_signature: approvalSignature } }),
-        signal: AbortSignal.timeout(15000)
-      }).catch(() => null);
-      if (!dispatchResponse || !dispatchResponse.ok) {
+      let dispatchResponse;
+      try {
+        dispatchResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/dispatches", {
+          method: "POST",
+          headers: { "Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+          body: JSON.stringify({ ref: "main", inputs: { proposal_id: proposalId, base_sha: baseSha, patch: generated.patch, approval_issued_at: approvalIssuedAt, approval_signature: approvalSignature } }),
+          signal: AbortSignal.timeout(15000)
+        });
+      } catch {
+        await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_unknown' WHERE id = ?").bind(patchId).run();
+        return json({ error: "GitHub test isteğinin sonucu doğrulanamadı. Yinelenen işlem riskini önlemek için otomatik yeniden deneme durduruldu; yönetici incelemesi gerekiyor.", patchGenerated: true, runnerDispatched: false, dispatchStatus: "unknown" }, 202, { ...cors, "Cache-Control": "no-store" });
+      }
+      if (!dispatchResponse.ok) {
         await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_failed' WHERE id = ?").bind(patchId).run();
         await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run();
-        return json({ error: "Patch güvenli biçimde üretildi ancak izole GitHub test süreci başlatılamadı. GitHub Actions yetkisini kontrol et.", patchGenerated: true, runnerDispatched: false }, 502, cors);
+        return json({ error: "Patch güvenli biçimde üretildi ancak GitHub test süreci isteği reddetti. Yetkileri kontrol edip yeniden deneyebilirsin.", patchGenerated: true, runnerDispatched: false, dispatchStatus: "rejected" }, 502, cors);
       }
       await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'runner_dispatched' WHERE id = ?").bind(patchId).run();
       return json({ patchGenerated: true, runnerDispatched: true, patchId, files: generated.files, explanation: generated.explanation, applied: false, deployed: false, message: "Düzeltme izole test sürecine gönderildi. Kod canlı sisteme uygulanmadı." }, 202, { ...cors, "Cache-Control": "no-store" });
