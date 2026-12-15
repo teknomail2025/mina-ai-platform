@@ -4,6 +4,7 @@ compatibility_date = "2026-10-01"
 preview_urls = true
 
 [vars]
+DEPLOYMENT_ENV = "production"
 ALLOWED_ORIGINS = "https://teknomail2025.github.io"
 ALLOW_LOCAL_ORIGINS = "false"
 GEMINI_MODEL = "gemini-3.8-flash"
@@ -24,6 +25,7 @@ crons = ["* * * * *"]
 [previews]
 
 [previews.vars]
+DEPLOYMENT_ENV = "preview"
 ALLOWED_ORIGINS = "https://teknomail2025.github.io,http://localhost:8000,http://127.0.0.1:8000"
 ALLOW_LOCAL_ORIGINS = "true"
 GEMINI_MODEL = "gemini-3.8-flash"

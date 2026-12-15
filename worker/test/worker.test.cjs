@@ -1962,8 +1962,75 @@ test("local development origins are denied unless explicitly enabled", async () 
   const denied = await worker.fetch(localRequest, env);
   assert.notEqual(denied.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
 
-  const enabled = await worker.fetch(localRequest, { ...env, ALLOW_LOCAL_ORIGINS: "true" });
+  const enabled = await worker.fetch(localRequest, { ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true" });
   assert.equal(enabled.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+});
+
+
+test("production environment can never enable localhost CORS, even if the local flag is misconfigured", async () => {
+  const { worker } = createWorker();
+  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
+    headers: { Origin: "http://localhost:8000" }
+  });
+  const response = await worker.fetch(localRequest, {
+    ...env,
+    DEPLOYMENT_ENV: "production",
+    ALLOW_LOCAL_ORIGINS: "true",
+    ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000"
+  });
+  assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+});
+
+test("unknown or missing deployment environment fails closed for localhost CORS", async () => {
+  const { worker } = createWorker();
+  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
+    headers: { Origin: "http://localhost:8000" }
+  });
+  for (const deploymentEnv of [undefined, "staging", "Production"]) {
+    const vars = {
+      ...env,
+      ALLOW_LOCAL_ORIGINS: "true",
+      ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000"
+    };
+    if (deploymentEnv === undefined) delete vars.DEPLOYMENT_ENV;
+    else vars.DEPLOYMENT_ENV = deploymentEnv;
+    const response = await worker.fetch(localRequest, vars);
+    assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+  }
+});
+
+test("preview and development localhost access remains explicitly opt-in", async () => {
+  const { worker } = createWorker();
+  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
+    headers: { Origin: "http://localhost:8000" }
+  });
+  const preview = await worker.fetch(localRequest, {
+    ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "preview", ALLOW_LOCAL_ORIGINS: "true"
+  });
+  assert.equal(preview.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+  const development = await worker.fetch(localRequest, {
+    ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true"
+  });
+  assert.equal(development.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+});
+
+test("Worker configs isolate production resources from preview resources", () => {
+  const developmentConfig = fs.readFileSync(path.join(workerDir, "wrangler.toml"), "utf8");
+  const productionConfig = fs.readFileSync(path.join(workerDir, "wrangler.production.toml"), "utf8");
+  assert.match(developmentConfig, /^DEPLOYMENT_ENV = "development"$/m);
+  assert.match(developmentConfig, /^DEPLOYMENT_ENV = "preview"$/m);
+  assert.match(developmentConfig, /^database_name = "mina-ai-db-preview"$/m);
+  assert.match(developmentConfig, /^bucket_name = "mina-temporary-files-preview"$/m);
+  assert.match(productionConfig, /^DEPLOYMENT_ENV = "production"$/m);
+  assert.match(productionConfig, /^DEPLOYMENT_ENV = "preview"$/m);
+  assert.match(productionConfig, /^database_name = "mina-ai-db"$/m);
+  assert.match(productionConfig, /^database_name = "mina-ai-db-preview"$/m);
+  assert.match(productionConfig, /^bucket_name = "mina-temporary-files"$/m);
+  assert.match(productionConfig, /^bucket_name = "mina-temporary-files-preview"$/m);
+  const productionVars = productionConfig.split("[[d1_databases]]")[0];
+  assert.match(productionVars, /^ALLOWED_ORIGINS = "https:\/\/teknomail2025\.github\.io"$/m);
+  assert.match(productionVars, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
+  assert.doesNotMatch(productionVars, /localhost|127[.]0[.]0[.]1/);
 });
 
 

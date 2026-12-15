@@ -5,7 +5,7 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 ## Şu anda bulunan özellikler
 
 - Türkçe sohbet ve tarayıcıda yerel sohbet geçmişi; sohbet silme, mesaj düzenleme/silme, dışa aktarma ve sabitleme.
-- Göreve göre otomatik model yönlendirmesi: günlük sohbetlerde Gemini 3.8 Flash; kodlama ve karmaşık analizlerde Gemini 3.1 Pro Preview. Pro isteği kota veya geçici servis hatası alırsa Flash ile yeniden denenir.
+- Göreve göre otomatik model yönlendirmesi: mevcut Worker yapılandırmasında sohbet ve karmaşık görevler Gemini 3.8 Flash kullanır; gerektiğinde daha hafif yedek modellere geçiş uygulanabilir. Ayrı bir Gemini Pro modelinin etkin olduğu iddia edilmez.
 - JPG, PNG ve WEBP görsel yükleme ve Gemini ile görsel anlama (en fazla 8 MB).
 - Nano Banana 2.1 ile görsel üretimi.
 - Araştırma niyeti algılandığında Gemini Google Search grounding ile web araştırması ve kaynak bağlantıları.
@@ -55,9 +55,9 @@ Anahtarları HTML/JS dosyalarına, GitHub deposuna veya tarayıcı localStorage 
 
 ### GitHub Pages
 
-Depoda **Settings → Pages → Build and deployment → Source** alanında GitHub Actions seçili olmalıdır. `main` dalına gönderilen değişiklikler `.github/workflows/pages.yml` ile doğrulanır ve yayınlanır.
+Depoda **Settings → Pages → Build and deployment → Source** alanında GitHub Actions seçili olmalıdır. `.github/workflows/pages.yml` yalnızca `workflow_dispatch` ile elle başlatılır; `main` dalına push tek başına GitHub Pages dağıtımı başlatmaz.
 
-İş akışı JavaScript sözdizimini kontrol eder, Worker için otomatik testleri çalıştırır ve statik siteyi yayınlar. Bu testler sağlayıcıya gerçek API isteği göndermez; Gemini, mikrofon ve canlı Worker davranışının uçtan uca canlı testi yerine geçmez.
+İş akışı JavaScript sözdizimini kontrol eder, Worker regresyon testlerini ve yerel Wrangler Worker başlangıç/oturum/D1 kontrollerini, ayrıca tarayıcı dil testlerini çalıştırır; başarılı doğrulamanın ardından statik siteyi yayınlar. Sağlayıcıya gerçek API isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 
 ### Cloudflare Worker
 
@@ -72,7 +72,15 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - Üretim Worker `mina-ai-api`, `worker/wrangler.production.toml` içindeki `MINA_DB` binding'i ile `mina-ai-db` veritabanına bağlanır. Cloudflare Preview Worker `mina-ai-platform`, `worker/wrangler.toml` içinden yalnızca `mina-ai-db-preview` ve `mina-temporary-files-preview` kaynaklarını kullanır.
 - MinaData yönetici hafızası, tema/dil tercihleri ve iletişim disiplini kayıtları D1 üzerinde tutulur. İlgili tablolar Worker tarafından ilk kullanımda `CREATE TABLE IF NOT EXISTS` ile güvenli biçimde hazırlanır.
 - Sohbet geçmişi, projeler, zamanlayıcılar ve kitaplık bu sürümde tarayıcı depolamasında kalır; bunlar henüz cihazlar arasında eşitlenmez.
-- `0001_auth_and_user_data.sql` çok kullanıcılı hesap mimarisi için eski şema taslağıdır; mevcut tek yönetici oturum akışının parçası değildir. `0002` ve `0003` migration dosyaları hafıza ve disiplin tablolarının şemasını ayrıca belgeler.
+- `0001_auth_and_user_data.sql` çok kullanıcılı hesap mimarisi için eski şema taslağıdır; mevcut tek yönetici oturum akışının parçası değildir. `0002`–`0009` migration dosyaları hafıza, disiplin, oturum, tercihler, kullanım kotası ve arka plan görevleri için şema değişikliklerini belgeler.
+
+### Üretim ve geliştirme ortamı ayrımı
+
+- Worker yapılandırmaları `DEPLOYMENT_ENV` ile `development`, `preview` ve `production` ortamlarını açıkça ayırır.
+- Üretim ortamında localhost CORS erişimi, `ALLOW_LOCAL_ORIGINS=true` yanlışlıkla ayarlansa bile Worker tarafından reddedilir.
+- Preview D1/R2 bağlantıları yalnızca preview kaynaklarını kullanır; üretim D1/R2 kaynakları yalnızca üretim yapılandırmasının ana binding'lerinde tanımlıdır.
+- Geliştirme ve preview ortamlarında localhost erişimi ayrıca `ALLOW_LOCAL_ORIGINS=true` ile açıkça etkinleştirilmelidir.
+- Üretim dağıtımı manuel iş akışıdır; `main` dalına push tek başına Worker üretim dağıtımı başlatmaz.
 
 ## Güvenlik ve sınırlar
 
