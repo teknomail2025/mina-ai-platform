@@ -89,7 +89,11 @@ test("isolated repair workflow tests without secrets and creates only a review p
   assert.match(workflow, /validate-and-test:[\s\S]*?permissions:\s*contents: read/);
   assert.match(workflow, /create-review-pull-request:[\s\S]*?permissions:\s*contents: write\s*pull-requests: write/);
   assert.ok(workflow.includes("node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)"));
-  assert.match(workflow, /wrangler@4 deploy --dry-run/);
+  assert.match(workflow, /wrangler@4\\.167\\.0 deploy --dry-run/);
+  const actionRefs = [...workflow.matchAll(/^\\s+uses:\\s+([^\\s]+)$/gm)].map(match => match[1]);
+  assert.ok(actionRefs.length >= 4, "all external actions must be enumerated");
+  for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "external action must use an immutable 40-character commit SHA: " + ref);
+
   assert.match(workflow, /--base main/);
   assert.doesNotMatch(workflow, /wrangler@4 deploy --config/);
   assert.ok(workflow.includes("APPROVAL_SECRET: " + "$" + "{{ secrets.MINA_SELF_HEALING_APPROVAL_SECRET }}"));
