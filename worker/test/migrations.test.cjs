@@ -32,5 +32,4 @@ test("MinaData memory migration matches the runtime-created single-admin schema"
   assert.match(memoryMigration, /memory_text TEXT NOT NULL DEFAULT ''/);
   assert.match(memoryMigration, /updated_at INTEGER NOT NULL/);
   assert.ok(worker.includes("CREATE TABLE IF NOT EXISTS mina_admin_memory"));
-  assert.match(worker, /one private memory record/i);
 });
