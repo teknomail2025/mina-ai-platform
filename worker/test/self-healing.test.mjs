@@ -90,7 +90,7 @@ test("isolated repair workflow tests without secrets and creates only a review p
   assert.match(workflow, /create-review-pull-request:[\s\S]*?permissions:\s*contents: write\s*pull-requests: write/);
   assert.ok(workflow.includes("node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)"));
   assert.match(workflow, /wrangler@4\.167\.0 deploy --dry-run/);
-  const actionRefs = [...workflow.matchAll(/^\\s+uses:\\s+([^\\s]+)$/gm)].map(match => match[1]);
+  const actionRefs = [...workflow.matchAll(/^\s+uses:\s+([^\s]+)$/gm)].map(match => match[1]);
   assert.ok(actionRefs.length >= 4, "all external actions must be enumerated");
   for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "external action must use an immutable 40-character commit SHA: " + ref);
 
