@@ -509,10 +509,10 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       }
       let dispatchResponse;
       try {
-        dispatchResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/dispatches", {
+        dispatchResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/dispatches", {
           method: "POST",
           headers: { "Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
-          body: JSON.stringify({ ref: "main", inputs: { proposal_id: proposalId, base_sha: baseSha, patch: generated.patch, approval_issued_at: approvalIssuedAt, approval_signature: approvalSignature } }),
+          body: JSON.stringify({ event_type: "mina-self-healing-repair", client_payload: { proposal_id: proposalId, base_sha: baseSha, patch: generated.patch, approval_issued_at: approvalIssuedAt, approval_signature: approvalSignature } }),
           signal: AbortSignal.timeout(15000)
         });
       } catch {
