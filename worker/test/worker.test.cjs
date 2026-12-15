@@ -263,7 +263,7 @@ function createWorker(fetchOverride) {
                 }
                 return { success: true, meta: { changes: 0 } };
               } else if (sql.startsWith("UPDATE mina_admin_memory")) {
-                const matches = memoryStore.row && (sql.includes("updated_at = ?") ? memoryStore.row.updated_at === values[2] : memoryStore.row.memory_text === values[2]);
+                const matches = memoryStore.row && (sql.includes("WHERE id = 1 AND updated_at = ?") ? memoryStore.row.updated_at === values[2] : memoryStore.row.memory_text === values[2]);
                 if (matches) {
                   memoryStore.row = { memory_text: values[0], updated_at: values[1] };
                   return { success: true, meta: { changes: 1 } };
