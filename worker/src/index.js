@@ -520,7 +520,7 @@ async function handleTaskAdvance(request,env,cors,taskId){
           const completed=stepResult.done===true;
           const nextStatus=completed?"completed":nextStep>=Number(locked.max_steps)?"paused":"queued";
           const updatedAt=Date.now(),expiresAt=completed?updatedAt+90*24*60*60*1000:null;
-          const saved=await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,current_step=?,checkpoint_json=?,summary=?,version=version+1,updated_at=?,expires_at=?,lease_token=NULL,lease_until=NULL WHERE id=? AND owner_id=? AND lease_token=? AND version=? RETURNING version").bind(nextStatus,nextStep,checkpointJson,stepResult.summary.trim(),updatedAt,expiresAt,taskId,ownerId,leaseToken,Number(locked.version)).first();
+          const saved=await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,current_step=?,checkpoint_json=?,summary=?,attempt_count=0,next_attempt_at=0,last_error=NULL,version=version+1,updated_at=?,expires_at=?,lease_token=NULL,lease_until=NULL WHERE id=? AND owner_id=? AND lease_token=? AND version=? RETURNING version").bind(nextStatus,nextStep,checkpointJson,stepResult.summary.trim(),updatedAt,expiresAt,taskId,ownerId,leaseToken,Number(locked.version)).first();
           if(!saved)return json({error:"Görev sonucu kaydedilemedi; görev kilidi değişmiş olabilir.",conflict:true},409,cors);
           return json({advanced:true,taskId,status:nextStatus,currentStep:nextStep,maxSteps:Number(locked.max_steps),done:completed,summary:stepResult.summary.trim(),checkpoint,sources,version:Number(saved.version),quota:{used:reservation.used,limit:reservation.limit,remaining:reservation.remaining,day:reservation.day},model:modelResult.model},200,{...cors,"Cache-Control":"no-store"});
         }catch(error){
