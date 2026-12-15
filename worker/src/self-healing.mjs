@@ -303,9 +303,18 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (!generated) return json({ error: "AI güvenli ve doğrulanabilir bir unified diff üretemedi. Kod değiştirilmedi." }, 422, cors);
       const approvalIssuedAt = String(Date.now());
       const approvalSignature = await createRunnerApprovalSignature({ proposalId, baseSha, patch: generated.patch, issuedAt: approvalIssuedAt, secret: env.SELF_HEALING_APPROVAL_SECRET });
+      const claim = await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'").bind(proposalId).run();
+      if (Number(claim.meta?.changes ?? claim.changes ?? 0) !== 1) {
+        return json({ error: "Bu önerinin patch süreci başka bir istek tarafından başlatıldı. Güncel durumu yeniden yükle." }, 409, cors);
+      }
       const patchId = existingPatch?.id || crypto.randomUUID();
       const now = Date.now();
-      await env.MINA_DB.prepare("INSERT INTO mina_self_healing_patches (id, proposal_id, patch_text, explanation, files_json, status, created_at) VALUES (?, ?, ?, ?, ?, 'generated', ?) ON CONFLICT(proposal_id) DO UPDATE SET patch_text = excluded.patch_text, explanation = excluded.explanation, files_json = excluded.files_json, status = 'generated', created_at = excluded.created_at").bind(patchId, proposalId, generated.patch, generated.explanation, JSON.stringify(generated.files), now).run();
+      try {
+        await env.MINA_DB.prepare("INSERT INTO mina_self_healing_patches (id, proposal_id, patch_text, explanation, files_json, status, created_at) VALUES (?, ?, ?, ?, ?, 'generated', ?) ON CONFLICT(proposal_id) DO UPDATE SET patch_text = excluded.patch_text, explanation = excluded.explanation, files_json = excluded.files_json, status = 'generated', created_at = excluded.created_at").bind(patchId, proposalId, generated.patch, generated.explanation, JSON.stringify(generated.files), now).run();
+      } catch (error) {
+        await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run();
+        throw error;
+      }
       const dispatchResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/dispatches", {
         method: "POST",
         headers: { "Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
@@ -314,10 +323,10 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       }).catch(() => null);
       if (!dispatchResponse || !dispatchResponse.ok) {
         await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_failed' WHERE id = ?").bind(patchId).run();
+        await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run();
         return json({ error: "Patch güvenli biçimde üretildi ancak izole GitHub test süreci başlatılamadı. GitHub Actions yetkisini kontrol et.", patchGenerated: true, runnerDispatched: false }, 502, cors);
       }
       await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'runner_dispatched' WHERE id = ?").bind(patchId).run();
-      await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ?").bind(proposalId).run();
       return json({ patchGenerated: true, runnerDispatched: true, patchId, files: generated.files, explanation: generated.explanation, applied: false, deployed: false, message: "Düzeltme izole test sürecine gönderildi. Kod canlı sisteme uygulanmadı." }, 202, { ...cors, "Cache-Control": "no-store" });
     }
 
