@@ -207,7 +207,7 @@ const JSON_HEADERS = {"Content-Type":"application/json; charset=utf-8"};
 function corsHeaders(request, env) {
   const origin = request.headers.get("Origin") || "";
   const configured = (env.ALLOWED_ORIGINS || "").split(",").map(v=>v.trim()).filter(Boolean);
-  const allowLocalOrigins = env.ALLOW_LOCAL_ORIGINS === "true";
+  const allowLocalOrigins = env.DEPLOYMENT_ENV !== "production" && env.ALLOW_LOCAL_ORIGINS === "true";
   const isLocalOrigin = allowLocalOrigins && (origin === "http://localhost:8000" || origin === "http://127.0.0.1:8000");
   const allowed = configured.includes(origin) || isLocalOrigin;
   return {"Access-Control-Allow-Origin":allowed ? origin : (configured[0] || "null"),"Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization","Access-Control-Max-Age":"86400","Vary":"Origin"};
