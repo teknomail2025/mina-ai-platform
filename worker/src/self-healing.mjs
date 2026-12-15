@@ -226,6 +226,8 @@ async function ensureSelfHealingSchema(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS mina_self_healing_proposals (id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, summary TEXT NOT NULL, root_cause TEXT NOT NULL, risk_level TEXT NOT NULL, steps_json TEXT NOT NULL, files_json TEXT NOT NULL, test_plan TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_review', created_at INTEGER NOT NULL, reviewed_at INTEGER, FOREIGN KEY (incident_id) REFERENCES mina_self_healing_incidents(id))").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_self_healing_proposals_created ON mina_self_healing_proposals(created_at DESC)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS mina_self_healing_patches (id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL UNIQUE, patch_text TEXT NOT NULL, explanation TEXT NOT NULL, files_json TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY (proposal_id) REFERENCES mina_self_healing_proposals(id))").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_self_healing_diagnosis_claims (incident_id TEXT PRIMARY KEY, claim_token TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('running', 'completed')), lease_until INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, FOREIGN KEY (incident_id) REFERENCES mina_self_healing_incidents(id))").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_self_healing_diagnosis_claims_lease ON mina_self_healing_diagnosis_claims(status, lease_until)").run();
 }
 
 async function pruneSelfHealingHistory(db, now = Date.now()) {
@@ -233,6 +235,7 @@ async function pruneSelfHealingHistory(db, now = Date.now()) {
   try {
     await db.prepare("DELETE FROM mina_self_healing_patches WHERE proposal_id IN (SELECT id FROM mina_self_healing_proposals WHERE created_at < ? OR incident_id IN (SELECT id FROM mina_self_healing_incidents WHERE created_at < ?) OR id NOT IN (SELECT id FROM mina_self_healing_proposals ORDER BY created_at DESC LIMIT 500))").bind(cutoff, cutoff).run();
     await db.prepare("DELETE FROM mina_self_healing_proposals WHERE created_at < ? OR incident_id IN (SELECT id FROM mina_self_healing_incidents WHERE created_at < ?) OR id NOT IN (SELECT id FROM mina_self_healing_proposals ORDER BY created_at DESC LIMIT 500)").bind(cutoff, cutoff).run();
+    await db.prepare("DELETE FROM mina_self_healing_diagnosis_claims WHERE incident_id IN (SELECT id FROM mina_self_healing_incidents WHERE created_at < ?) OR incident_id NOT IN (SELECT id FROM mina_self_healing_incidents)").bind(cutoff).run();
     await db.prepare("DELETE FROM mina_self_healing_incidents WHERE created_at < ? OR id NOT IN (SELECT id FROM mina_self_healing_incidents ORDER BY created_at DESC LIMIT 500)").bind(cutoff).run();
   } catch {
     // Retention cleanup must never block incident capture.
@@ -361,6 +364,16 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (existingProposal) {
         return json({ diagnosed: true, alreadyDiagnosed: true, proposal: { id: existingProposal.id, incidentId: existingProposal.incident_id, summary: existingProposal.summary, root_cause: existingProposal.root_cause, risk_level: existingProposal.risk_level, recommended_steps: JSON.parse(existingProposal.steps_json || "[]"), suggested_files: JSON.parse(existingProposal.files_json || "[]"), test_plan: existingProposal.test_plan, status: existingProposal.status, createdAt: Number(existingProposal.created_at) || null, patchGenerated: false, testsExecuted: false, applied: false } }, 200, { ...cors, "Cache-Control": "no-store" });
       }
+      const claimToken = crypto.randomUUID();
+      const claimNow = Date.now();
+      const claimLeaseUntil = claimNow + 2 * 60 * 1000;
+      const claim = await env.MINA_DB.prepare("INSERT INTO mina_self_healing_diagnosis_claims (incident_id, claim_token, status, lease_until, created_at, updated_at) VALUES (?, ?, 'running', ?, ?, ?) ON CONFLICT(incident_id) DO UPDATE SET claim_token = excluded.claim_token, status = 'running', lease_until = excluded.lease_until, updated_at = excluded.updated_at WHERE mina_self_healing_diagnosis_claims.status = 'running' AND mina_self_healing_diagnosis_claims.lease_until < ?")
+        .bind(id, claimToken, claimLeaseUntil, claimNow, claimNow, claimNow).run();
+      if (Number(claim.meta?.changes ?? claim.changes ?? 0) !== 1) {
+        return json({ error: "Bu hata için teşhis zaten devam ediyor veya tamamlandı. Mevcut öneriyi yeniden yükle." }, 409, { ...cors, "Cache-Control": "no-store" });
+      }
+      let diagnosisCompleted = false;
+      try {
       const diagnosticInput = {
         source: incident.source,
         route: incident.route,
@@ -399,7 +412,14 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       await env.MINA_DB.prepare("INSERT INTO mina_self_healing_proposals (id, incident_id, summary, root_cause, risk_level, steps_json, files_json, test_plan, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?)")
         .bind(proposalId, id, diagnosis.summary, diagnosis.root_cause, diagnosis.risk_level, JSON.stringify(diagnosis.recommended_steps), JSON.stringify(diagnosis.suggested_files), diagnosis.test_plan, now).run();
       await env.MINA_DB.prepare("UPDATE mina_self_healing_incidents SET status = 'diagnosed', updated_at = ? WHERE id = ?").bind(now, id).run();
+      await env.MINA_DB.prepare("UPDATE mina_self_healing_diagnosis_claims SET status = 'completed', lease_until = 0, updated_at = ? WHERE incident_id = ? AND claim_token = ? AND status = 'running'").bind(now, id, claimToken).run();
+      diagnosisCompleted = true;
       return json({ diagnosed: true, proposal: { id: proposalId, incidentId: id, ...diagnosis, status: "pending_review", createdAt: now, patchGenerated: false, testsExecuted: false, applied: false } }, 201, { ...cors, "Cache-Control": "no-store" });
+      } finally {
+        if (!diagnosisCompleted) {
+          await env.MINA_DB.prepare("DELETE FROM mina_self_healing_diagnosis_claims WHERE incident_id = ? AND claim_token = ? AND status = 'running'").bind(id, claimToken).run();
+        }
+      }
     }
 
     const patchMatch = path.match(/^\/api\/admin\/self-healing\/proposals\/([0-9a-f-]{36})\/generate-patch$/i);
