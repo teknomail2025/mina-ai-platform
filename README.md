@@ -48,10 +48,10 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 
 ### Kendi kendini onarma güvenlik sınırı
 
-- Kendi kendini onarma özelliği varsayılan olarak kapalıdır. Etkinleştirme için ayrı yapılandırma ve gizli anahtarlar gerekir.
-- Onarım önerisi ve yönetici onayı olmadan patch süreci başlatılmaz. Patch, izin verilen dosya listesi, imzalı ve süreli onay, diff yapısı ve değişiklik sınırları bakımından doğrulanır.
-- Patch yalnızca geçici runner ortamında test edilir. Başarılı test sonucu kodu otomatik olarak ana dala birleştirmez veya üretime dağıtmaz; yalnızca inceleme için Pull Request oluşturulur.
-- Herhangi bir onarımın birleştirilmesi ve üretime alınması ayrı, insan onayı gerektiren işlemlerdir.
+- Kendi kendini onarma kod yolu varsayılan olarak kapalıdır. Ana dalda izole runner iş akışı henüz etkinleştirilmiş değildir; gerekli workflow, yapılandırma ve gizli anahtarlar olmadan patch üretimi başlatılamaz.
+- Runner etkinleştirilmeden önce öneri için yönetici onayı, imzalı ve süreli onay kanıtı, izin verilen dosya listesi, diff doğrulaması ve değişiklik sınırları zorunlu olmalıdır. Runner güvenlik sertleştirmesi ayrı inceleme PR'ında tutulmaktadır.
+- Tasarlanan runner akışı patch'i geçici ortamda test eder ve yalnızca inceleme için Pull Request açar; başarılı test sonucu kodu otomatik olarak ana dala birleştirmez veya üretime dağıtmaz.
+- Runner'ın etkinleştirilmesi, herhangi bir onarımın birleştirilmesi ve üretime alınması ayrı, insan onayı gerektiren işlemlerdir.
 
 ## Cloudflare Worker Secrets
 
