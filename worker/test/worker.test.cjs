@@ -2043,6 +2043,19 @@ test("empty provider responses never expose prompt feedback diagnostics", async 
   assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
   assert.match(result.data.error, /tekrar dene/);
 });
+test("failed provider network requests refund their reserved daily chat quota", async () => {
+  const { worker, usageStore, usageRefunds } = createWorker(async () => { throw new Error("temporary network failure"); });
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/chat", {
+    method: "POST", token: login.data.token,
+    body: { messages: [{ role: "user", content: "Bağlantı hatasında kota iadesini denetle." }] }
+  });
+  assert.equal(result.status, 502);
+  assert.equal([...usageStore.values()].reduce((sum, row) => sum + row.used, 0), 0);
+  assert.equal(usageRefunds.size, 1);
+  assert.equal([...usageRefunds.values()][0].state, "completed");
+});
+
 test("provider network errors never expose runtime exception details", async () => {
   const privateDiagnostic = "INTERNAL_FETCH_SECRET_DIAGNOSTIC";
   const { worker } = createWorker(async () => { throw new Error(privateDiagnostic); });
@@ -2057,6 +2070,26 @@ test("provider network errors never expose runtime exception details", async () 
   });
   assert.equal(result.status, 502);
   assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
+});
+
+test("Gemini retries additional transient gateway and timeout statuses on a different model", async () => {
+  for (const status of [408, 425, 520, 521, 522, 523]) {
+    const requested = [];
+    const { worker, usageStore } = createWorker(async target => {
+      requested.push(target);
+      if (requested.length === 1) return new Response(JSON.stringify({ error: { message: "transient upstream failure" } }), { status });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "Yedek model yanıtı" }] } }] }), { status: 200 });
+    });
+    const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+    const result = await call(worker, "/api/chat", {
+      method: "POST", token: login.data.token,
+      body: { messages: [{ role: "user", content: "Lütfen geçici sağlayıcı hatası için yanıt üret." }] }
+    });
+    assert.equal(result.status, 200, "status " + status + " should use a backup model");
+    assert.equal(result.data.fallback_used, true);
+    assert.equal(requested.length, 2);
+    assert.equal([...usageStore.values()].reduce((sum, row) => sum + row.used, 0), 1, "successful fallback consumes one chat request");
+  }
 });
 
 test("Gemini 503 on ordinary chat switches to a different Flash model", async () => {
