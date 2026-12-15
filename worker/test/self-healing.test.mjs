@@ -483,8 +483,8 @@ test("patch risk assessment rejects empty and context-only hunks", () => {
 });
 
 test("patch risk assessment validates safe unified diff range coordinates", () => {
-  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\\n--- a/worker/src/index.js\\n+++ b/worker/src/index.js\\n";
-  const patch = (hunk, body = "-old\\n+new\\n") => header + hunk + "\\n" + body;
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  const patch = (hunk, body = "-old\n+new\n") => header + hunk + "\n" + body;
   assert.equal(assessPatchRisk(patch("@@ -1 +1 @@"), ["worker/src/index.js"]).allowed, true);
   assert.equal(assessPatchRisk(patch("@@ -0,0 +1 @@"), ["worker/src/index.js"]).allowed, true);
   assert.equal(assessPatchRisk(patch("@@ -1 +0,0 @@"), ["worker/src/index.js"]).allowed, false);
