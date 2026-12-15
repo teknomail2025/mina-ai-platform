@@ -61,7 +61,7 @@ export function assessPatchRisk(patch, files = []) {
       if (current && !finishFile()) return { allowed: false, risk: "blocked", reason: "diff_integrity" };
       const match = line.match(/^diff --git a\/([^ ]+) b\/([^ ]+)$/);
       if (!match || match[1] !== match[2] || !isAllowedDiagnosticPath(match[1]) || seen.includes(match[1])) return { allowed: false, risk: "blocked", reason: "path_mismatch" };
-      current = match[1]; seen.push(current); fileAdded = 0; fileRemoved = 0; hunk = null;
+      current = match[1]; seen.push(current); fileAdded = 0; fileRemoved = 0; hunk = null; previousHunkRanges = null;
       oldHeader = false; newHeader = false; hunkCount = 0; previousHunkLine = false;
       continue;
     }
