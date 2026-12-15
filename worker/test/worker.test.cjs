@@ -93,6 +93,17 @@ function createWorker(fetchOverride) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{status:row.status,version:row.version,lease_token:row.lease_token,lease_until:row.lease_until}:null;
               }
+              if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=?")) {
+                const [updatedAt,id,ownerId,expectedVersion]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!["queued","running"].includes(row.status))return null;
+                Object.assign(row,{status:"paused",lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+                return {id:row.id,title:row.title,current_step:row.current_step,max_steps:row.max_steps,version:row.version};
+              }
+              if (sql.startsWith("SELECT status,version FROM mina_tasks")) {
+                const row=taskStore.get(values[0]);
+                return row&&row.owner_id===values[1]?{status:row.status,version:row.version}:null;
+              }
               if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,expires_at=NULL")) {
                 const [updatedAt,id,ownerId,expectedVersion,now]=values;
                 const row=taskStore.get(id);
@@ -371,6 +382,36 @@ test("chat continue mode resumes an existing task without replanning", async () 
   assert.equal(continued.data.run.done,true);
   assert.equal(continued.data.task.status,"completed");
   assert.equal(taskStore.get(created.data.task.id).status,"completed");
+});
+
+test("chat pause mode invalidates an active lease and preserves the saved checkpoint", async () => {
+  let providerCalls=0;
+  const {worker,taskStore}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Güvenli duraklatma",goal:"Kontrol noktasını koruyarak duraklat.",maxSteps:4}});
+  assert.equal(created.status,201);
+  const row=taskStore.get(created.data.task.id);
+  row.status="running";
+  row.lease_token="active-test-lease";
+  row.lease_until=Date.now()+60000;
+  row.checkpoint_json=JSON.stringify({plan:["İlk adım","İkinci adım"],state:{saved:true}});
+  const paused=await call(worker,"/api/chat",{token,body:{taskMode:"pause",taskId:created.data.task.id,taskExpectedVersion:created.data.task.version,messages:[{role:"user",content:"Bu görevi duraklat."}]}});
+  assert.equal(paused.status,200);
+  assert.equal(paused.data.taskPaused,true);
+  assert.equal(paused.data.task.status,"paused");
+  assert.equal(row.status,"paused");
+  assert.equal(row.lease_token,null);
+  assert.equal(row.lease_until,null);
+  assert.deepEqual(JSON.parse(row.checkpoint_json),{plan:["İlk adım","İkinci adım"],state:{saved:true}});
+  assert.equal(paused.data.task.version,created.data.task.version+1);
+  assert.equal(providerCalls,0,"pausing must not invoke an AI provider");
+  const stale=await call(worker,"/api/chat",{token,body:{taskMode:"pause",taskId:created.data.task.id,taskExpectedVersion:created.data.task.version,messages:[{role:"user",content:"Yeniden duraklat."}]}});
+  assert.equal(stale.status,409);
+  assert.equal(stale.data.conflict,true);
 });
 
 test("chat list mode returns only the owner's recent durable tasks without AI usage", async () => {
