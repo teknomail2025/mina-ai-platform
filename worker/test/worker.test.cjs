@@ -373,6 +373,36 @@ test("chat continue mode resumes an existing task without replanning", async () 
   assert.equal(taskStore.get(created.data.task.id).status,"completed");
 });
 
+test("chat pause mode invalidates an active lease and preserves the saved checkpoint", async () => {
+  let providerCalls=0;
+  const {worker,taskStore}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Güvenli duraklatma",goal:"Kontrol noktasını koruyarak duraklat.",maxSteps:4}});
+  assert.equal(created.status,201);
+  const row=taskStore.get(created.data.task.id);
+  row.status="running";
+  row.lease_token="active-test-lease";
+  row.lease_until=Date.now()+60000;
+  row.checkpoint_json=JSON.stringify({plan:["İlk adım","İkinci adım"],state:{saved:true}});
+  const paused=await call(worker,"/api/chat",{token,body:{taskMode:"pause",taskId:created.data.task.id,taskExpectedVersion:created.data.task.version,messages:[{role:"user",content:"Bu görevi duraklat."}]}});
+  assert.equal(paused.status,200);
+  assert.equal(paused.data.taskPaused,true);
+  assert.equal(paused.data.task.status,"paused");
+  assert.equal(row.status,"paused");
+  assert.equal(row.lease_token,null);
+  assert.equal(row.lease_until,null);
+  assert.deepEqual(JSON.parse(row.checkpoint_json),{plan:["İlk adım","İkinci adım"],state:{saved:true}});
+  assert.equal(paused.data.task.version,created.data.task.version+1);
+  assert.equal(providerCalls,0,"pausing must not invoke an AI provider");
+  const stale=await call(worker,"/api/chat",{token,body:{taskMode:"pause",taskId:created.data.task.id,taskExpectedVersion:created.data.task.version,messages:[{role:"user",content:"Yeniden duraklat."}]}});
+  assert.equal(stale.status,409);
+  assert.equal(stale.data.conflict,true);
+});
+
 test("chat list mode returns only the owner's recent durable tasks without AI usage", async () => {
   let providerCalls=0;
   const {worker,taskStore}=createWorker(async ()=>{
