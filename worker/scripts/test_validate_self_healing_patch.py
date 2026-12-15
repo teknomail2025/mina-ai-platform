@@ -24,20 +24,20 @@ SECRET = "test-only-self-healing-approval-secret-32"
 
 
 class ValidatorTests(unittest.TestCase):
-    def run_validator(self, patch):
-        issued_at = str(int(time.time() * 1000))
+    def run_validator(self, patch, issued_at=None, secret=SECRET, signature=None, base_sha=BASE_SHA):
+        issued_at = issued_at or str(int(time.time() * 1000))
         digest = hashlib.sha256(patch.encode("utf-8")).hexdigest()
-        message = "\n".join((PROPOSAL_ID, BASE_SHA, digest, issued_at)).encode("utf-8")
-        signature = hmac.new(SECRET.encode("utf-8"), message, hashlib.sha256).hexdigest()
+        message = "\n".join((PROPOSAL_ID, base_sha, digest, issued_at)).encode("utf-8")
+        signature = signature or hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
         with tempfile.TemporaryDirectory() as runner_temp:
             env = os.environ.copy()
             env.update({
-                "BASE_SHA": BASE_SHA,
+                "BASE_SHA": base_sha,
                 "PATCH_JSON": json.dumps(patch),
                 "PROPOSAL_ID": PROPOSAL_ID,
                 "APPROVAL_ISSUED_AT": issued_at,
                 "APPROVAL_SIGNATURE": signature,
-                "APPROVAL_SECRET": SECRET,
+                "APPROVAL_SECRET": secret,
                 "RUNNER_TEMP": runner_temp,
             })
             script = Path(__file__).with_name("validate_self_healing_patch.py")
@@ -96,6 +96,25 @@ class ValidatorTests(unittest.TestCase):
         result, artifact_exists = self.run_validator(patch)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(artifact_exists)
+
+    def test_rejects_tampered_approval_signature(self):
+        result, artifact_exists = self.run_validator(VALID_PATCH, signature="0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(artifact_exists)
+
+    def test_rejects_expired_approval_signature(self):
+        expired_at = str(int(time.time() * 1000) - 700000)
+        result, artifact_exists = self.run_validator(VALID_PATCH, issued_at=expired_at)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(artifact_exists)
+
+    def test_rejects_short_approval_secret_and_invalid_base_sha(self):
+        short_secret, secret_artifact = self.run_validator(VALID_PATCH, secret="short")
+        self.assertNotEqual(short_secret.returncode, 0)
+        self.assertFalse(secret_artifact)
+        bad_sha, sha_artifact = self.run_validator(VALID_PATCH, base_sha="not-a-commit")
+        self.assertNotEqual(bad_sha.returncode, 0)
+        self.assertFalse(sha_artifact)
 
     def test_rejects_duplicate_file_entries(self):
         patch = VALID_PATCH + VALID_PATCH
