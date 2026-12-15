@@ -2551,6 +2551,27 @@ test("task routing follows the latest user turn instead of stale earlier coding 
 
 
 
+test("scheduled maintenance continues background execution when R2 cleanup fails", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Bakım hatasına rağmen görev adımı tamamlandı.",checkpoint:{resilient:true},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Bakım izolasyonu",goal:"R2 hatasında görev çalışmaya devam etmeli.",maxSteps:1,executionMode:"background"}});
+  assert.equal(created.status,201);
+  const row=taskStore.get(created.data.task.id);
+  mockR2.list=async()=>{throw new Error("simulated R2 listing failure");};
+  await assert.rejects(
+    ()=>worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2}),
+    /Scheduled maintenance failed: expired stored files/
+  );
+  assert.equal(providerCalls,1,"R2 cleanup failure must not prevent the independent task queue from running");
+  assert.equal(row.status,"completed");
+  assert.equal(row.lease_token,null);
+});
+
 test("manual tasks never run in the background unless explicitly opted in", async () => {
   let providerCalls=0;
   const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
