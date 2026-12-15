@@ -283,7 +283,7 @@ async function callGeminiWithFallback(env, initialModel, payload) {
       responseModel = selectedModel;
       if (response.ok) return { response, model: responseModel };
       // Only transient capacity, rate-limit, and upstream failures should trigger model fallback.
-      if (![429, 500, 502, 503, 504, 524].includes(response.status)) break;
+      if (![408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524].includes(response.status)) break;
     } catch (error) {
       // A network failure or exhausted timeout retry should not prevent trying a backup model.
       lastError = error;
