@@ -39,7 +39,7 @@ test("production deployment and frontend target mina-ai-api with production stor
   assert.match(productionConfig, /^database_name = "mina-ai-db"$/m);
   assert.match(productionConfig, /^database_id = "bdf7737f-b4b2-4158-982b-b7c7483ca702"$/m);
   assert.match(productionConfig, /^bucket_name = "mina-temporary-files"$/m);
-  assert.match(productionConfig, /^crons = \["\\* \\* \\* \\* \\*"\]$/m);
+  assert.match(productionConfig, /^crons = \["\* \* \* \* \*"\]$/m);
   assert.match(productionConfig, /^database_name = "mina-ai-db-preview"$/m);
   assert.match(productionConfig, /^database_id = "a0c9df12-44bc-4e58-866c-25a3651edd66"$/m);
   assert.match(productionConfig, /^bucket_name = "mina-temporary-files-preview"$/m);
