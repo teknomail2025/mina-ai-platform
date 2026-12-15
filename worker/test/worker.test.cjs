@@ -2380,7 +2380,7 @@ test("MinaData rejects secrets and control characters through the manual memory 
   });
   assert.equal(bearer.status, 400);
   const control = await call(worker, "/api/memory", {
-    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Kalıcı not\\u0000bozuk" }
+    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Kalıcı not\u0000bozuk" }
   });
   assert.equal(control.status, 400);
   const safe = await call(worker, "/api/memory", {
@@ -2401,5 +2401,5 @@ test("Mina memory duplicate detection compares complete notes, not substrings", 
     assert.equal(result.data.memory_saved, true);
   }
   const loaded = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
-  assert.match(loaded.data.memory, /^Mina\\\\nMina'nın ana dili Türkçedir\\\\.$/);
+  assert.match(loaded.data.memory, /^Mina\nMina'nın ana dili Türkçedir\.$/);
 });
