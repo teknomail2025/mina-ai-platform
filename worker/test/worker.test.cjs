@@ -1744,6 +1744,18 @@ test("CORS does not authorize an unlisted website origin", async () => {
   assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "https://example.invalid");
 });
 
+test("local development origins are denied unless explicitly enabled", async () => {
+  const { worker } = createWorker();
+  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
+    headers: { Origin: "http://localhost:8000" }
+  });
+  const denied = await worker.fetch(localRequest, env);
+  assert.notEqual(denied.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+
+  const enabled = await worker.fetch(localRequest, { ...env, ALLOW_LOCAL_ORIGINS: "true" });
+  assert.equal(enabled.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+});
+
 
 const frontendSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
 
