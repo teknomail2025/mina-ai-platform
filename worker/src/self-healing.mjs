@@ -44,6 +44,7 @@ export function assessPatchRisk(patch, files = []) {
   let oldHeader = false;
   let newHeader = false;
   let hunkCount = 0;
+  let previousHunkRanges = null;
   const seen = [];
   const finishHunk = () => {
     if (!hunk) return true;
@@ -60,7 +61,7 @@ export function assessPatchRisk(patch, files = []) {
       if (current && !finishFile()) return { allowed: false, risk: "blocked", reason: "diff_integrity" };
       const match = line.match(/^diff --git a\/([^ ]+) b\/([^ ]+)$/);
       if (!match || match[1] !== match[2] || !isAllowedDiagnosticPath(match[1]) || seen.includes(match[1])) return { allowed: false, risk: "blocked", reason: "path_mismatch" };
-      current = match[1]; seen.push(current); fileAdded = 0; fileRemoved = 0; hunk = null;
+      current = match[1]; seen.push(current); fileAdded = 0; fileRemoved = 0; hunk = null; previousHunkRanges = null;
       oldHeader = false; newHeader = false; hunkCount = 0; previousHunkLine = false;
       continue;
     }
@@ -77,6 +78,17 @@ export function assessPatchRisk(patch, files = []) {
         && start >= (count === 0 ? 0 : 1)
         && Number.isSafeInteger(start + count);
       if (!validRange(oldStart, expectedRemoved) || !validRange(newStart, expectedAdded)) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      const followsPrevious = (start, count, previous) => !previous
+        || (start >= previous.start + previous.count
+          && !(previous.count === 0 && start === previous.start));
+      if (!followsPrevious(oldStart, expectedRemoved, previousHunkRanges?.old)
+        || !followsPrevious(newStart, expectedAdded, previousHunkRanges?.new)) {
+        return { allowed: false, risk: "blocked", reason: "hunk_order" };
+      }
+      previousHunkRanges = {
+        old: { start: oldStart, count: expectedRemoved },
+        new: { start: newStart, count: expectedAdded }
+      };
       hunk = { expectedRemoved, expectedAdded, added: 0, removed: 0, context: 0 };
       hunkCount++; previousHunkLine = false;
       continue;
