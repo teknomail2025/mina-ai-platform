@@ -568,6 +568,24 @@
 
   function render() { renderList(); renderMessages(); }
   function addMessage(role, content, metadata = {}) { const c = current(); c.messages.push({role,content,...metadata}); if (role === "user" && c.messages.filter(m=>m.role==="user").length === 1) c.title = content.slice(0,42) || "Yeni sohbet"; persist(); render(); }
+  function buildChatContextMessages(conversation, requestPrompt) {
+    const messages = [
+      ...conversation.messages.filter(message => message.role === "user" || message.role === "assistant").slice(-16, -1),
+      { role: "user", content: requestPrompt }
+    ];
+    const encoder = new TextEncoder();
+    const exceedsBudget = () => messages.length > 20
+      || messages.some(message => message.content.length > 20000)
+      || messages.reduce((total, message) => total + encoder.encode(message.content).byteLength, 0) > 64 * 1024;
+    while (messages.length > 1 && exceedsBudget()) {
+      const nextUser = messages.findIndex((message, index) => index > 0 && message.role === "user");
+      messages.splice(0, nextUser > 0 ? nextUser : 1);
+    }
+    if (exceedsBudget()) {
+      throw new Error("Son mesajın uzunluğu sohbet sınırını aşıyor. Lütfen isteğini kısaltıp yeniden dene.");
+    }
+    return messages;
+  }
   async function downloadStoredFile(id,name) {
     const response=await fetch(API_BASE+"/api/files/"+encodeURIComponent(id),{cache:"no-store"});
     if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.error||"Dosya indirilemedi.");}
@@ -615,7 +633,7 @@
       }
       const response = await fetch(API_BASE + "/api/chat", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({mode:"auto", provider:"auto", model:"auto", language:minaLanguage, capabilities:MINA_CAPABILITIES, image:imageAttachment ? {mimeType:imageAttachment.mimeType,data:imageAttachment.data.split(",")[1]} : undefined, document:file?.kind==="pdf"?{mimeType:"application/pdf"}:undefined, fileAttachment:file?.kind==="text"?{name:file.name,...(/\\.docx$/i.test(file.name)?{content:file.content}:{})}:undefined, storedFileId:storedFile?.id, messages:options.existingUser ? [...c.messages.slice(-16, -1), {role:"user",content:requestPrompt}] : [...c.messages.filter(m=>m.role==="user" || m.role==="assistant").slice(-16, -1), {role:"user",content:requestPrompt}]})
+        body:JSON.stringify({mode:"auto", provider:"auto", model:"auto", language:minaLanguage, capabilities:MINA_CAPABILITIES, image:imageAttachment ? {mimeType:imageAttachment.mimeType,data:imageAttachment.data.split(",")[1]} : undefined, document:file?.kind==="pdf"?{mimeType:"application/pdf"}:undefined, fileAttachment:file?.kind==="text"?{name:file.name,...(/\\.docx$/i.test(file.name)?{content:file.content}:{})}:undefined, storedFileId:storedFile?.id, messages:buildChatContextMessages(c, requestPrompt)})
       });
       const data = await response.json().catch(()=>({}));
       if(typeof data.memory_updated==="string"){
