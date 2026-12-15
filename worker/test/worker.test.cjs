@@ -2012,7 +2012,7 @@ test("Worker configs isolate production resources from preview resources", () =>
   const productionVars = productionConfig.split("[[d1_databases]]")[0];
   assert.match(productionVars, /^ALLOWED_ORIGINS = "https:\/\/teknomail2025\.github\.io"$/m);
   assert.match(productionVars, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
-  assert.doesNotMatch(productionVars, /localhost|127\\.0\\.0\\.1/);
+  assert.doesNotMatch(productionVars, /localhost|127[.]0[.]0[.]1/);
 });
 
 
