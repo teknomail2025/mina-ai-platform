@@ -33,3 +33,15 @@ test("MinaData memory migration matches the runtime-created single-admin schema"
   assert.match(memoryMigration, /updated_at INTEGER NOT NULL/);
   assert.ok(worker.includes("CREATE TABLE IF NOT EXISTS mina_admin_memory"));
 });
+
+
+test("background task migration adds opt-in queue mode, bounded retries, and a due-task index", () => {
+  const taskMigration = fs.readFileSync(path.join(__dirname, "../migrations/0009_background_task_queue_retries.sql"), "utf8");
+  for (const column of ["execution_mode", "attempt_count", "max_attempts", "next_attempt_at", "last_error"]) {
+    assert.match(taskMigration, new RegExp("ADD COLUMN " + column + "\\b"));
+    assert.ok(worker.includes(column), "runtime must use " + column);
+  }
+  assert.match(taskMigration, /DEFAULT 'manual'/);
+  assert.match(taskMigration, /CHECK \(execution_mode IN \('manual','background'\)\)/);
+  assert.match(taskMigration, /idx_mina_tasks_background_due/);
+});
