@@ -2599,3 +2599,35 @@ test("background tasks stop after the configured retry limit and retain a safe e
   assert.equal(row.last_error,"invalid_structured_output");
   assert.ok(row.expires_at>Date.now());
 });
+
+
+
+test("expired background execution leases recover to the queue without losing checkpoints", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Kesinti sonrası görev tamamlandı.",checkpoint:{resumed:true},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Kesinti kurtarma",goal:"Kaydedilmiş kontrol noktasından devam et.",executionMode:"background",maxAttempts:3}});
+  const row=taskStore.get(created.data.task.id);
+  row.status="running";
+  row.lease_token="expired-background-lease";
+  row.lease_until=Date.now()-1000;
+  row.attempt_count=1;
+  row.checkpoint_json=JSON.stringify({state:{saved:"önemli ara sonuç"},history:[{step:1,summary:"İlk adım kaydedildi."}]});
+  const checkpoint=row.checkpoint_json;
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(row.status,"queued");
+  assert.equal(row.lease_token,null);
+  assert.equal(row.checkpoint_json,checkpoint);
+  assert.equal(row.last_error,"worker_lease_expired");
+  assert.ok(row.next_attempt_at>Date.now());
+  assert.equal(providerCalls,0);
+  row.next_attempt_at=Date.now()-1;
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1);
+  assert.equal(row.status,"completed");
+  assert.equal(row.checkpoint_json.includes("resumed"),true);
+});
