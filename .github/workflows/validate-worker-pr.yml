@@ -45,6 +45,9 @@ jobs:
           npm run check
           node --check ../app.js
 
+      - name: Test self-healing patch validator
+        run: python -m unittest worker/scripts/test_validate_self_healing_patch.py
+
       - name: Run all Worker tests (CJS and ESM)
         working-directory: worker
         run: npm test
