@@ -108,6 +108,12 @@ class ValidatorTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(artifact_exists)
 
+    def test_rejects_future_dated_approval_signature(self):
+        future_at = str(int(time.time() * 1000) + 60000)
+        result, artifact_exists = self.run_validator(VALID_PATCH, issued_at=future_at)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(artifact_exists)
+
     def test_rejects_short_approval_secret_and_invalid_base_sha(self):
         short_secret, secret_artifact = self.run_validator(VALID_PATCH, secret="short")
         self.assertNotEqual(short_secret.returncode, 0)
