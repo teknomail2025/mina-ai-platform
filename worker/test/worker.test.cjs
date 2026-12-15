@@ -93,6 +93,17 @@ function createWorker(fetchOverride) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{status:row.status,version:row.version,lease_token:row.lease_token,lease_until:row.lease_until}:null;
               }
+              if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=?")) {
+                const [updatedAt,id,ownerId,expectedVersion]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!["queued","running"].includes(row.status))return null;
+                Object.assign(row,{status:"paused",lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+                return {id:row.id,title:row.title,current_step:row.current_step,max_steps:row.max_steps,version:row.version};
+              }
+              if (sql.startsWith("SELECT status,version FROM mina_tasks")) {
+                const row=taskStore.get(values[0]);
+                return row&&row.owner_id===values[1]?{status:row.status,version:row.version}:null;
+              }
               if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,expires_at=NULL")) {
                 const [updatedAt,id,ownerId,expectedVersion,now]=values;
                 const row=taskStore.get(id);
