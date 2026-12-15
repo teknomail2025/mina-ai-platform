@@ -1028,11 +1028,21 @@ export default {
   }
   if(body.taskMode!==undefined){
     const taskMode=body.taskMode;
-    if(!["plan","run","continue","status"].includes(taskMode))return json({error:"taskMode yalnızca plan, run, continue veya status değerini kabul eder."},400,cors);
+    if(!["plan","run","continue","status","list"].includes(taskMode))return json({error:"taskMode yalnızca plan, run, continue, status veya list değerini kabul eder."},400,cors);
     const taskMaxAdvances=body.taskMaxAdvances===undefined?1:body.taskMaxAdvances;
     if((taskMode==="run"||taskMode==="continue")&&(!Number.isInteger(taskMaxAdvances)||taskMaxAdvances<1||taskMaxAdvances>3))return json({error:"taskMode run/continue için taskMaxAdvances 1-3 arasında bir tam sayı olmalı."},400,cors);
     if(taskMode!=="run"&&taskMode!=="continue"&&body.taskMaxAdvances!==undefined)return json({error:"taskMaxAdvances yalnızca run/continue modunda kullanılabilir."},400,cors);
     if(body.image||body.document||body.fileAttachment)return json({error:"Görev modunda dosya veya görsel eki kullanılamaz."},400,cors);
+    if(taskMode==="list"){
+      try{
+        await ensureTaskSchema(env.MINA_DB);
+        const rows=await env.MINA_DB.prepare("SELECT id,title,status,current_step,max_steps,summary,version,updated_at FROM mina_tasks WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 20").bind(String(env.ADMIN_USERNAME||"admin")).all();
+        const tasks=(rows.results||[]).map(row=>({id:row.id,title:row.title,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),summary:row.summary??null,version:Number(row.version),updatedAt:Number(row.updated_at)}));
+        const statusLabels={queued:"kuyrukta",running:"çalışıyor",paused:"duraklatıldı",completed:"tamamlandı",failed:"başarısız"};
+        const content=tasks.length?"Baba, son "+tasks.length+" kayıtlı görevin burada. "+tasks.map((task,index)=>(index+1)+". "+task.title+" — "+(statusLabels[task.status]||task.status)+" ("+task.currentStep+"/"+task.maxSteps+")").join("; "):"Baba, henüz kayıtlı bir görevin yok.";
+        return json({choices:[{message:{role:"assistant",content}}],tasks,taskList:true},200,{...cors,"Cache-Control":"no-store"});
+      }catch(error){return json({error:"Görev listesi okunamadı."},503,cors);}
+    }
     if(taskMode==="status"){
       if(typeof body.taskId!=="string"||! /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.taskId))return json({error:"Geçerli taskId gerekli."},400,cors);
       try{
