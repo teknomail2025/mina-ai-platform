@@ -1218,7 +1218,7 @@ test("failed continuation preserves the valid partial answer and reports truncat
     if (callCount === 1) return new Response(JSON.stringify({
       candidates: [{ content: { parts: [{ text: "Korunan ilk bölüm." }] }, finishReason: "MAX_TOKENS" }]
     }), { status: 200 });
-    throw new Error("continuation network failure");
+    return new Response(JSON.stringify({ error: { message: "continuation rejected" } }), { status: 400 });
   });
   const login = await call(worker, "/api/auth/login", {
     method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
