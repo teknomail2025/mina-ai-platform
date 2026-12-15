@@ -2348,3 +2348,20 @@ test("preview migration config can only target the isolated preview D1 database"
   assert.match(config, /^migrations_dir = "migrations"$/m);
 });
 
+
+
+test("task checkpoint size limit counts UTF-8 bytes rather than JavaScript characters", () => {
+  const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8");
+  const declaration = workerSource.match(/function isTaskCheckpointWithinLimit\([\s\S]*?\n\}/);
+  assert.ok(declaration, "Worker must define the checkpoint byte-limit guard");
+  const guard = new Function("return (" + declaration[0] + ")")();
+  assert.equal(guard("a".repeat(20_000)), true);
+  assert.equal(guard("a".repeat(20_001)), false);
+  const turkish = "ğ".repeat(10_001);
+  assert.equal(turkish.length, 10_001);
+  assert.equal(new TextEncoder().encode(turkish).byteLength, 20_002);
+  assert.equal(guard(turkish), false);
+  assert.equal(guard("12345", 5), true);
+  assert.equal(guard("123456", 5), false);
+  assert.equal(guard(null), false);
+});

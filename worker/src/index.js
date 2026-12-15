@@ -68,6 +68,10 @@ async function ensureTaskSchema(db) {
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_tasks_expiry ON mina_tasks(expires_at)").run();
   taskSchemaReady=true;
 }
+function isTaskCheckpointWithinLimit(serialized, maxBytes = 20_000) {
+  if (typeof serialized !== "string" || !Number.isSafeInteger(maxBytes) || maxBytes < 0) return false;
+  return new TextEncoder().encode(serialized).byteLength <= maxBytes;
+}
 function validTaskCheckpoint(value) {
   return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.getPrototypeOf(value)===Object.prototype;
 }
@@ -467,7 +471,7 @@ async function handleTaskAdvance(request,env,cors,taskId){
           const sources=[...new Map([...priorSources,...groundedSources].filter(item=>item&&typeof item.url==="string"&&/^https:\/\//i.test(item.url)).map(item=>[item.url,{title:String(item.title||item.url).slice(0,300),url:item.url}])).values()].slice(0,20);
           const checkpoint={...priorCheckpoint,state:stepResult.checkpoint,history,sources};
           const checkpointJson=JSON.stringify(checkpoint);
-          if(checkpointJson.length>20000){
+          if(!isTaskCheckpointWithinLimit(checkpointJson)){
             await env.MINA_DB.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(Date.now(),taskId,ownerId,leaseToken).run();
             return json({error:"Yeni kontrol noktası 20000 karakter sınırını aşıyor; önceki kayıt korundu."},413,cors);
           }
@@ -514,7 +518,7 @@ async function createTaskPlan(body,env,cors){
     }
     const allowWeb=body.allowWeb===true;
     const checkpoint={plan,history:[],allowWeb},checkpointJson=JSON.stringify(checkpoint);
-    if(checkpointJson.length>20000){
+    if(!isTaskCheckpointWithinLimit(checkpointJson)){
       await refundDailyUsage(env.MINA_DB,ownerId,"chat",reservation.day,reservation.reservationId);
       return json({error:"Görev planı kayıt sınırını aşıyor."},413,cors);
     }
@@ -675,7 +679,7 @@ export default {
     if(parsed.invalid||!body||typeof body!=="object"||Array.isArray(body)||!Number.isInteger(body.expectedVersion)||!Number.isInteger(body.currentStep)||body.maxSteps!==undefined&&(!Number.isInteger(body.maxSteps)||body.maxSteps<1||body.maxSteps>20)||!["running","paused","completed","failed"].includes(body.status)||!validTaskCheckpoint(body.checkpoint)||body.summary!==undefined&&(typeof body.summary!=="string"||body.summary.length>4000))return json({error:"Görev kontrol noktası biçimi geçersiz."},400,cors);
     let checkpointJson;
     try{checkpointJson=JSON.stringify(body.checkpoint);}catch{return json({error:"Görev kontrol noktası JSON biçiminde olmalı."},400,cors);}
-    if(checkpointJson.length>20000)return json({error:"Görev kontrol noktası en fazla 20000 karakter olabilir."},413,cors);
+    if(!isTaskCheckpointWithinLimit(checkpointJson))return json({error:"Görev kontrol noktası en fazla 20000 karakter olabilir."},413,cors);
     try{
       await ensureTaskSchema(env.MINA_DB);
       const ownerId=String(env.ADMIN_USERNAME||"admin");
