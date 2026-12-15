@@ -56,7 +56,7 @@ export function assessPatchRisk(patch, files = []) {
     }
     if (line.startsWith("@@ ")) {
       if (!current || !finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
-      const match = line.match(/^@@ -(\d+)(?:,(\d+))? \\+(\d+)(?:,(\d+))? @@(?:.*)$/);
+      const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/);
       if (!match) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
       hunk = { expectedRemoved: Number(match[2] ?? 1), expectedAdded: Number(match[4] ?? 1), added: 0, removed: 0 };
       continue;
