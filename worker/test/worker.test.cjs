@@ -3024,10 +3024,10 @@ test("durable memory is relevance-filtered and prevents questions already answer
 
 
 test("deterministic memory relevance keeps matching Turkish notes and excludes unrelated notes", () => {
-  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\\([\\s\\S]*?function selectRelevantMemoryNotes\\([\\s\\S]*?\\n\\}/);
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
-  const memory = ["Mina'nın ana dili Türkçedir.", "Kullanıcı kısa ve doğrudan yanıtları tercih eder.", "Mina'nın fiziksel robot gövdesi ileride geliştirilecek."].join("\\n");
+  const memory = ["Mina'nın ana dili Türkçedir.", "Kullanıcı kısa ve doğrudan yanıtları tercih eder.", "Mina'nın fiziksel robot gövdesi ileride geliştirilecek."].join("\n");
   const languageNotes = select(memory, [{ role: "user", content: "Mina hangi dilde konuşacak?" }]);
   assert.match(languageNotes, /ana dili Türkçedir/);
   assert.doesNotMatch(languageNotes, /kısa ve doğrudan/);
@@ -3038,9 +3038,9 @@ test("deterministic memory relevance keeps matching Turkish notes and excludes u
 });
 
 test("deterministic memory relevance fails closed for empty or unrelated context and enforces a size bound", () => {
-  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\\([\\s\\S]*?function selectRelevantMemoryNotes\\([\\s\\S]*?\\n\\}/);
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
-  const memory = "Mina'nın ana dili Türkçedir.\\nKullanıcı kısa yanıtları tercih eder.";
+  const memory = "Mina'nın ana dili Türkçedir.\nKullanıcı kısa yanıtları tercih eder.";
   assert.equal(select(memory, [{ role: "user", content: "Hava bugün nasıl?" }]), "");
   assert.equal(select(memory, []), "");
   assert.equal(select(memory, [{ role: "assistant", content: "Mina Türkçe konuşur." }]), "");
