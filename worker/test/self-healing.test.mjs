@@ -427,7 +427,8 @@ test("patch generation rechecks Worker stack file evidence before fetching or us
   assert.match(route, /parsePatchOutput\(raw, evidenceSupportedFiles\)/);
 });
 
-\ntest("independent patch risk assessment bounds scope and rejects sensitive operations", () => {
+
+test("independent patch risk assessment bounds scope and rejects sensitive operations", () => {
   const safe = "diff --git a/app.js b/app.js\\n--- a/app.js\\n+++ b/app.js\\n@@ -1 +1 @@\\n-old\\n+new\\n";
   assert.deepEqual(assessPatchRisk(safe, ["app.js"]).allowed, true);
   assert.equal(assessPatchRisk(safe + "diff --git a/auth.js b/auth.js\\n--- a/auth.js\\n+++ b/auth.js\\n@@ -1 +1 @@\\n-a\\n+b\\n", ["app.js", "auth.js"]).allowed, true);
