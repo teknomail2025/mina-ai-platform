@@ -1,6 +1,5 @@
 import minaTraining from "./training.json";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
-import { isTaskCheckpointWithinLimit } from "./task-limits.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -68,6 +67,10 @@ async function ensureTaskSchema(db) {
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_tasks_owner_updated ON mina_tasks(owner_id, updated_at DESC)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_tasks_expiry ON mina_tasks(expires_at)").run();
   taskSchemaReady=true;
+}
+function isTaskCheckpointWithinLimit(serialized, maxBytes = 20_000) {
+  if (typeof serialized !== "string" || !Number.isSafeInteger(maxBytes) || maxBytes < 0) return false;
+  return new TextEncoder().encode(serialized).byteLength <= maxBytes;
 }
 function validTaskCheckpoint(value) {
   return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.getPrototypeOf(value)===Object.prototype;
