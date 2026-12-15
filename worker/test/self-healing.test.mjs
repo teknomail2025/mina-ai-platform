@@ -446,3 +446,22 @@ test("patch parser exposes deterministic risk assessment and rejects unsafe addi
   const unsafe = safe.replace("+new", "+eval(userInput)");
   assert.equal(parsePatchOutput(JSON.stringify({ explanation: "Unsafe", patch: unsafe }), ["app.js"]), null);
 });
+
+
+test("patch risk assessment requires complete matching file headers and rejects unsupported metadata", () => {
+  const safe = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n";
+  assert.equal(assessPatchRisk(safe, ["app.js"]).allowed, true);
+  assert.equal(assessPatchRisk(safe.replace("--- a/app.js", "--- a/auth.js"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.replace("+++ b/app.js", "+++ b/auth.js"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.replace("--- a/app.js\n", ""), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.replace("@@ -1 +1 @@", "new file mode 100644\n@@ -1 +1 @@"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.replace("index ", "index "), ["app.js"]).allowed, true);
+});
+
+test("patch risk assessment rejects malformed and unsupported git index metadata", () => {
+  const safe = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n";
+  const withIndex = safe.replace("--- a/app.js", "index abcdef0..1234567 100644\n--- a/app.js");
+  assert.equal(assessPatchRisk(withIndex, ["app.js"]).allowed, true);
+  assert.equal(assessPatchRisk(withIndex.replace("index abcdef0..1234567 100644", "index invalid"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe + "unexpected metadata\n", ["app.js"]).allowed, false);
+});
