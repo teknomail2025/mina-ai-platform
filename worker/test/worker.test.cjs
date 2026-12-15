@@ -385,6 +385,8 @@ test("chat list mode returns only the owner's recent durable tasks without AI us
   const second=await call(worker,"/api/tasks",{token,body:{title:"İkinci kayıtlı görev",goal:"İkinci hedef.",maxSteps:3}});
   assert.equal(first.status,201);
   assert.equal(second.status,201);
+  taskStore.get(first.data.task.id).updated_at=1000;
+  taskStore.get(second.data.task.id).updated_at=2000;
   const listed=await call(worker,"/api/chat",{token,body:{taskMode:"list",messages:[{role:"user",content:"Kayıtlı görevlerimi göster."}]}});
   assert.equal(listed.status,200);
   assert.equal(listed.data.taskList,true);
