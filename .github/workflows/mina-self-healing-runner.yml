@@ -1,4 +1,5 @@
 name: Mina self-healing isolated repair
+run-name: Mina self-healing ${{ inputs.proposal_id }}
 
 on:
   workflow_dispatch:

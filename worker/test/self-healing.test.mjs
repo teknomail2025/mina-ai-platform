@@ -240,5 +240,30 @@ test("self-healing proposal listing reports persisted patch and runner dispatch 
   assert.match(route, /patchStatus: row\.patch_status \|\| null/);
   assert.doesNotMatch(route, /patchGenerated: false/);
   assert.doesNotMatch(route, /runnerDispatched: false/);
-  assert.match(route, /testsExecuted: false, applied: false/);
+  assert.match(route, /testsExecuted: false/);
+  assert.match(route, /applied: false/);
+});
+
+
+test("self-healing workflow run names carry the proposal ID for status correlation", async () => {
+  const fs = await import("node:fs");
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^run-name: Mina self-healing \$\{\{ inputs\.proposal_id \}\}$/m);
+});
+
+test("self-healing proposal listing correlates GitHub runner status without hiding D1 results on API failure", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /actions\/workflows\/mina-self-healing-runner\.yml\/runs\?per_page=100/);
+  assert.match(route, /run\.display_title\.match\(\/\^Mina self-healing/);
+  assert.match(route, /runnerStatus: run\?\.status \|\| null/);
+  assert.match(route, /runnerConclusion: run\?\.conclusion \|\| null/);
+  assert.match(route, /runnerUrl: run\?\.html_url \|\| null/);
+  assert.match(route, /testsExecuted: false/);
+  assert.match(route, /Keep D1 patch state available when GitHub status lookup is temporarily unavailable/);
+  assert.match(route, /applied: false/);
 });
