@@ -322,6 +322,8 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (!suggestedFiles.length) return json({ error: "Teşhis önerisinde güvenli kaynak dosyası bulunamadı." }, 400, cors);
       const incident = await env.MINA_DB.prepare("SELECT source, route, message, stack FROM mina_self_healing_incidents WHERE id = ?").bind(proposal.incident_id).first();
       if (!incident) return json({ error: "İlgili hata kaydı bulunamadı." }, 404, cors);
+      const evidenceSupportedFiles = filterEvidenceSupportedFiles(suggestedFiles, incident);
+      if (!evidenceSupportedFiles.length) return json({ error: "Onarım dosyaları için doğrulanabilir Worker stack konum kanıtı yok. Yeni patch üretilmedi." }, 400, cors);
       let baseShaResponse;
       try {
         baseShaResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/commits/main", {
@@ -335,7 +337,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (typeof baseSha !== "string" || !/^[0-9a-f]{40}$/i.test(baseSha)) return json({ error: "GitHub kaynak sürümü geçerli bir commit değil." }, 502, cors);
       const sourceFiles = [];
       let sourceSize = 0;
-      for (const filePath of suggestedFiles) {
+      for (const filePath of evidenceSupportedFiles) {
         const sourceUrl = "https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/" + baseSha + "/" + filePath.split("/").map(encodeURIComponent).join("/");
         let sourceResponse;
         try { sourceResponse = await fetch(sourceUrl, { signal: AbortSignal.timeout(15000) }); }
@@ -354,7 +356,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         "Keep the change minimal. If evidence is insufficient, return an empty patch and explain why.",
         "Base commit SHA: " + baseSha,
         "Source files may contain [REDACTED] placeholders for secrets. Never reproduce or modify those placeholders; if a safe diff requires them as context, return an empty patch.",
-        "Allowed file paths: " + suggestedFiles.join(", "),
+        "Allowed file paths: " + evidenceSupportedFiles.join(", "),
         "Incident: " + JSON.stringify({ source: incident.source, route: incident.route, message: sanitizeDiagnosticText(incident.message, 1000), stack: sanitizeDiagnosticText(incident.stack, 2500) }),
         "Approved diagnosis: " + JSON.stringify({ summary: proposal.summary, root_cause: proposal.root_cause, risk_level: proposal.risk_level, test_plan: proposal.test_plan }),
         "Source files: " + JSON.stringify(sourceFiles)
@@ -372,7 +374,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       let providerData;
       try { providerData = await providerResponse.json(); } catch { return json({ error: "AI düzeltmesi geçerli JSON döndürmedi." }, 502, cors); }
       const raw = providerData.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
-      const generated = parsePatchOutput(raw, suggestedFiles);
+      const generated = parsePatchOutput(raw, evidenceSupportedFiles);
       if (!generated) return json({ error: "AI güvenli ve doğrulanabilir bir unified diff üretemedi. Kod değiştirilmedi." }, 422, cors);
       const approvalIssuedAt = String(Date.now());
       const approvalSignature = await createRunnerApprovalSignature({ proposalId, baseSha, patch: generated.patch, issuedAt: approvalIssuedAt, secret: env.SELF_HEALING_APPROVAL_SECRET });
