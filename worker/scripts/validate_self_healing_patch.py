@@ -119,8 +119,10 @@ def validate_unified_diff(patch):
             if hunk is None:
                 fail("Unexpected no-newline marker.")
             continue
-        if current is None or hunk is None:
-            fail("Unexpected content outside a unified diff hunk.")
+        if current is None:
+            fail("Unexpected content outside a unified diff file.")
+        if hunk is None:
+            fail("Unified diff hunks are missing.")
         if line.startswith("+"):
             added_line = line[1:]
             hunk["added"] += 1
