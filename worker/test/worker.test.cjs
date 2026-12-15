@@ -1121,7 +1121,7 @@ test("client-supplied conversation history is untrusted data for every AI provid
     });
     assert.equal(result.status, 200, provider);
     const systemText = provider === "gemini"
-      ? captured.systemInstruction.parts.map(part => part.text).join("\\n")
+      ? captured.systemInstruction.parts.map(part => part.text).join("\n")
       : provider === "openai"
         ? captured.messages[0].content
         : captured.system;
