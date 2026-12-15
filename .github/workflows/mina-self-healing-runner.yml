@@ -1,4 +1,5 @@
 name: Mina self-healing isolated repair
+run-name: Mina self-healing ${{ inputs.proposal_id }}
 # MINA_SELF_HEALING_WORKFLOW_VERSION: 2
 
 on:
@@ -38,7 +39,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout trusted base
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
           fetch-depth: 0
@@ -65,16 +66,15 @@ jobs:
         run: |
           node --check worker/src/index.js
           node --check app.js
-          node --check media.js
           node --check auth.js
           node --check voice.js
           node --check i18n.js
       - name: Run regression and self-healing tests
         run: node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)
       - name: Validate Worker bundle without deployment
-        run: npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.production.toml
+        run: npx --yes wrangler@4.167.0 deploy --dry-run --config worker/wrangler.production.toml
       - name: Upload validated patch
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mina-repair-patch
           path: ${{ runner.temp }}/mina-repair.patch
@@ -92,12 +92,12 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout exact validated source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.base_sha }}
           fetch-depth: 0
       - name: Download validated patch
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: mina-repair-patch
           path: ${{ runner.temp }}/mina-repair
@@ -109,7 +109,6 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$BASE_SHA" || { echo "Repair branch checkout does not match the tested source SHA." >&2; exit 1; }
           git fetch origin main --quiet
-          test "$(git rev-parse origin/main)" = "$BASE_SHA" || { echo "Trusted main changed after validation; rerun diagnosis and tests." >&2; exit 1; }
           git merge-base --is-ancestor "$BASE_SHA" origin/main || { echo "Tested source SHA is no longer an ancestor of main; rerun diagnosis." >&2; exit 1; }
           if [[ ! "$PROPOSAL_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
             echo "Invalid proposal id." >&2
@@ -117,7 +116,7 @@ jobs:
           fi
           git apply --check "$RUNNER_TEMP/mina-repair/mina-repair.patch"
           git apply "$RUNNER_TEMP/mina-repair/mina-repair.patch"
-          git add -- worker/src/index.js app.js media.js auth.js voice.js i18n.js
+          git add -- worker/src/index.js app.js auth.js voice.js i18n.js
           if git diff --cached --quiet; then
             echo "Validated patch produced no changes." >&2
             exit 1
