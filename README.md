@@ -50,7 +50,7 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 
 - İzole self-healing runner iş akışı depoda bulunur; ancak patch üretimi varsayılan olarak kapalıdır. Açılması için yönetici onayı, SELF_HEALING_RUNNER_ENABLED=true ayarı ve gerekli GitHub/Worker gizli anahtarları gerekir.
 - Her öneri için yönetici onayı, imzalı ve süreli onay kanıtı, izin verilen dosya listesi, diff yapısı ve değişiklik sınırları doğrulanır. Validator testleri hem Worker PR CI içinde hem de izole runner öncesinde çalışır.
-- Runner akışı patch'i geçici GitHub Actions ortamında test eder ve yalnızca inceleme için Pull Request açar; başarılı test sonucu kodu otomatik olarak ana dala birleştirmez veya üretime dağıtmaz.
+- Runner yalnızca Worker'ın `mina-self-healing-repair` repository event'iyle başlatılır; `repository_dispatch` varsayılan dalın iş akışı tanımını çalıştırır ve başka dallardan `workflow_dispatch` kabul edilmez. Patch geçici GitHub Actions ortamında test edilir ve yalnızca inceleme için Pull Request açılır; başarılı test sonucu kodu otomatik olarak ana dala birleştirmez veya üretime dağıtmaz.
 - Runner'ın etkinleştirilmesi, herhangi bir onarımın birleştirilmesi ve üretime alınması ayrı, insan onayı gerektiren işlemlerdir.
 
 ## Cloudflare Worker Secrets
