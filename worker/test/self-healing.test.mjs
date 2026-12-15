@@ -262,7 +262,7 @@ test("self-healing proposal listing correlates GitHub runner status without hidi
   assert.match(route, /runnerStatus: run\?\.status \|\| null/);
   assert.match(route, /runnerConclusion: run\?\.conclusion \|\| null/);
   assert.match(route, /runnerUrl: run\?\.html_url \|\| null/);
-  assert.match(route, /testsExecuted: !!run && run\.status === "completed"/);
+  assert.match(route, /testsExecuted: false/);
   assert.match(route, /Keep D1 patch state available when GitHub status lookup is temporarily unavailable/);
   assert.match(route, /applied: false/);
 });
