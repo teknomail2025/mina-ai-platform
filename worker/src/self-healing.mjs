@@ -34,7 +34,7 @@ export function isAllowedDiagnosticPath(value) {
 export function assessPatchRisk(patch, files = []) {
   if (typeof patch !== "string" || !Array.isArray(files) || !files.length) return { allowed: false, risk: "blocked", reason: "invalid_input" };
   if (patch.length > 12000 || files.length > 3) return { allowed: false, risk: "blocked", reason: "scope_limit" };
-  const lines = patch.split(/\\r?\\n/);
+  const lines = patch.split(/\r?\n/);
   let added = 0;
   let removed = 0;
   let fileAdded = 0;
@@ -56,7 +56,7 @@ export function assessPatchRisk(patch, files = []) {
     }
     if (line.startsWith("@@ ")) {
       if (!current || !finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
-      const match = line.match(/^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(?:.*)$/);
+      const match = line.match(/^@@ -(\d+)(?:,(\d+))? \\+(\d+)(?:,(\d+))? @@(?:.*)$/);
       if (!match) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
       hunk = { expectedRemoved: Number(match[2] ?? 1), expectedAdded: Number(match[4] ?? 1), added: 0, removed: 0 };
       continue;
@@ -68,7 +68,7 @@ export function assessPatchRisk(patch, files = []) {
     else if (line.startsWith(" ")) { /* context */ }
     else return { allowed: false, risk: "blocked", reason: "malformed_diff" };
     if (added + removed > 120 || fileAdded + fileRemoved > 80) return { allowed: false, risk: "blocked", reason: "change_limit" };
-    if (line.startsWith("+") && !line.startsWith("+++") && /(?:\\b(?:eval|Function)\\s*\\(|child_process|process\\.env|localStorage\\.(?:setItem|removeItem)|document\\.cookie|(?:DROP|ALTER)\\s+TABLE|\\b(?:INSERT|UPDATE|DELETE)\\s+(?:INTO|FROM)\\b|wrangler\\s+deploy|git\\s+push|Bearer\\s+|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|-----BEGIN .*PRIVATE KEY-----)/i.test(line.slice(1))) {
+    if (line.startsWith("+") && !line.startsWith("+++") && /(?:\b(?:eval|Function)\s*\(|child_process|process\.env|localStorage\.(?:setItem|removeItem)|document\.cookie|(?:DROP|ALTER)\s+TABLE|\b(?:INSERT|UPDATE|DELETE)\s+(?:INTO|FROM)\b|wrangler\s+deploy|git\s+push|Bearer\s+|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|-----BEGIN .*PRIVATE KEY-----)/i.test(line.slice(1))) {
       return { allowed: false, risk: "blocked", reason: "dangerous_content" };
     }
   }
