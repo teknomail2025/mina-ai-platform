@@ -85,13 +85,24 @@ function createWorker(fetchOverride) {
           return {
             sql, values,
             first: async () => {
+              if (sql.startsWith("SELECT id,version FROM mina_tasks WHERE execution_mode='background'")) {
+                const now=values[0];
+                return [...taskStore.values()].filter(row=>row.execution_mode==="background"&&row.status==="queued"&&(!row.next_attempt_at||row.next_attempt_at<=now)).sort((a,b)=>(a.next_attempt_at||0)-(b.next_attempt_at||0)||a.created_at-b.created_at).slice(0,1).map(row=>({id:row.id,version:row.version}))[0]||null;
+              }
               if (sql.startsWith("SELECT * FROM mina_tasks WHERE id")) {
                 const row=taskStore.get(values[0]);
                 return row&&row.owner_id===values[1]?{...row}:null;
               }
-              if (sql.startsWith("SELECT status,version,lease_token,lease_until FROM mina_tasks")) {
+              if (sql.startsWith("SELECT status,version,lease_token,lease_until,execution_mode FROM mina_tasks")) {
                 const row=taskStore.get(values[0]);
-                return row&&row.owner_id===values[1]?{status:row.status,version:row.version,lease_token:row.lease_token,lease_until:row.lease_until}:null;
+                return row&&row.owner_id===values[1]?{status:row.status,version:row.version,lease_token:row.lease_token,lease_until:row.lease_until,execution_mode:row.execution_mode}:null;
+              }
+              if (sql.startsWith("UPDATE mina_tasks SET status=?,lease_token=NULL,lease_until=NULL,expires_at=NULL,next_attempt_at=0")) {
+                const [status,updatedAt,id,ownerId,expectedVersion,now]=values;
+                const row=taskStore.get(id);
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.status!=="failed"||!(row.lease_token===null||row.lease_until===null||row.lease_until<=now))return null;
+                Object.assign(row,{status,lease_token:null,lease_until:null,expires_at:null,next_attempt_at:0,attempt_count:0,last_error:null,version:row.version+1,updated_at:updatedAt});
+                return {version:row.version};
               }
               if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=?")) {
                 const [updatedAt,id,ownerId,expectedVersion]=values;
@@ -119,14 +130,14 @@ function createWorker(fetchOverride) {
                 const [leaseToken,leaseUntil,updatedAt,id,ownerId,expectedVersion,now]=values;
                 const row=taskStore.get(id);
                 if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!(["queued","paused"].includes(row.status)||(row.status==="running"&&(row.lease_until===null||row.lease_until<=now))))return null;
-                Object.assign(row,{status:"running",lease_token:leaseToken,lease_until:leaseUntil,version:row.version+1,updated_at:updatedAt});
+                Object.assign(row,{status:"running",lease_token:leaseToken,lease_until:leaseUntil,attempt_count:(row.attempt_count||0)+1,next_attempt_at:0,last_error:null,version:row.version+1,updated_at:updatedAt});
                 return {...row};
               }
               if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=") && sql.includes("lease_token=NULL")) {
                 const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,leaseToken,expectedVersion]=values;
                 const row=taskStore.get(id);
                 if(!row||row.owner_id!==ownerId||row.lease_token!==leaseToken||row.version!==expectedVersion)return null;
-                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt,lease_token:null,lease_until:null});
+                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,attempt_count:0,next_attempt_at:0,last_error:null,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt,lease_token:null,lease_until:null});
                 return {version:row.version};
               }
               if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=")) {
@@ -171,12 +182,19 @@ function createWorker(fetchOverride) {
             },
             all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE status='running'")) {
-                const [updatedAt,now]=values;let changes=0;
+              if (sql.startsWith("UPDATE mina_tasks SET status=CASE WHEN execution_mode='background'")) {
+                const [retryAt,expiresAt,updatedAt,now]=values;let changes=0;
                 for(const row of taskStore.values())if(row.status==="running"&&(row.lease_until===null||row.lease_until<=now)){
-                  Object.assign(row,{status:"paused",lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});changes++;
+                  const retry=row.execution_mode==="background"&&(row.attempt_count||0)<(row.max_attempts||3);
+                  Object.assign(row,{status:row.execution_mode==="background"?(retry?"queued":"failed"):"paused",next_attempt_at:retry?retryAt:0,last_error:"worker_lease_expired",expires_at:row.execution_mode==="background"&&!retry?expiresAt:row.expires_at,lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});changes++;
                 }
                 return {success:true,meta:{changes}};
+              } else if (sql.startsWith("UPDATE mina_tasks SET status=?,next_attempt_at=")) {
+                const [status,nextAttemptAt,lastError,expiresAt,decrementAttempt,updatedAt,id,ownerId,leaseToken]=values;
+                const row=taskStore.get(id);
+                if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken){
+                  Object.assign(row,{status,next_attempt_at:nextAttemptAt,last_error:lastError,expires_at:expiresAt,attempt_count:decrementAttempt?Math.max(0,(row.attempt_count||0)-1):(row.attempt_count||0),lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
+                }
               } else if (sql.startsWith("UPDATE mina_tasks SET status=? ,lease_token=NULL")) {
                 const [status,updatedAt,id,ownerId,leaseToken]=values;
                 const row=taskStore.get(id);
@@ -190,11 +208,14 @@ function createWorker(fetchOverride) {
                 const row=taskStore.get(id);
                 if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status,lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
               } else if (sql.startsWith("INSERT INTO mina_tasks")) {
-                const [id,ownerId,title,goal,maxSteps,checkpointOrCreatedAt,createdAtOrUpdatedAt,updatedAt]=values;
-                const checkpointJson=updatedAt===undefined?"{}":checkpointOrCreatedAt;
-                const createdAt=updatedAt===undefined?checkpointOrCreatedAt:createdAtOrUpdatedAt;
-                const finalUpdatedAt=updatedAt===undefined?createdAtOrUpdatedAt:updatedAt;
-                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:checkpointJson,summary:null,version:1,created_at:createdAt,updated_at:finalUpdatedAt,expires_at:null,lease_token:null,lease_until:null});
+                const [id,ownerId,title,goal,maxSteps,...rest]=values;
+                const planned=rest.length===5;
+                const checkpointJson=planned?rest[0]:"{}";
+                const createdAt=planned?rest[1]:rest[0];
+                const finalUpdatedAt=planned?rest[2]:rest[1];
+                const executionMode=planned?rest[3]:rest[2];
+                const maxAttempts=planned?rest[4]:rest[3];
+                taskStore.set(id,{id,owner_id:ownerId,title,goal,status:"queued",current_step:0,max_steps:maxSteps,checkpoint_json:checkpointJson,summary:null,version:1,created_at:createdAt,updated_at:finalUpdatedAt,expires_at:null,lease_token:null,lease_until:null,execution_mode:executionMode||"manual",attempt_count:0,max_attempts:maxAttempts||3,next_attempt_at:0,last_error:null});
               } else if (sql.startsWith("DELETE FROM mina_tasks")) {
                 let changes=0;for(const [id,row] of taskStore)if(row.expires_at!==null&&row.expires_at<=values[0]&&["completed","failed"].includes(row.status)){taskStore.delete(id);changes++;}
                 return {success:true,meta:{changes}};
@@ -2494,4 +2515,126 @@ test("task routing follows the latest user turn instead of stale earlier coding 
   assert.equal(result.status, 200);
   assert.equal(result.data.task, "chat");
   assert.equal(captured.model, "gpt-4.1-mini");
+});
+
+
+
+test("manual tasks never run in the background unless explicitly opted in", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const invalid=await call(worker,"/api/tasks",{token,body:{title:"Geçersiz arka plan",goal:"Test",executionMode:"background",maxAttempts:6}});
+  assert.equal(invalid.status,400);
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Elle yürütülen görev",goal:"Yalnızca açık istekle yürüt.",maxSteps:2}});
+  assert.equal(created.status,201);
+  assert.equal(created.data.task.executionMode,"manual");
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,0);
+  assert.equal(taskStore.get(created.data.task.id).status,"queued");
+});
+
+test("scheduled background queue executes one bounded step per minute and resumes to completion", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2,usageStore}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Arka plan adımı "+providerCalls+" tamamlandı.",checkpoint:{step:providerCalls},done:providerCalls===2};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Arka plan görevi",goal:"İki adımda tamamla.",maxSteps:3,executionMode:"background",maxAttempts:3}});
+  assert.equal(created.status,201);
+  const row=taskStore.get(created.data.task.id);
+  assert.equal(row.execution_mode,"background");
+  assert.equal(row.max_attempts,3);
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1);
+  assert.equal(row.status,"queued");
+  assert.equal(row.current_step,1);
+  assert.equal(row.attempt_count,0,"a successful step resets the per-step retry budget");
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,2);
+  assert.equal(row.status,"completed");
+  assert.equal(row.current_step,2);
+  assert.equal(row.lease_token,null);
+  assert.equal(row.attempt_count,0);
+  assert.equal([...usageStore.values()].reduce((sum,item)=>sum+(item.used||0),0),2);
+});
+
+test("background tasks retry transient structured-output failures with backoff and a bounded attempt count", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    const output=providerCalls===1?"not-json":JSON.stringify({summary:"Tekrar denemede tamamlandı.",checkpoint:{recovered:true},done:true});
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:output}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Tekrar deneme",goal:"Hatalı model çıktısını güvenli biçimde tekrar dene.",maxSteps:2,executionMode:"background",maxAttempts:2}});
+  const row=taskStore.get(created.data.task.id);
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1);
+  assert.equal(row.status,"queued");
+  assert.equal(row.attempt_count,1);
+  assert.equal(row.last_error,"invalid_structured_output");
+  assert.ok(row.next_attempt_at>Date.now());
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1,"a retry must not run before its backoff deadline");
+  row.next_attempt_at=Date.now()-1;
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,2);
+  assert.equal(row.status,"completed");
+  assert.equal(row.attempt_count,0);
+  assert.equal(row.last_error,null);
+});
+
+test("background tasks stop after the configured retry limit and retain a safe error code", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:"not-json"}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Sınırlı deneme",goal:"En fazla bir kez dene.",executionMode:"background",maxAttempts:1}});
+  const row=taskStore.get(created.data.task.id);
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1);
+  assert.equal(row.status,"failed");
+  assert.equal(row.attempt_count,1);
+  assert.equal(row.last_error,"invalid_structured_output");
+  assert.ok(row.expires_at>Date.now());
+});
+
+
+
+test("expired background execution leases recover to the queue without losing checkpoints", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Kesinti sonrası görev tamamlandı.",checkpoint:{resumed:true},done:true};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Kesinti kurtarma",goal:"Kaydedilmiş kontrol noktasından devam et.",executionMode:"background",maxAttempts:3}});
+  const row=taskStore.get(created.data.task.id);
+  row.status="running";
+  row.lease_token="expired-background-lease";
+  row.lease_until=Date.now()-1000;
+  row.attempt_count=1;
+  row.checkpoint_json=JSON.stringify({state:{saved:"önemli ara sonuç"},history:[{step:1,summary:"İlk adım kaydedildi."}]});
+  const checkpoint=row.checkpoint_json;
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(row.status,"queued");
+  assert.equal(row.lease_token,null);
+  assert.equal(row.checkpoint_json,checkpoint);
+  assert.equal(row.last_error,"worker_lease_expired");
+  assert.ok(row.next_attempt_at>Date.now());
+  assert.equal(providerCalls,0);
+  row.next_attempt_at=Date.now()-1;
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1);
+  assert.equal(row.status,"completed");
+  assert.equal(row.checkpoint_json.includes("resumed"),true);
 });

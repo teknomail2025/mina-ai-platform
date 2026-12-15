@@ -76,9 +76,10 @@ const DAILY_USAGE_LIMITS = Object.freeze({chat:5,image_generation:5,image_analys
 let taskSchemaReady = false;
 async function ensureTaskSchema(db) {
   if(taskSchemaReady)return;
-  await db.prepare("CREATE TABLE IF NOT EXISTS mina_tasks (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('queued','running','paused','completed','failed')), current_step INTEGER NOT NULL DEFAULT 0, max_steps INTEGER NOT NULL, checkpoint_json TEXT NOT NULL DEFAULT '{}', summary TEXT, version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER, lease_token TEXT, lease_until INTEGER)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS mina_tasks (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('queued','running','paused','completed','failed')), current_step INTEGER NOT NULL DEFAULT 0, max_steps INTEGER NOT NULL, checkpoint_json TEXT NOT NULL DEFAULT '{}', summary TEXT, version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER, lease_token TEXT, lease_until INTEGER, execution_mode TEXT NOT NULL DEFAULT 'manual' CHECK (execution_mode IN ('manual','background')), attempt_count INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3, next_attempt_at INTEGER NOT NULL DEFAULT 0, last_error TEXT)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_tasks_owner_updated ON mina_tasks(owner_id, updated_at DESC)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_tasks_expiry ON mina_tasks(expires_at)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_tasks_background_due ON mina_tasks(execution_mode,status,next_attempt_at,created_at)").run();
   taskSchemaReady=true;
 }
 function isTaskCheckpointWithinLimit(serialized, maxBytes = 20_000) {
@@ -416,8 +417,29 @@ async function cleanupExpiredTasks(db,now=Date.now()) {
 async function cleanupStaleTaskLeases(db,now=Date.now()) {
   if(!db)return {recovered:0};
   await ensureTaskSchema(db);
-  const result=await db.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE status='running' AND (lease_until IS NULL OR lease_until<=?)").bind(now,now).run();
+  const result=await db.prepare("UPDATE mina_tasks SET status=CASE WHEN execution_mode='background' AND attempt_count<max_attempts THEN 'queued' WHEN execution_mode='background' THEN 'failed' ELSE 'paused' END,next_attempt_at=CASE WHEN execution_mode='background' AND attempt_count<max_attempts THEN ? ELSE 0 END,last_error='worker_lease_expired',expires_at=CASE WHEN execution_mode='background' AND attempt_count>=max_attempts THEN ? ELSE expires_at END,lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE status='running' AND (lease_until IS NULL OR lease_until<=?)").bind(now+60_000,now+90*24*60*60*1000,now,now).run();
   return {recovered:Number(result.meta?.changes??result.changes??0)};
+}
+function taskRetryDelayMs(attemptCount) {
+  return [60_000,5*60_000,15*60_000][Math.min(Math.max(Number(attemptCount)-1,0),2)];
+}
+async function releaseTaskLease(db,task,leaseToken,{now=Date.now(),errorCode=null,retryable=true,decrementAttempt=false,restoreStatus=null}={}) {
+  const background=task.execution_mode==="background";
+  const canRetry=background&&retryable&&Number(task.attempt_count)<Number(task.max_attempts);
+  const status=restoreStatus||(canRetry?"queued":background?"failed":"paused");
+  const nextAttemptAt=canRetry?now+taskRetryDelayMs(task.attempt_count):0;
+  const expiresAt=status==="failed"?now+90*24*60*60*1000:null;
+  await db.prepare("UPDATE mina_tasks SET status=?,next_attempt_at=?,last_error=?,expires_at=?,attempt_count=CASE WHEN ?=1 THEN MAX(0,attempt_count-1) ELSE attempt_count END,lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(status,nextAttemptAt,errorCode,expiresAt,decrementAttempt?1:0,now,task.id,task.owner_id,leaseToken).run();
+  return {status,nextAttemptAt,willRetry:canRetry};
+}
+async function runOneBackgroundTask(env,now=Date.now()) {
+  if(!env.MINA_DB||!env.GEMINI_API_KEY)return {ran:false,reason:"not_configured"};
+  await ensureTaskSchema(env.MINA_DB);
+  const task=await env.MINA_DB.prepare("SELECT id,version FROM mina_tasks WHERE execution_mode='background' AND status='queued' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY COALESCE(next_attempt_at,0),created_at LIMIT 1").bind(now).first();
+  if(!task)return {ran:false,reason:"empty"};
+  const request=new Request("https://mina.local/api/tasks/"+task.id+"/advance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expectedVersion:Number(task.version)})});
+  const response=await handleTaskAdvance(request,env,corsHeaders(request,env),task.id);
+  return {ran:true,taskId:task.id,status:response.status};
 }
 async function cleanupExpiredDailyUsage(db,now=Date.now()) {
  if(!db)return {usageRows:0,refundRows:0};
@@ -440,23 +462,23 @@ async function handleTaskAdvance(request,env,cors,taskId){
       if(!env.GEMINI_API_KEY)return json({error:"Görev yürütme için Gemini sağlayıcısı yapılandırılmamış."},503,cors);
       try{
         await ensureTaskSchema(env.MINA_DB);
-        const ownerId=String(env.ADMIN_USERNAME||"admin"),now=Date.now(),leaseToken=crypto.randomUUID(),leaseUntil=now+5*60*1000;
+        const ownerId=String(env.ADMIN_USERNAME||"admin"),now=Date.now(),leaseToken=crypto.randomUUID(),leaseUntil=now+15*60*1000;
         const current=await env.MINA_DB.prepare("SELECT * FROM mina_tasks WHERE id = ? AND owner_id = ?").bind(taskId,ownerId).first();
         if(!current)return json({error:"Görev bulunamadı."},404,cors);
         if(Number(current.version)!==advanceRequest.value.expectedVersion)return json({error:"Görev sürümü değişti. Son durumu okuyup yeniden dene.",conflict:true,currentVersion:Number(current.version)},409,cors);
         if(!["queued","paused","running"].includes(current.status))return json({error:"Bu görev artık yürütülebilir durumda değil."},409,cors);
         if(current.status==="running"&&Number(current.lease_until)>now)return json({error:"Bu görev başka bir işlem tarafından yürütülüyor.",busy:true,retryAfterSeconds:Math.max(1,Math.ceil((Number(current.lease_until)-now)/1000))},409,cors);
         if(Number(current.current_step)>=Number(current.max_steps))return json({error:"Görev adım sınırına ulaştı. Yeni bir görev oluşturarak devam ettirebilirsin."},409,cors);
-        const locked=await env.MINA_DB.prepare("UPDATE mina_tasks SET status='running',lease_token=?,lease_until=?,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? AND (status IN ('queued','paused') OR (status='running' AND (lease_until IS NULL OR lease_until<=?))) RETURNING id,title,goal,current_step,max_steps,checkpoint_json,version").bind(leaseToken,leaseUntil,now,taskId,ownerId,Number(current.version),now).first();
+        const locked=await env.MINA_DB.prepare("UPDATE mina_tasks SET status='running',lease_token=?,lease_until=?,attempt_count=attempt_count+1,next_attempt_at=0,last_error=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? AND (status IN ('queued','paused') OR (status='running' AND (lease_until IS NULL OR lease_until<=?))) RETURNING id,owner_id,title,goal,current_step,max_steps,checkpoint_json,version,execution_mode,attempt_count,max_attempts").bind(leaseToken,leaseUntil,now,taskId,ownerId,Number(current.version),now).first();
         if(!locked)return json({error:"Görev başka bir işlemde değişti veya kilitlendi. Son durumu yeniden oku.",conflict:true},409,cors);
         let reservation;
         try{reservation=await reserveDailyUsage(env.MINA_DB,ownerId,"chat");}
         catch(error){
-          await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(current.status==="queued"?"queued":"paused",Date.now(),taskId,ownerId,leaseToken).run();
+          await releaseTaskLease(env.MINA_DB,locked,leaseToken,{errorCode:null,retryable:false,decrementAttempt:true,restoreStatus:current.status==="queued"?"queued":"paused"});
           return json({error:"Görev yürütme kotası kontrol edilemedi."},503,cors);
         }
         if(!reservation.allowed){
-          await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(current.status==="queued"?"queued":"paused",Date.now(),taskId,ownerId,leaseToken).run();
+          await releaseTaskLease(env.MINA_DB,locked,leaseToken,{errorCode:null,retryable:false,decrementAttempt:true,restoreStatus:current.status==="queued"?"queued":"paused"});
           return json({error:"Günlük yapay zekâ görev kotan doldu.",quota:{type:"chat",used:reservation.used,limit:reservation.limit,remaining:0,day:reservation.day}},429,cors);
         }
         try{
@@ -469,18 +491,19 @@ async function handleTaskAdvance(request,env,cors,taskId){
           const modelResult=await callGeminiWithFallback(env,DEFAULT_MODEL,taskPayload);
           if(!modelResult.response.ok){
             await refundDailyUsage(env.MINA_DB,ownerId,"chat",reservation.day,reservation.reservationId);
-            await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(current.status==="queued"?"queued":"paused",Date.now(),taskId,ownerId,leaseToken).run();
-            return json({error:"Görev adımı sağlayıcı tarafından tamamlanamadı.",provider_status:modelResult.response.status},modelResult.response.status===429?429:502,cors);
+            const providerStatus=modelResult.response.status;
+            await releaseTaskLease(env.MINA_DB,locked,leaseToken,{errorCode:"provider_http_"+providerStatus,retryable:[408,425,429,500,502,503,504].includes(providerStatus)||providerStatus>=500});
+            return json({error:"Görev adımı sağlayıcı tarafından tamamlanamadı.",provider_status:providerStatus},providerStatus===429?429:502,cors);
           }
           const raw=await modelResult.response.text();let parsed={};try{parsed=JSON.parse(raw);}catch{}
           const output=(parsed?.candidates?.[0]?.content?.parts||[]).map(part=>part.text||"").join("").trim();
           let stepResult;
           try{stepResult=JSON.parse(output);}catch{
-            await env.MINA_DB.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(Date.now(),taskId,ownerId,leaseToken).run();
+            await releaseTaskLease(env.MINA_DB,locked,leaseToken,{errorCode:"invalid_structured_output",retryable:true});
             return json({error:"Görev adımı yapılandırılmış sonuç üretmedi; önceki kontrol noktası korundu."},502,cors);
           }
           if(!stepResult||typeof stepResult!=="object"||Array.isArray(stepResult)||typeof stepResult.summary!=="string"||!stepResult.summary.trim()||stepResult.summary.length>4000||!validTaskCheckpoint(stepResult.checkpoint)||typeof stepResult.done!=="boolean"){
-            await env.MINA_DB.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(Date.now(),taskId,ownerId,leaseToken).run();
+            await releaseTaskLease(env.MINA_DB,locked,leaseToken,{errorCode:"invalid_step_schema",retryable:true});
             return json({error:"Görev adımı sonucu doğrulanamadı; önceki kontrol noktası korundu."},502,cors);
           }
           const history=Array.isArray(priorCheckpoint.history)?priorCheckpoint.history.slice(-19):[];
@@ -491,18 +514,18 @@ async function handleTaskAdvance(request,env,cors,taskId){
           const checkpoint={...priorCheckpoint,state:stepResult.checkpoint,history,sources};
           const checkpointJson=JSON.stringify(checkpoint);
           if(!isTaskCheckpointWithinLimit(checkpointJson)){
-            await env.MINA_DB.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(Date.now(),taskId,ownerId,leaseToken).run();
+            await releaseTaskLease(env.MINA_DB,locked,leaseToken,{errorCode:"checkpoint_size_limit",retryable:false});
             return json({error:"Yeni kontrol noktası 20000 karakter sınırını aşıyor; önceki kayıt korundu."},413,cors);
           }
           const completed=stepResult.done===true;
           const nextStatus=completed?"completed":nextStep>=Number(locked.max_steps)?"paused":"queued";
           const updatedAt=Date.now(),expiresAt=completed?updatedAt+90*24*60*60*1000:null;
-          const saved=await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,current_step=?,checkpoint_json=?,summary=?,version=version+1,updated_at=?,expires_at=?,lease_token=NULL,lease_until=NULL WHERE id=? AND owner_id=? AND lease_token=? AND version=? RETURNING version").bind(nextStatus,nextStep,checkpointJson,stepResult.summary.trim(),updatedAt,expiresAt,taskId,ownerId,leaseToken,Number(locked.version)).first();
+          const saved=await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,current_step=?,checkpoint_json=?,summary=?,attempt_count=0,next_attempt_at=0,last_error=NULL,version=version+1,updated_at=?,expires_at=?,lease_token=NULL,lease_until=NULL WHERE id=? AND owner_id=? AND lease_token=? AND version=? RETURNING version").bind(nextStatus,nextStep,checkpointJson,stepResult.summary.trim(),updatedAt,expiresAt,taskId,ownerId,leaseToken,Number(locked.version)).first();
           if(!saved)return json({error:"Görev sonucu kaydedilemedi; görev kilidi değişmiş olabilir.",conflict:true},409,cors);
           return json({advanced:true,taskId,status:nextStatus,currentStep:nextStep,maxSteps:Number(locked.max_steps),done:completed,summary:stepResult.summary.trim(),checkpoint,sources,version:Number(saved.version),quota:{used:reservation.used,limit:reservation.limit,remaining:reservation.remaining,day:reservation.day},model:modelResult.model},200,{...cors,"Cache-Control":"no-store"});
         }catch(error){
           await refundDailyUsage(env.MINA_DB,ownerId,"chat",reservation.day,reservation.reservationId);
-          await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND lease_token=?").bind(current.status==="queued"?"queued":"paused",Date.now(),taskId,ownerId,leaseToken).run();
+          await releaseTaskLease(env.MINA_DB,locked,leaseToken,{errorCode:"execution_error",retryable:true});
           return json({error:"Görev adımı çalıştırılamadı. Önceki kontrol noktası korundu."},502,cors);
         }
       }catch(error){return json({error:"Görev yürütme sistemi şu anda kullanılamıyor."},503,cors);}
@@ -512,7 +535,9 @@ async function createTaskPlan(body,env,cors){
   const title=typeof body.title==="string"?body.title.trim():"";
   const goal=typeof body.goal==="string"?body.goal.trim():"";
   const requestedMaxSteps=body.maxSteps===undefined?10:body.maxSteps;
-  if(!title||title.length>200||!goal||goal.length>12000||!Number.isInteger(requestedMaxSteps)||requestedMaxSteps<1||requestedMaxSteps>20)return json({error:"Görev başlığı 1-200, hedef 1-12000 karakter ve adım üst sınırı 1-20 arasında olmalı."},400,cors);
+  const executionMode=body.executionMode===undefined?"manual":body.executionMode;
+  const maxAttempts=body.maxAttempts===undefined?3:body.maxAttempts;
+  if(!title||title.length>200||!goal||goal.length>12000||!Number.isInteger(requestedMaxSteps)||requestedMaxSteps<1||requestedMaxSteps>20||!["manual","background"].includes(executionMode)||!Number.isInteger(maxAttempts)||maxAttempts<1||maxAttempts>5)return json({error:"Görev başlığı/hedefi, adım sınırı, executionMode veya maxAttempts geçersiz."},400,cors);
   if(!env.GEMINI_API_KEY)return json({error:"Görev planlama için Gemini sağlayıcısı yapılandırılmamış."},503,cors);
   const ownerId=String(env.ADMIN_USERNAME||"admin");
   let reservation;
@@ -543,8 +568,8 @@ async function createTaskPlan(body,env,cors){
     }
     await ensureTaskSchema(env.MINA_DB);
     const now=Date.now(),id=crypto.randomUUID(),maxSteps=plan.length;
-    await env.MINA_DB.prepare("INSERT INTO mina_tasks (id,owner_id,title,goal,status,current_step,max_steps,checkpoint_json,summary,version,created_at,updated_at,expires_at) VALUES (?,?,?,?,'queued',0,?,?,NULL,1,?,?,NULL)").bind(id,ownerId,title,goal,maxSteps,checkpointJson,now,now).run();
-    return json({task:{id,title,goal,status:"queued",currentStep:0,maxSteps,checkpoint,summary:null,version:1,createdAt:now,updatedAt:now},plan,quota:{used:reservation.used,limit:reservation.limit,remaining:reservation.remaining,day:reservation.day},model:modelResult.model},201,{...cors,"Cache-Control":"no-store"});
+    await env.MINA_DB.prepare("INSERT INTO mina_tasks (id,owner_id,title,goal,status,current_step,max_steps,checkpoint_json,summary,version,created_at,updated_at,expires_at,execution_mode,attempt_count,max_attempts,next_attempt_at,last_error) VALUES (?,?,?,?,'queued',0,?,?,NULL,1,?,?,NULL,?,0,?,0,NULL)").bind(id,ownerId,title,goal,maxSteps,checkpointJson,now,now,executionMode,maxAttempts).run();
+    return json({task:{id,title,goal,status:"queued",currentStep:0,maxSteps,checkpoint,summary:null,version:1,executionMode,attemptCount:0,maxAttempts,nextAttemptAt:0,lastError:null,createdAt:now,updatedAt:now},plan,quota:{used:reservation.used,limit:reservation.limit,remaining:reservation.remaining,day:reservation.day},model:modelResult.model},201,{...cors,"Cache-Control":"no-store"});
   }catch(error){
     await refundDailyUsage(env.MINA_DB,ownerId,"chat",reservation.day,reservation.reservationId);
     return json({error:"Görev planlanamadı; görev kaydı oluşturulmadı."},502,cors);
@@ -558,6 +583,7 @@ export default {
    await cleanupExpiredDailyUsage(env.MINA_DB);
    await cleanupExpiredTasks(env.MINA_DB);
    await cleanupStaleTaskLeases(env.MINA_DB);
+   await runOneBackgroundTask(env);
  } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
@@ -622,12 +648,14 @@ export default {
     const title=typeof body.title==="string"?body.title.trim():"";
     const goal=typeof body.goal==="string"?body.goal.trim():"";
     const maxSteps=body.maxSteps===undefined?10:body.maxSteps;
-    if(!title||title.length>200||!goal||goal.length>12000||!Number.isInteger(maxSteps)||maxSteps<1||maxSteps>20)return json({error:"Görev başlığı 1-200, hedef 1-12000 karakter ve adım sayısı 1-20 arasında olmalı."},400,cors);
+    const executionMode=body.executionMode===undefined?"manual":body.executionMode;
+    const maxAttempts=body.maxAttempts===undefined?3:body.maxAttempts;
+    if(!title||title.length>200||!goal||goal.length>12000||!Number.isInteger(maxSteps)||maxSteps<1||maxSteps>20||!["manual","background"].includes(executionMode)||!Number.isInteger(maxAttempts)||maxAttempts<1||maxAttempts>5)return json({error:"Görev başlığı/hedefi, adım sınırı, executionMode veya maxAttempts geçersiz."},400,cors);
     try{
       await ensureTaskSchema(env.MINA_DB);
       const now=Date.now(),id=crypto.randomUUID(),ownerId=String(env.ADMIN_USERNAME||"admin");
-      await env.MINA_DB.prepare("INSERT INTO mina_tasks (id,owner_id,title,goal,status,current_step,max_steps,checkpoint_json,summary,version,created_at,updated_at,expires_at) VALUES (?,?,?,?,'queued',0,?,'{}',NULL,1,?,?,NULL)").bind(id,ownerId,title,goal,maxSteps,now,now).run();
-      const task={id,title,goal,status:"queued",currentStep:0,maxSteps,checkpoint:{},summary:null,version:1,createdAt:now,updatedAt:now};
+      await env.MINA_DB.prepare("INSERT INTO mina_tasks (id,owner_id,title,goal,status,current_step,max_steps,checkpoint_json,summary,version,created_at,updated_at,expires_at,execution_mode,attempt_count,max_attempts,next_attempt_at,last_error) VALUES (?,?,?,?,'queued',0,?,'{}',NULL,1,?,?,NULL,?,0,?,0,NULL)").bind(id,ownerId,title,goal,maxSteps,now,now,executionMode,maxAttempts).run();
+      const task={id,title,goal,status:"queued",currentStep:0,maxSteps,checkpoint:{},summary:null,version:1,executionMode,attemptCount:0,maxAttempts,nextAttemptAt:0,lastError:null,createdAt:now,updatedAt:now};
       return json({task},201,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Görev güvenli biçimde kaydedilemedi."},503,cors);}
   }
@@ -635,8 +663,8 @@ export default {
     try{
       await ensureTaskSchema(env.MINA_DB);
       const ownerId=String(env.ADMIN_USERNAME||"admin");
-      const rows=await env.MINA_DB.prepare("SELECT id,title,goal,status,current_step,max_steps,summary,version,created_at,updated_at,expires_at FROM mina_tasks WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 50").bind(ownerId).all();
-      return json({tasks:(rows.results||[]).map(row=>({id:row.id,title:row.title,goal:row.goal,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),summary:row.summary??null,version:Number(row.version),createdAt:Number(row.created_at),updatedAt:Number(row.updated_at),expiresAt:row.expires_at===null?null:Number(row.expires_at)}))},200,{...cors,"Cache-Control":"no-store"});
+      const rows=await env.MINA_DB.prepare("SELECT id,title,goal,status,current_step,max_steps,summary,version,created_at,updated_at,expires_at,execution_mode,attempt_count,max_attempts,next_attempt_at,last_error FROM mina_tasks WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 50").bind(ownerId).all();
+      return json({tasks:(rows.results||[]).map(row=>({id:row.id,title:row.title,goal:row.goal,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),summary:row.summary??null,version:Number(row.version),executionMode:row.execution_mode||"manual",attemptCount:Number(row.attempt_count||0),maxAttempts:Number(row.max_attempts||3),nextAttemptAt:Number(row.next_attempt_at||0),lastError:row.last_error??null,createdAt:Number(row.created_at),updatedAt:Number(row.updated_at),expiresAt:row.expires_at===null?null:Number(row.expires_at)}))},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Görev listesi okunamadı."},503,cors);}
   }
   const taskMatch=url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})(?:\/(checkpoint|advance|run|reopen))?$/i);
@@ -648,14 +676,15 @@ export default {
     try{
       await ensureTaskSchema(env.MINA_DB);
       const ownerId=String(env.ADMIN_USERNAME||"admin"),now=Date.now();
-      const current=await env.MINA_DB.prepare("SELECT status,version,lease_token,lease_until FROM mina_tasks WHERE id=? AND owner_id=?").bind(taskMatch[1],ownerId).first();
+      const current=await env.MINA_DB.prepare("SELECT status,version,lease_token,lease_until,execution_mode FROM mina_tasks WHERE id=? AND owner_id=?").bind(taskMatch[1],ownerId).first();
       if(!current)return json({error:"Görev bulunamadı."},404,cors);
       if(Number(current.version)!==body.expectedVersion)return json({error:"Görev sürümü değişti. Son durumu okuyup yeniden dene.",conflict:true,currentVersion:Number(current.version)},409,cors);
       if(current.status!=="failed")return json({error:"Yalnızca başarısız görevler yeniden açılabilir."},409,cors);
       if(current.lease_token&&Number(current.lease_until)>now)return json({error:"Görevde hâlâ etkin bir yürütme kilidi var; yeniden açma güvenlik için durduruldu."},409,cors);
-      const updated=await env.MINA_DB.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,expires_at=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? AND status='failed' AND (lease_token IS NULL OR lease_until IS NULL OR lease_until<=?) RETURNING version").bind(now,taskMatch[1],ownerId,body.expectedVersion,now).first();
+      const reopenStatus=current.execution_mode==="background"?"queued":"paused";
+      const updated=await env.MINA_DB.prepare("UPDATE mina_tasks SET status=?,lease_token=NULL,lease_until=NULL,expires_at=NULL,next_attempt_at=0,attempt_count=0,last_error=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? AND status='failed' AND (lease_token IS NULL OR lease_until IS NULL OR lease_until<=?) RETURNING version").bind(reopenStatus,now,taskMatch[1],ownerId,body.expectedVersion,now).first();
       if(!updated)return json({error:"Görev eşzamanlı olarak değiştirildi. Son sürümü alıp yeniden dene.",conflict:true},409,cors);
-      return json({reopened:true,taskId:taskMatch[1],status:"paused",version:Number(updated.version),updatedAt:now},200,{...cors,"Cache-Control":"no-store"});
+      return json({reopened:true,taskId:taskMatch[1],status:reopenStatus,version:Number(updated.version),updatedAt:now},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Başarısız görev güvenli biçimde yeniden açılamadı."},503,cors);}
   }
   if(taskMatch&&taskMatch[2]==="advance"&&request.method==="POST")return handleTaskAdvance(request,env,cors,taskMatch[1]);
@@ -1083,8 +1112,8 @@ export default {
     if(taskMode==="list"){
       try{
         await ensureTaskSchema(env.MINA_DB);
-        const rows=await env.MINA_DB.prepare("SELECT id,title,status,current_step,max_steps,summary,version,updated_at FROM mina_tasks WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 20").bind(String(env.ADMIN_USERNAME||"admin")).all();
-        const tasks=(rows.results||[]).map(row=>({id:row.id,title:row.title,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),summary:row.summary??null,version:Number(row.version),updatedAt:Number(row.updated_at)}));
+        const rows=await env.MINA_DB.prepare("SELECT id,title,status,current_step,max_steps,summary,version,updated_at,execution_mode,attempt_count,max_attempts,next_attempt_at,last_error FROM mina_tasks WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 20").bind(String(env.ADMIN_USERNAME||"admin")).all();
+        const tasks=(rows.results||[]).map(row=>({id:row.id,title:row.title,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),summary:row.summary??null,version:Number(row.version),executionMode:row.execution_mode||"manual",attemptCount:Number(row.attempt_count||0),maxAttempts:Number(row.max_attempts||3),nextAttemptAt:Number(row.next_attempt_at||0),lastError:row.last_error??null,updatedAt:Number(row.updated_at)}));
         const statusLabels={queued:"kuyrukta",running:"çalışıyor",paused:"duraklatıldı",completed:"tamamlandı",failed:"başarısız"};
         const content=tasks.length?"Baba, son "+tasks.length+" kayıtlı görevin burada. "+tasks.map((task,index)=>(index+1)+". "+task.title+" — "+(statusLabels[task.status]||task.status)+" ("+task.currentStep+"/"+task.maxSteps+")").join("; "):"Baba, henüz kayıtlı bir görevin yok.";
         return json({choices:[{message:{role:"assistant",content}}],tasks,taskList:true},200,{...cors,"Cache-Control":"no-store"});
@@ -1097,7 +1126,7 @@ export default {
         const row=await env.MINA_DB.prepare("SELECT * FROM mina_tasks WHERE id = ? AND owner_id = ?").bind(body.taskId,String(env.ADMIN_USERNAME||"admin")).first();
         if(!row)return json({error:"Görev bulunamadı."},404,cors);
         let checkpoint={};try{checkpoint=JSON.parse(row.checkpoint_json);}catch{return json({error:"Görev kayıt bütünlüğü doğrulanamadı."},503,cors);}
-        const task={id:row.id,title:row.title,goal:row.goal,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),checkpoint,summary:row.summary??null,version:Number(row.version),createdAt:Number(row.created_at),updatedAt:Number(row.updated_at),expiresAt:row.expires_at===null?null:Number(row.expires_at)};
+        const task={id:row.id,title:row.title,goal:row.goal,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),checkpoint,summary:row.summary??null,version:Number(row.version),executionMode:row.execution_mode||"manual",attemptCount:Number(row.attempt_count||0),maxAttempts:Number(row.max_attempts||3),nextAttemptAt:Number(row.next_attempt_at||0),lastError:row.last_error??null,createdAt:Number(row.created_at),updatedAt:Number(row.updated_at),expiresAt:row.expires_at===null?null:Number(row.expires_at)};
         const statusLabels={queued:"kuyrukta",running:"çalışıyor",paused:"duraklatıldı",completed:"tamamlandı",failed:"başarısız"};
         const content="Baba, \""+task.title+"\" görevinin durumu: "+(statusLabels[task.status]||task.status)+". İlerleme: "+task.currentStep+"/"+task.maxSteps+". "+(task.summary||"Henüz bir sonuç özeti kaydedilmedi.");
         return json({choices:[{message:{role:"assistant",content}}],task,taskStatus:true},200,{...cors,"Cache-Control":"no-store"});
@@ -1123,11 +1152,11 @@ export default {
     if(!goal)return json({error:"Görev planı için son kullanıcı mesajında bir hedef yazılmalı."},400,cors);
     const requestedTitle=typeof body.taskTitle==="string"?body.taskTitle.trim():"";
     const title=(requestedTitle||goal.split(/[.!?\n]/)[0].trim().slice(0,200)||"Sohbet görevi").slice(0,200);
-    const planned=await createTaskPlan({title,goal,maxSteps:body.taskMaxSteps,allowWeb:body.taskAllowWeb===true},env,cors);
+    const planned=await createTaskPlan({title,goal,maxSteps:body.taskMaxSteps,allowWeb:body.taskAllowWeb===true,executionMode:body.taskExecutionMode===undefined?"manual":body.taskExecutionMode,maxAttempts:body.taskMaxAttempts===undefined?3:body.taskMaxAttempts},env,cors);
     if(!planned.ok)return planned;
     const plannedData=await planned.json();
     if(taskMode==="plan"){
-      return json({choices:[{message:{role:"assistant",content:"Baba, görev planını hazırladım ve güvenli biçimde kaydettim. Henüz hiçbir adımı çalıştırmadım. İstediğinde görev yürütmesini başlatabilirsin."}}],task:plannedData.task,plan:plannedData.plan,quota:plannedData.quota,model:plannedData.model,taskExecutionStarted:false},201,{...cors,"Cache-Control":"no-store"});
+      return json({choices:[{message:{role:"assistant",content:plannedData.task.executionMode==="background"?"Baba, görev planını hazırladım. Arka plan kuyruğuna aldım; sunucu görev adımlarını sırayla yürütecek. İstediğinde duraklatabilirsin.":"Baba, görev planını hazırladım ve güvenli biçimde kaydettim. Henüz hiçbir adımı çalıştırmadım. İstediğinde görev yürütmesini başlatabilirsin."}}],task:plannedData.task,plan:plannedData.plan,quota:plannedData.quota,model:plannedData.model,taskExecutionStarted:false},201,{...cors,"Cache-Control":"no-store"});
     }
     const steps=[];let version=plannedData.task.version,stoppedReason=null,executionError=null;
     for(let index=0;index<taskMaxAdvances;index++){
