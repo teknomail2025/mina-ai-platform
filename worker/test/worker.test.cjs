@@ -943,6 +943,7 @@ test("MinaData rejects stale memory editor writes without overwriting newer note
   assert.equal(latest.data.memory, "İlk kayıt");
   const updated = await call(worker, "/api/memory", { method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Güncellenmiş kayıt", expectedUpdatedAt: first.data.updatedAt } });
   assert.equal(updated.status, 200);
+  assert.ok(updated.data.updatedAt > first.data.updatedAt, "memory revision must advance even within the same millisecond");
   const staleUpdate = await call(worker, "/api/memory", { method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Eski sürüm", expectedUpdatedAt: first.data.updatedAt } });
   assert.equal(staleUpdate.status, 409);
   const final = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
