@@ -903,7 +903,7 @@ export default {
       await ensureMemorySchema(env.MINA_DB);
       const expectedUpdatedAt=parsedMemory.value.expectedUpdatedAt;
       if(expectedUpdatedAt!==null&&(!Number.isSafeInteger(expectedUpdatedAt)||expectedUpdatedAt<0))return json({error:"Hafıza sürümü geçersiz. Önce hafızayı yeniden yükle."},400,cors);
-      const updatedAt=Date.now();
+      const updatedAt=Math.max(Date.now(),(expectedUpdatedAt||0)+1);
       let write;
       if(expectedUpdatedAt===null){
         write=await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_admin_memory (id, memory_text, updated_at) VALUES (1, ?, ?)").bind(memoryText,updatedAt).run();
@@ -1253,7 +1253,8 @@ export default {
       if(duplicate){saved=true;break;}
       const nextMemory=[currentMemory,note].filter(Boolean).join("\n");
       if(!isValidMemoryText(nextMemory))return json({error:"MinaData hafızası 2000 karakter/8000 bayt sınırına ulaştı. Eski veya önemsiz notları ayarlardan düzenleyebilirsin."},409,cors);
-      const update=await env.MINA_DB.prepare("UPDATE mina_admin_memory SET memory_text = ?, updated_at = ? WHERE id = 1 AND memory_text = ?").bind(nextMemory,Date.now(),currentMemory).run();
+      const memoryUpdatedAt=Math.max(Date.now(),Number(memoryRow?.updated_at||0)+1);
+      const update=await env.MINA_DB.prepare("UPDATE mina_admin_memory SET memory_text = ?, updated_at = ? WHERE id = 1 AND memory_text = ?").bind(nextMemory,memoryUpdatedAt,currentMemory).run();
       if(Number(update.meta?.changes)===1){currentMemory=nextMemory;saved=true;break;}
     }
     if(!saved)return json({error:"Hafıza eşzamanlı olarak değiştirildi. Lütfen isteği yeniden dene."},503,{...cors,"Cache-Control":"no-store"});
