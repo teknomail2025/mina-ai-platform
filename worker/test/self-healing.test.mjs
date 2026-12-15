@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, parsePatchOutput, createRunnerApprovalSignature } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, createRunnerApprovalSignature } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -362,4 +362,49 @@ test("runner follow-up incident IDs are deterministic UUIDs scoped to proposal, 
   assert.match(worker, /crypto\.subtle\.digest\("SHA-256"/);
   assert.match(worker, /String\(run\.run_attempt \|\| 1\)/);
   assert.match(worker, /bytes\[6\] = \(bytes\[6\] & 0x0f\) \| 0x50/);
+});
+
+
+test("repair file suggestions require an exact Worker stack frame with a line number", () => {
+  const suggestions = ["worker/src/index.js", "app.js", "auth.js", "../../secrets.env"];
+  assert.deepEqual(
+    filterEvidenceSupportedFiles(suggestions, {
+      source: "worker",
+      stack: "Error: failure\\n    at handleRequest (worker/src/index.js:88:4)"
+    }),
+    ["worker/src/index.js"]
+  );
+  assert.deepEqual(
+    filterEvidenceSupportedFiles(suggestions, {
+      source: "worker",
+      stack: "Error: failure\\n    at handleRequest (worker/src/index.js)"
+    }),
+    []
+  );
+});
+
+test("repair file suggestions fail closed for non-Worker or missing stack evidence", () => {
+  const suggestions = ["worker/src/index.js", "app.js"];
+  assert.deepEqual(filterEvidenceSupportedFiles(suggestions, {
+    source: "manual",
+    stack: "at handler (worker/src/index.js:88:4)"
+  }), []);
+  assert.deepEqual(filterEvidenceSupportedFiles(suggestions, {
+    source: "worker",
+    stack: ""
+  }), []);
+  assert.deepEqual(filterEvidenceSupportedFiles(suggestions, null), []);
+});
+
+test("diagnosis route filters AI file suggestions before persisting a repair proposal", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/diagnose" && request.method === "POST")');
+  const end = worker.indexOf("const patchMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const filter = route.indexOf("diagnosis.suggested_files = filterEvidenceSupportedFiles");
+  const insert = route.indexOf("INSERT INTO mina_self_healing_proposals");
+  assert.ok(filter >= 0 && insert > filter, "file evidence filtering must happen before proposal persistence");
+  assert.match(route, /suggested_files may contain only allowlisted paths that appear as exact file:line or file:line:column frames in the Worker stack/);
 });
