@@ -26,15 +26,15 @@ function detectDisrespect(text) {
 function containsSensitiveMemoryData(value) {
   const text = String(value || "");
   return /(?:şifre|parola|password|api[_ -]?key|api anahtar(?:ı|i)|access[_ -]?token|erişim belirteci|secret(?:[_ -]?key)?|kredi kartı|cvv)/i.test(text)
-    || /\\bBearer\\s+[A-Za-z0-9._~+/-]{12,}={0,2}/i.test(text)
+    || /\bBearer\s+[A-Za-z0-9._~+/-]{12,}={0,2}/i.test(text)
     || /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/i.test(text)
-    || /\\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\\b/.test(text);
+    || /\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/.test(text);
 }
 function isValidMemoryText(value) {
   return typeof value === "string"
     && Array.from(value).length <= 2000
     && new TextEncoder().encode(value).byteLength <= 8000
-    && !/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/.test(value);
+    && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
 }
 let memorySchemaReady = false;
 async function ensureMemorySchema(db) {
@@ -1143,7 +1143,7 @@ export default {
   const rememberMatch=actualUserRequest.match(/^(?:mina[, ]*)?(?:bunu hatırla|bunu unutma|hafızana kaydet|hafızana ekle|remember this|save this to memory)\s*[:\-]?\s*(.+)$/i);
   if(rememberMatch&&!body.image){
     const note=rememberMatch[1].trim();
-    if(!note||Array.from(note).length>1500||new TextEncoder().encode(note).byteLength>6000||/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/.test(note))return json({error:"Hafızaya eklenecek not 1-1500 karakter arasında olmalı ve geçersiz kontrol karakteri içermemeli."},400,cors);
+    if(!note||Array.from(note).length>1500||new TextEncoder().encode(note).byteLength>6000||/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(note))return json({error:"Hafızaya eklenecek not 1-1500 karakter arasında olmalı ve geçersiz kontrol karakteri içermemeli."},400,cors);
     if(containsSensitiveMemoryData(note))return json({choices:[{message:{role:"assistant",content:"Baba, güvenliğin için şifre, API anahtarı, erişim belirteci veya ödeme bilgisi gibi sırları hafızama kaydetmiyorum."}}],provider:"Mina Core",memory_saved:false},200,cors);
     if(/\b(?:yarın|bugün|bu akşam|şu an|geçici hatırlatma|hatırlat)\b/i.test(note))return json({choices:[{message:{role:"assistant",content:"Baba, geçici hatırlatmaları kalıcı hafızama eklemiyorum. Uzun süre geçerli bir bilgiyse yeniden yazabilirsin."}}],provider:"Mina Core",memory_saved:false},200,cors);
     await ensureMemorySchema(env.MINA_DB);
@@ -1154,7 +1154,7 @@ export default {
     for(let attempt=0;attempt<5;attempt++){
       const memoryRow=await env.MINA_DB.prepare("SELECT memory_text FROM mina_admin_memory WHERE id = 1").first();
       currentMemory=typeof memoryRow?.memory_text==="string"?memoryRow.memory_text:"";
-      duplicate=currentMemory.split(/\\r?\\n/).some(line=>line.trim().toLocaleLowerCase("tr-TR")===note.toLocaleLowerCase("tr-TR"));
+      duplicate=currentMemory.split(/\r?\n/).some(line=>line.trim().toLocaleLowerCase("tr-TR")===note.toLocaleLowerCase("tr-TR"));
       if(duplicate){saved=true;break;}
       const nextMemory=[currentMemory,note].filter(Boolean).join("\n");
       if(!isValidMemoryText(nextMemory))return json({error:"MinaData hafızası 2000 karakter/8000 bayt sınırına ulaştı. Eski veya önemsiz notları ayarlardan düzenleyebilirsin."},409,cors);
