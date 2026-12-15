@@ -357,6 +357,36 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
           // Keep D1 patch state available when GitHub status lookup is temporarily unavailable.
         }
       }
+      const runnerJobs = new Map();
+      const trackedRuns = rows
+        .map(row => runnerRuns.get(String(row.id).toLowerCase()) || null)
+        .filter(Boolean)
+        .slice(0, 10);
+      if (env.GITHUB_ACTIONS_TOKEN && trackedRuns.length) {
+        await Promise.all(trackedRuns.map(async run => {
+          try {
+            const response = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/runs/" + encodeURIComponent(String(run.id)) + "/jobs?per_page=100", {
+              headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+              signal: AbortSignal.timeout(7000)
+            });
+            if (!response.ok) return;
+            const payload = await response.json();
+            const jobs = (Array.isArray(payload.jobs) ? payload.jobs : []).slice(0, 10).map(job => ({
+              name: typeof job.name === "string" ? job.name.slice(0, 120) : "Unnamed job",
+              status: typeof job.status === "string" ? job.status : null,
+              conclusion: typeof job.conclusion === "string" ? job.conclusion : null,
+              steps: (Array.isArray(job.steps) ? job.steps : []).slice(0, 25).map(step => ({
+                name: typeof step.name === "string" ? step.name.slice(0, 160) : "Unnamed step",
+                status: typeof step.status === "string" ? step.status : null,
+                conclusion: typeof step.conclusion === "string" ? step.conclusion : null
+              }))
+            }));
+            runnerJobs.set(String(run.id), jobs);
+          } catch {
+            // A failed per-run lookup must not hide the workflow-level result or D1 state.
+          }
+        }));
+      }
       const proposals = rows.map(row => {
         const run = runnerRuns.get(String(row.id).toLowerCase()) || null;
         return {
@@ -370,6 +400,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
           patchGenerated: !!row.patch_id, runnerDispatched: row.patch_status === "runner_dispatched",
           runnerStatus: run?.status || null, runnerConclusion: run?.conclusion || null,
           runnerUrl: run?.html_url || null, runnerUpdatedAt: run?.updated_at || null,
+          runnerJobs: run ? runnerJobs.get(String(run.id)) || null : null,
           testsExecuted: false,
           applied: false
         };
