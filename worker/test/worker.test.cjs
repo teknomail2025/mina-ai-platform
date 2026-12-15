@@ -3200,6 +3200,17 @@ test("durable memory character limit includes newline separators exactly", () =>
   assert.ok(smaller.length <= exactLimit - 1);
 });
 
+test("memory context prioritizes the most relevant note before applying the character budget", () => {
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
+  assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
+  const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
+  const lowerPriority = "Mina İzmir'de yaşar.";
+  const higherPriority = "Mina Türkçe konuşur ve Türkçe iletişim kurar.";
+  const memory = [lowerPriority, higherPriority].join("\n");
+  const query = [{ role: "user", content: "Mina Türkçe konuşur, Türkçe iletişim kurar mı? Ayrıca İzmir'de yaşar mı?" }];
+  assert.equal(select(memory, query, higherPriority.length), higherPriority);
+});
+
 test("deterministic memory relevance fails closed for empty or unrelated context and enforces a size bound", () => {
   const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
