@@ -2456,6 +2456,41 @@ test("Mina only saves long-term memory when the user explicitly asks", async () 
   assert.doesNotMatch(finalMemory.data.memory, /gizli-değer/);
 });
 
+test("Mina can explicitly replace and delete exact durable memory notes", async () => {
+  const { worker, mockDb } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const first = await call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Bunu hatırla: Mina'nın eski ana dili İngilizcedir." }] } });
+  assert.equal(first.status, 200);
+  const second = await call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Bunu hatırla: Mina projesi önce test edilmelidir." }] } });
+  assert.equal(second.status, 200);
+  const updated = await call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Hafızadaki bilgiyi güncelle: Mina'nın eski ana dili İngilizcedir. => Mina'nın ana dili Türkçedir." }] } });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.memory_saved, true);
+  assert.match(updated.data.memory_updated, /Mina'nın ana dili Türkçedir/);
+  assert.doesNotMatch(updated.data.memory_updated, /eski ana dili İngilizcedir/);
+  assert.match(updated.data.memory_updated, /Mina projesi önce test edilmelidir/);
+  const deleted = await call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Hafızamdan sil: Mina projesi önce test edilmelidir." }] } });
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.data.memory_saved, true);
+  assert.doesNotMatch(deleted.data.memory_updated, /Mina projesi önce test edilmelidir/);
+  assert.match(deleted.data.memory_updated, /Mina'nın ana dili Türkçedir/);
+  const loaded = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
+  assert.equal(loaded.data.memory, "Mina'nın ana dili Türkçedir.");
+});
+
+test("Mina does not change a non-matching memory note or accept secrets as replacements", async () => {
+  const { worker, mockDb } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  await call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Bunu hatırla: Güvenli ve kalıcı proje notu." }] } });
+  const missing = await call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Hafızamdan sil: Projede olmayan başka bir not." }] } });
+  assert.equal(missing.data.memory_saved, false);
+  assert.match(missing.data.memory_updated, /Güvenli ve kalıcı proje notu/);
+  const secret = await call(worker, "/api/chat", { token: login.data.token, body: { messages: [{ role: "user", content: "Hafızadaki bilgiyi güncelle: Güvenli ve kalıcı proje notu. => API key: gizli-değer" }] } });
+  assert.equal(secret.data.memory_saved, false);
+  const loaded = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
+  assert.equal(loaded.data.memory, "Güvenli ve kalıcı proje notu.");
+});
+
 test("MinaData memory append uses compare-and-swap to preserve concurrent notes", async () => {
   const { worker, mockDb } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
