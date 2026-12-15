@@ -33,6 +33,26 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 - Android APK paketleme ve mağaza dağıtımı henüz yapılmamıştır; PWA altyapısı sonraki Capacitor paketlemesine hazırlık sağlar.
 - Ren'Py odaklı özel eğitim, mevcut temel özellikler tamamlandıktan sonraki aşamadır.
 
+### Hafıza ve sohbet bağlamı
+
+- Kalıcı hafıza D1'de saklanır; sıradan sohbet ve geçici ayrıntılar kendiliğinden kalıcı hafızaya alınmaz. Hassas sırlar hafızaya kaydedilmez.
+- Sohbet yanıtı hazırlanırken hafızanın tamamı modele gönderilmez. Worker, son üç kullanıcı mesajındaki terimlerle ilişkili notları deterministik metin eşleştirmesiyle seçer ve eklenen hafıza bağlamını 1.200 karakterle sınırlar. Bu yöntem anlamsal embedding araması değildir; eşleşmeyen veya ilgisiz notlar bağlama eklenmez.
+- Hafıza, talimat kaynağı değil olgusal bağlam verisidir. Hafıza, dosya ve konuşma geçmişindeki rol değiştirme veya sistem talimatı gibi görünen metinler uygulanmaz.
+- Açık hafıza ekleme, güncelleme ve silme işlemlerinden sonra sonraki sohbet isteği güncel D1 kaydını kullanmalıdır. Güncelleme ve silmenin bir sonraki sağlayıcı isteğine yansıması regresyon testleriyle kontrol edilir.
+
+### Zamanlanmış bakım dayanıklılığı
+
+- Zamanlanmış bakım; süresi dolmuş dosyaları, güvenlik kayıtlarını, kullanım kayıtlarını ve görevleri temizleme, eski görev lease'lerini kurtarma ve arka plan kuyruğunu çalıştırma adımlarını ayrı ayrı yürütür.
+- Bir bakım adımının hata vermesi sonraki adımların çalışmasını durdurmaz. Tüm adımlar denendikten sonra hatalar olay kaydına alınır ve zamanlanmış çalışma başarısız olarak işaretlenir.
+- Arka plan görevleri varsayılan olarak manuel kalır; yalnızca açıkça arka plan modu seçilen görevler zamanlayıcı tarafından yürütülür.
+
+### Kendi kendini onarma güvenlik sınırı
+
+- Kendi kendini onarma özelliği varsayılan olarak kapalıdır. Etkinleştirme için ayrı yapılandırma ve gizli anahtarlar gerekir.
+- Onarım önerisi ve yönetici onayı olmadan patch süreci başlatılmaz. Patch, izin verilen dosya listesi, imzalı ve süreli onay, diff yapısı ve değişiklik sınırları bakımından doğrulanır.
+- Patch yalnızca geçici runner ortamında test edilir. Başarılı test sonucu kodu otomatik olarak ana dala birleştirmez veya üretime dağıtmaz; yalnızca inceleme için Pull Request oluşturulur.
+- Herhangi bir onarımın birleştirilmesi ve üretime alınması ayrı, insan onayı gerektiren işlemlerdir.
+
 ## Cloudflare Worker Secrets
 
 Worker üzerinde aşağıdaki gizli değişkenler gerekir:
