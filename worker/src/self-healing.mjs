@@ -68,9 +68,15 @@ export function assessPatchRisk(patch, files = []) {
       if (!current || !oldHeader || !newHeader || !finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
       const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/);
       if (!match) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      const oldStart = Number(match[1]);
       const expectedRemoved = Number(match[2] ?? 1);
+      const newStart = Number(match[3]);
       const expectedAdded = Number(match[4] ?? 1);
-      if (!Number.isSafeInteger(expectedRemoved) || !Number.isSafeInteger(expectedAdded)) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      const validRange = (start, count) => Number.isSafeInteger(start)
+        && Number.isSafeInteger(count)
+        && start >= (count === 0 ? 0 : 1)
+        && Number.isSafeInteger(start + count);
+      if (!validRange(oldStart, expectedRemoved) || !validRange(newStart, expectedAdded)) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
       hunk = { expectedRemoved, expectedAdded, added: 0, removed: 0, context: 0 };
       hunkCount++; previousHunkLine = false;
       continue;
