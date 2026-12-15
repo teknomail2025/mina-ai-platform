@@ -1160,6 +1160,82 @@ test("truncated Gemini responses receive exactly one continuation and aggregate 
   assert.match(requestedPayloads[1].contents.at(-1).parts[0].text,/Önceki metni tekrarlama/);
 });
 
+test("OpenAI and Anthropic truncated responses continue once and aggregate usage", async () => {
+  const cases = [
+    {
+      provider: "openai",
+      env: { OPENAI_API_KEY: "test-openai-key" },
+      first: { choices: [{ message: { content: "İlk OpenAI bölümü." }, finish_reason: "length" }], usage: { prompt_tokens: 20, completion_tokens: 100 } },
+      second: { choices: [{ message: { content: "Devam OpenAI bölümü." }, finish_reason: "stop" }], usage: { prompt_tokens: 8, completion_tokens: 40 } },
+      expected: { prompt: 28, output: 140 }
+    },
+    {
+      provider: "anthropic",
+      env: { ANTHROPIC_API_KEY: "test-anthropic-key" },
+      first: { content: [{ type: "text", text: "İlk Claude bölümü." }], stop_reason: "max_tokens", usage: { input_tokens: 20, output_tokens: 100 } },
+      second: { content: [{ type: "text", text: "Devam Claude bölümü." }], stop_reason: "end_turn", usage: { input_tokens: 8, output_tokens: 40 } },
+      expected: { prompt: 28, output: 140 }
+    }
+  ];
+  for (const item of cases) {
+    let callCount = 0;
+    const requests = [];
+    const { worker } = createWorker(async (url, options) => {
+      callCount++;
+      requests.push({ url, payload: JSON.parse(options.body || "{}") });
+      const response = callCount === 1 ? item.first : item.second;
+      return new Response(JSON.stringify(response), { status: 200 });
+    });
+    const login = await call(worker, "/api/auth/login", {
+      method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
+    });
+    const result = await call(worker, "/api/chat", {
+      token: login.data.token, env: item.env,
+      body: { provider: item.provider, messages: [{ role: "user", content: "Uzun bir yanıt hazırla." }] }
+    });
+    assert.equal(result.status, 200, item.provider);
+    assert.equal(callCount, 2, item.provider + " must receive exactly one continuation request");
+    assert.equal(result.data.choices[0].message.content, item.provider === "openai"
+      ? "İlk OpenAI bölümü.\n\nDevam OpenAI bölümü."
+      : "İlk Claude bölümü.\n\nDevam Claude bölümü.");
+    assert.equal(result.data.generation.continuation_attempted, true, item.provider);
+    assert.equal(result.data.generation.continuation_count, 1, item.provider);
+    assert.equal(result.data.generation.truncated, false, item.provider);
+    assert.equal(result.data.generation.prompt_tokens, item.expected.prompt, item.provider);
+    assert.equal(result.data.generation.output_tokens, item.expected.output, item.provider);
+    const messages = requests[1].payload.messages;
+    assert.equal(messages.at(-2).role, "assistant", item.provider + " continuation must include the prior assistant output");
+    assert.equal(messages.at(-2).content, item.provider === "openai" ? "İlk OpenAI bölümü." : "İlk Claude bölümü.");
+    assert.equal(messages.at(-1).role, "user", item.provider + " continuation instruction must be a user turn");
+    assert.match(messages.at(-1).content, /Önceki metni tekrarlama/);
+  }
+});
+
+test("failed continuation preserves the valid partial answer and reports truncation", async () => {
+  let callCount = 0;
+  const { worker } = createWorker(async () => {
+    callCount++;
+    if (callCount === 1) return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "Korunan ilk bölüm." }] }, finishReason: "MAX_TOKENS" }]
+    }), { status: 200 });
+    return new Response(JSON.stringify({ error: { message: "continuation rejected" } }), { status: 400 });
+  });
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    body: { messages: [{ role: "user", content: "Kesilme sonrası devam et." }] }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(callCount, 2);
+  assert.equal(result.data.choices[0].message.content, "Korunan ilk bölüm.");
+  assert.equal(result.data.generation.continuation_attempted, true);
+  assert.equal(result.data.generation.continuation_count, 0);
+  assert.equal(result.data.generation.truncated, true);
+  assert.equal(result.data.generation.finish_reason, "MAX_TOKENS");
+});
+
 test("Hugging Face is reported unavailable and rejected before quota reservation", async () => {
   const { worker, usageStore } = createWorker();
   const login = await call(worker, "/api/auth/login", {
