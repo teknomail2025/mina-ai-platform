@@ -240,7 +240,8 @@ test("self-healing proposal listing reports persisted patch and runner dispatch 
   assert.match(route, /patchStatus: row\.patch_status \|\| null/);
   assert.doesNotMatch(route, /patchGenerated: false/);
   assert.doesNotMatch(route, /runnerDispatched: false/);
-  assert.match(route, /testsExecuted: false/);\n  assert.match(route, /applied: false/);
+  assert.match(route, /testsExecuted: false/);
+  assert.match(route, /applied: false/);
 });
 
 
