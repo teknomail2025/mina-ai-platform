@@ -154,7 +154,7 @@ test("patch parser rejects redaction placeholders instead of turning them into s
 test("repair workflow pins tests to the exact source commit and checks branch ancestry", async () => {
   const fs = await import("node:fs");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
-  assert.ok(workflow.includes("base_sha:"));
+  assert.ok(workflow.includes("BASE_SHA: ${{ github.event.client_payload.base_sha }}"));
   assert.ok(workflow.includes('git merge-base --is-ancestor "$BASE_SHA" origin/main'));
   assert.ok(workflow.includes('git switch --detach "$BASE_SHA"'));
   assert.ok(workflow.includes("ref: ${{ github.event.client_payload.base_sha }}"));
