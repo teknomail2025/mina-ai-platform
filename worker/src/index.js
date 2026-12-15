@@ -814,7 +814,7 @@ export default {
       return json({sessions:(rows.results||[]).map(row=>({id:row.jti,createdAt:Number(row.created_at),expiresAt:Number(row.expires_at),current:row.jti===payload?.jti}))},200,{...cors,"Cache-Control":"no-store"});
     }catch{return json({error:"Aktif oturumlar güvenli biçimde okunamadı."},503,cors);}
   }
-  const sessionRevokeMatch=url.pathname.match(/^\\/api\\/auth\\/sessions\\/([0-9a-f-]{36})$/i);
+  const sessionRevokeMatch=url.pathname.match(new RegExp("^/api/auth/sessions/([0-9a-f-]{36})$","i"));
   if(sessionRevokeMatch&&request.method==="DELETE"){
     try{
       const result=await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL").bind(sessionRevokeMatch[1]).run();
