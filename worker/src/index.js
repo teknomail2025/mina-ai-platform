@@ -390,6 +390,12 @@ async function cleanupExpiredTasks(db,now=Date.now()) {
   const result=await db.prepare("DELETE FROM mina_tasks WHERE expires_at IS NOT NULL AND expires_at <= ? AND status IN ('completed','failed')").bind(now).run();
   return {deleted:Number(result.meta?.changes??result.changes??0)};
 }
+async function cleanupStaleTaskLeases(db,now=Date.now()) {
+  if(!db)return {recovered:0};
+  await ensureTaskSchema(db);
+  const result=await db.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE status='running' AND (lease_until IS NULL OR lease_until<=?)").bind(now,now).run();
+  return {recovered:Number(result.meta?.changes??result.changes??0)};
+}
 async function cleanupExpiredDailyUsage(db,now=Date.now()) {
  if(!db)return {usageRows:0,refundRows:0};
  await ensureUsageSchema(db);
@@ -528,6 +534,7 @@ export default {
    await cleanupExpiredAdminSecurityRecords(env.MINA_DB);
    await cleanupExpiredDailyUsage(env.MINA_DB);
    await cleanupExpiredTasks(env.MINA_DB);
+   await cleanupStaleTaskLeases(env.MINA_DB);
  } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
