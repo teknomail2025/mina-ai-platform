@@ -103,7 +103,7 @@ test("isolated repair workflow tests without secrets and creates only a review p
   assert.match(validator, /hmac\.compare_digest/);
   assert.match(workflow, /python worker\/scripts\/validate_self_healing_patch\.py/);
   assert.match(workflow, /python -m unittest worker\/scripts\/test_validate_self_healing_patch\.py/);
-  assert.match(workflow, /^run-name: Mina self-healing \$\{\{ inputs\.proposal_id \}\}$/m);
+  assert.match(workflow, /^run-name: Mina self-healing \\${\\{ github\\.event\\.client_payload\\.proposal_id \\}\\}$/m);
   assert.match(workflow, /APPROVAL_SIGNATURE/);
   const writeJob = workflow.split("create-review-pull-request:")[1] || "";
   assert.doesNotMatch(writeJob, /APPROVAL_SECRET|secrets\.MINA_SELF_HEALING_APPROVAL_SECRET/);
