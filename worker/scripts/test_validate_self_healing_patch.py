@@ -91,6 +91,12 @@ class ValidatorTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(artifact_exists)
 
+    def test_rejects_paths_outside_the_worker_allowlist(self):
+        patch = VALID_PATCH.replace("app.js", "media.js")
+        result, artifact_exists = self.run_validator(patch)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(artifact_exists)
+
     def test_rejects_duplicate_file_entries(self):
         patch = VALID_PATCH + VALID_PATCH
         result, artifact_exists = self.run_validator(patch)
