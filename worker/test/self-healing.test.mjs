@@ -520,3 +520,24 @@ test("patch risk assessment rejects misplaced blank lines and no-newline markers
   assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n", ["worker/src/index.js"]).allowed, true);
   assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n\\ No newline at end of file\n+new\n", ["worker/src/index.js"]).allowed, false);
 });
+
+
+test("self-healing diagnosis uses an atomic expiring lease to prevent concurrent duplicate proposals", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.ok(worker.includes("CREATE TABLE IF NOT EXISTS mina_self_healing_diagnosis_claims (incident_id TEXT PRIMARY KEY"));
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/diagnose" && request.method === "POST")');
+  const end = worker.indexOf("const patchMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const existing = route.indexOf("alreadyDiagnosed: true");
+  const claim = route.indexOf("INSERT INTO mina_self_healing_diagnosis_claims");
+  const provider = route.indexOf("generativelanguage.googleapis.com");
+  const complete = route.indexOf("SET status = 'completed', lease_until = 0");
+  const release = route.indexOf("DELETE FROM mina_self_healing_diagnosis_claims");
+  assert.ok(existing >= 0 && claim > existing && provider > claim);
+  assert.ok(complete > provider && release > complete);
+  assert.ok(route.includes("lease_until < ?"));
+  assert.ok(route.includes("WHERE incident_id = ? AND claim_token = ? AND status = 'running'"));
+  assert.ok(worker.includes("DELETE FROM mina_self_healing_diagnosis_claims WHERE incident_id IN"));
+});
