@@ -259,7 +259,8 @@ function createWorker(fetchOverride) {
               } else if (sql.startsWith("INSERT OR IGNORE INTO mina_admin_memory")) {
                 if (!memoryStore.row) memoryStore.row = { memory_text: "", updated_at: values[0] };
               } else if (sql.startsWith("UPDATE mina_admin_memory")) {
-                if (memoryStore.row && memoryStore.row.memory_text === values[2]) {
+                const matches = memoryStore.row && (sql.includes("updated_at = ?") ? memoryStore.row.updated_at === values[2] : memoryStore.row.memory_text === values[2]);
+                if (matches) {
                   memoryStore.row = { memory_text: values[0], updated_at: values[1] };
                   return { success: true, meta: { changes: 1 } };
                 }
@@ -2696,7 +2697,7 @@ test("MinaData rejects secrets and control characters through the manual memory 
   });
   assert.equal(control.status, 400);
   const safe = await call(worker, "/api/memory", {
-    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Mina'nın ana dili Türkçedir." }
+    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Mina'nın ana dili Türkçedir.", expectedUpdatedAt: null }
   });
   assert.equal(safe.status, 200);
 });
