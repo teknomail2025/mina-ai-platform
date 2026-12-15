@@ -256,7 +256,7 @@ test("self-healing proposal listing reports persisted patch and runner dispatch 
 test("self-healing workflow run names carry the proposal ID for status correlation", async () => {
   const fs = await import("node:fs");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
-  assert.match(workflow, /^run-name: Mina self-healing \$\{\{ inputs\.proposal_id \}\}$/m);
+  assert.ok(workflow.includes("run-name: Mina self-healing ${{ github.event.client_payload.proposal_id }}"));
 });
 
 test("self-healing proposal listing correlates GitHub runner status without hiding D1 results on API failure", async () => {
