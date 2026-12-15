@@ -2252,6 +2252,16 @@ test("Mina persona rules prohibit submissive language and fabricated system stat
   assert.match(workerSource, /istek sona erdiğinde Türkçeye dön/);
 });
 
+test("frontend trims oldest complete conversation turns to fit the Worker context budget", () => {
+  assert.match(frontendSource, /function buildChatContextMessages\(conversation, requestPrompt\)/);
+  assert.match(frontendSource, /new TextEncoder\(\)/);
+  assert.match(frontendSource, /> 64 \* 1024/);
+  assert.match(frontendSource, /message\.content\.length > 20000/);
+  assert.match(frontendSource, /messages\.splice\(0, nextUser > 0 \? nextUser : 1\)/);
+  assert.match(frontendSource, /Son mesajın uzunluğu sohbet sınırını aşıyor/);
+  assert.match(frontendSource, /messages:buildChatContextMessages\(c, requestPrompt\)/);
+});
+
 test("chat UI does not expose internal model routing metadata", () => {
   assert.doesNotMatch(frontendSource, /Mina otomatik seçim:/);
   assert.ok(frontendSource.includes('addMessage("assistant", answer.trim() + sourceText + retentionText'));
