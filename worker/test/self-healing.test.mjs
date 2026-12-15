@@ -224,3 +224,21 @@ test("self-healing runner dispatch timeout fails closed instead of allowing a du
   assert.match(rejected, /SET status = 'approved_for_manual_test'/);
   assert.match(rejected, /dispatchStatus: "rejected"/);
 });
+
+
+test("self-healing proposal listing reports persisted patch and runner dispatch state", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /LEFT JOIN mina_self_healing_patches/);
+  assert.match(route, /r\.status AS patch_status/);
+  assert.match(route, /patchGenerated: !!row\.patch_id/);
+  assert.match(route, /runnerDispatched: row\.patch_status === "runner_dispatched"/);
+  assert.match(route, /patchStatus: row\.patch_status \|\| null/);
+  assert.doesNotMatch(route, /patchGenerated: false/);
+  assert.doesNotMatch(route, /runnerDispatched: false/);
+  assert.match(route, /testsExecuted: false, applied: false/);
+});

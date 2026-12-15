@@ -337,13 +337,17 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
     }
 
     if (path === "/api/admin/self-healing/proposals" && request.method === "GET") {
-      const result = await env.MINA_DB.prepare("SELECT id, incident_id, summary, root_cause, risk_level, steps_json, files_json, test_plan, status, created_at, reviewed_at FROM mina_self_healing_proposals ORDER BY created_at DESC LIMIT 50").all();
+      const result = await env.MINA_DB.prepare("SELECT p.id, p.incident_id, p.summary, p.root_cause, p.risk_level, p.steps_json, p.files_json, p.test_plan, p.status, p.created_at, p.reviewed_at, r.id AS patch_id, r.status AS patch_status, r.created_at AS patch_created_at, r.explanation AS patch_explanation, r.files_json AS patch_files_json FROM mina_self_healing_proposals p LEFT JOIN mina_self_healing_patches r ON r.proposal_id = p.id ORDER BY p.created_at DESC LIMIT 50").all();
       const proposals = (result.results || []).map(row => ({
         id: row.id, incidentId: row.incident_id, summary: row.summary, rootCause: row.root_cause,
         riskLevel: row.risk_level, recommendedSteps: JSON.parse(row.steps_json || "[]"),
         suggestedFiles: JSON.parse(row.files_json || "[]"), testPlan: row.test_plan,
         status: row.status, createdAt: Number(row.created_at) || null, reviewedAt: Number(row.reviewed_at) || null,
-        patchGenerated: false, testsExecuted: false, applied: false
+        patchId: row.patch_id || null, patchStatus: row.patch_status || null,
+        patchCreatedAt: Number(row.patch_created_at) || null, patchExplanation: row.patch_explanation || null,
+        patchFiles: row.patch_files_json ? JSON.parse(row.patch_files_json) : [],
+        patchGenerated: !!row.patch_id, runnerDispatched: row.patch_status === "runner_dispatched",
+        testsExecuted: false, applied: false
       }));
       return json({ proposals }, 200, { ...cors, "Cache-Control": "no-store" });
     }
