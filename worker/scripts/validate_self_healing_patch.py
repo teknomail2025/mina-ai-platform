@@ -169,8 +169,9 @@ if not re.fullmatch(r"[0-9]{13}", issued_at) or not re.fullmatch(r"[0-9a-f]{64}"
 if len(secret) < 32:
     fail("Approval verification secret is not configured.")
 issued_ms = int(issued_at)
-if abs(int(time.time() * 1000) - issued_ms) > 600000:
-    fail("Approval proof expired; request a fresh diagnosis.")
+now_ms = int(time.time() * 1000)
+if issued_ms > now_ms + 30000 or now_ms - issued_ms > 600000:
+    fail("Approval proof is from the future or expired; request a fresh diagnosis.")
 patch_sha256 = hashlib.sha256(patch.encode("utf-8")).hexdigest()
 message = "\n".join([proposal_id.lower(), base_sha.lower(), patch_sha256, issued_at]).encode("utf-8")
 expected = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
