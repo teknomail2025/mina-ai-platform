@@ -109,8 +109,8 @@ export function filterEvidenceSupportedFiles(suggestedFiles, incident) {
   return [...new Set((Array.isArray(suggestedFiles) ? suggestedFiles : [])
     .filter(isAllowedDiagnosticPath)
     .filter(filePath => {
-      const escaped = filePath.split(".").join("\\\\.");
-      return new RegExp("(?:^|[^A-Za-z0-9_-])" + escaped + ":\\\\d+(?::\\\\d+)?(?:$|[^0-9])").test(stack);
+      const escaped = filePath.split(".").join("\\.");
+      return new RegExp("(?:^|[^A-Za-z0-9_-])" + escaped + ":\\d+(?::\\d+)?(?:$|[^0-9])").test(stack);
     }))].slice(0, 5);
 }
 
