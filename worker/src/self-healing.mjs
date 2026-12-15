@@ -392,6 +392,24 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         const jobs = run ? runnerJobs.get(String(run.id)) || null : null;
         const testStep = jobs?.flatMap(job => job.steps || []).find(step => step.name === "Run regression and self-healing tests") || null;
         const testsExecuted = !!testStep && testStep.status === "completed" && ["success", "failure"].includes(testStep.conclusion);
+        const failedSteps = (jobs || []).flatMap(job => (job.steps || [])
+          .filter(step => step.status === "completed" && step.conclusion === "failure")
+          .map(step => ({ job: job.name, step: step.name }))).slice(0, 20);
+        const failedJobs = (jobs || []).filter(job => job.conclusion === "failure").map(job => job.name).slice(0, 10);
+        const diagnostic = failedSteps.length || failedJobs.length
+          ? {
+              status: "failed",
+              summary: failedSteps.length
+                ? "İzole onarım çalışması başarısız oldu. İlk başarısız adım: " + failedSteps[0].step + "."
+                : "İzole onarım çalışmasında başarısız iş bulundu: " + failedJobs[0] + ".",
+              failedJobs,
+              failedSteps,
+              detailsAvailable: false,
+              nextAction: "Ham günlükleri veya gizli değerleri paylaşmadan, başarısız adımın yapılandırmasını ve test çıktısını yetkili bakım ortamında incele; yeni düzeltmeyi ayrı bir öneri olarak hazırla."
+            }
+          : run?.status === "completed" && run?.conclusion === "success"
+            ? { status: "passed", summary: "İzole onarım doğrulaması başarılı tamamlandı.", failedJobs: [], failedSteps: [], detailsAvailable: false, nextAction: null }
+            : { status: "pending", summary: "Teşhis için yeterli tamamlanmış iş veya adım sonucu henüz yok.", failedJobs: [], failedSteps: [], detailsAvailable: false, nextAction: null };
         return {
           id: row.id, incidentId: row.incident_id, summary: row.summary, rootCause: row.root_cause,
           riskLevel: row.risk_level, recommendedSteps: JSON.parse(row.steps_json || "[]"),
@@ -404,6 +422,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
           runnerStatus: run?.status || null, runnerConclusion: run?.conclusion || null,
           runnerUrl: run?.html_url || null, runnerUpdatedAt: run?.updated_at || null,
           runnerJobs: jobs,
+          diagnostic,
           testsExecuted,
           testsConclusion: testsExecuted ? testStep.conclusion : null,
           testsPassed: testsExecuted ? testStep.conclusion === "success" : null,

@@ -301,3 +301,23 @@ test("self-healing test execution is true only when the actual regression-test s
   assert.match(route, /testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
   assert.match(route, /applied: false/);
 });
+
+
+test("self-healing runner failures produce a bounded diagnostic without logs or secret output", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /const failedSteps = \(jobs \|\| \[\]\)\.flatMap/);
+  assert.match(route, /step\.status === "completed" && step\.conclusion === "failure"/);
+  assert.match(route, /\.slice\(0, 20\)/);
+  assert.match(route, /const failedJobs = \(jobs \|\| \[\]\)\.filter\(job => job\.conclusion === "failure"\)/);
+  assert.match(route, /status: "failed"/);
+  assert.match(route, /İzole onarım çalışması başarısız oldu/);
+  assert.match(route, /detailsAvailable: false/);
+  assert.match(route, /Ham günlükleri veya gizli değerleri paylaşmadan/);
+  assert.match(route, /diagnostic,/);
+  assert.doesNotMatch(route, /logs_url|job\.output|step\.output|Authorization.*diagnostic/);
+});
