@@ -1235,6 +1235,36 @@ export default {
     const run={ran:steps.length>0,steps,status:last?.status||"queued",currentStep:last?.currentStep||0,version:last?.version||version,done:last?.done===true,stoppedReason};
     return json({choices:[{message:{role:"assistant",content:run.done?"Baba, görevi tamamladım ve sonucu güvenli biçimde kaydettim.":steps.length?"Baba, görevin sınırlı sayıdaki adımını tamamladım. Kaldığı yerden devam edebilirsin.":"Baba, görev planı kaydedildi ancak ilk yürütme adımı başlatılamadı. Görev kayıtlı; hata ayrıntısını kontrol edip yeniden deneyebilirsin."}}],task:{...plannedData.task,status:run.status,currentStep:run.currentStep,version:run.version},plan:plannedData.plan,quota:plannedData.quota,model:plannedData.model,taskExecutionStarted:steps.length>0,run,...(executionError?{executionError}:{})},201,{...cors,"Cache-Control":"no-store"});
   }
+  const memoryEditMatch=actualUserRequest.match(/^(?:mina[, ]*)?(?:hafızadaki bilgiyi güncelle|hafızanı güncelle|hafızamdaki bilgiyi güncelle)\s*[:\-]\s*(.+?)\s*(?:=>|->|→)\s*(.+)$/i);
+  const memoryDeleteMatch=actualUserRequest.match(/^(?:mina[, ]*)?(?:hafızamdan sil|hafızandan sil|hafızadan sil)\s*[:\-]\s*(.+)$/i);
+  if((memoryEditMatch||memoryDeleteMatch)&&!body.image){
+    const oldNote=(memoryEditMatch?memoryEditMatch[1]:memoryDeleteMatch[1]).trim();
+    const replacement=memoryEditMatch?memoryEditMatch[2].trim():null;
+    const validNote=value=>!!value&&Array.from(value).length<=1500&&new TextEncoder().encode(value).byteLength<=6000&&!/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
+    if(!validNote(oldNote)||(memoryEditMatch&&!validNote(replacement)))return json({error:"Hafıza değişikliği için eski ve yeni notlar 1-1500 karakter arasında olmalı."},400,cors);
+    if(containsSensitiveMemoryData(oldNote)||(replacement&&containsSensitiveMemoryData(replacement)))return json({choices:[{message:{role:"assistant",content:"Baba, güvenliğin için şifre, API anahtarı, erişim belirteci veya ödeme bilgisi gibi sırları hafızaya eklemiyor ya da bu içerikle işlem yapmıyorum."}}],provider:"Mina Core",memory_saved:false},200,cors);
+    await ensureMemorySchema(env.MINA_DB);
+    await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_admin_memory (id, memory_text, updated_at) VALUES (1, '', ?)").bind(Date.now()).run();
+    let currentMemory="",updatedAt=null,changed=false;
+    for(let attempt=0;attempt<5;attempt++){
+      const memoryRow=await env.MINA_DB.prepare("SELECT memory_text, updated_at FROM mina_admin_memory WHERE id = 1").first();
+      currentMemory=typeof memoryRow?.memory_text==="string"?memoryRow.memory_text:"";
+      const notes=currentMemory.split(/\r?\n/);
+      const target=notes.findIndex(line=>line.trim().toLocaleLowerCase("tr-TR")===oldNote.toLocaleLowerCase("tr-TR"));
+      if(target<0)return json({choices:[{message:{role:"assistant",content:"Baba, verdiğin eski bilgi hafızamda birebir bulunamadı; başka bir notu yanlışlıkla değiştirmedim."}}],provider:"Mina Core",memory_saved:false,memory_updated:currentMemory,memory_updated_at:memoryRow?.updated_at||null},200,cors);
+      if(memoryEditMatch){
+        const duplicate=notes.some((line,index)=>index!==target&&line.trim().toLocaleLowerCase("tr-TR")===replacement.toLocaleLowerCase("tr-TR"));
+        if(duplicate)notes.splice(target,1);else notes[target]=replacement;
+      }else notes.splice(target,1);
+      const nextMemory=notes.filter(Boolean).join("\n");
+      if(!isValidMemoryText(nextMemory))return json({error:"Yeni hafıza içeriği izin verilen sınırı aşıyor."},409,cors);
+      updatedAt=Math.max(Date.now(),Number(memoryRow?.updated_at||0)+1);
+      const write=await env.MINA_DB.prepare("UPDATE mina_admin_memory SET memory_text = ?, updated_at = ? WHERE id = 1 AND memory_text = ?").bind(nextMemory,updatedAt,currentMemory).run();
+      if(Number(write.meta?.changes)===1){currentMemory=nextMemory;changed=true;break;}
+    }
+    if(!changed)return json({error:"Hafıza eşzamanlı olarak değiştirildi. Lütfen isteği yeniden dene."},503,{...cors,"Cache-Control":"no-store"});
+    return json({choices:[{message:{role:"assistant",content:memoryEditMatch?"Baba, eski bilgiyi yenisiyle güncelledim.":"Baba, belirttiğin bilgiyi hafızamdan sildim."}}],provider:"Mina Core",memory_saved:true,memory_updated:currentMemory,memory_updated_at:updatedAt},200,{...cors,"Cache-Control":"no-store"});
+  }
   const rememberMatch=actualUserRequest.match(/^(?:mina[, ]*)?(?:bunu hatırla|bunu unutma|hafızana kaydet|hafızana ekle|remember this|save this to memory)\s*[:\-]?\s*(.+)$/i);
   if(rememberMatch&&!body.image){
     const note=rememberMatch[1].trim();
