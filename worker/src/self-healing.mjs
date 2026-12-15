@@ -103,6 +103,20 @@ export function parseDiagnosisOutput(raw) {
 }
 
 
+export function filterEvidenceSupportedFiles(suggestedFiles, incident) {
+  if (!incident || incident.source !== "worker" || typeof incident.stack !== "string") return [];
+  const stack = sanitizeDiagnosticText(incident.stack, 2500);
+  return [...new Set((Array.isArray(suggestedFiles) ? suggestedFiles : [])
+    .filter(isAllowedDiagnosticPath)
+    .filter(filePath => {
+      const escaped = filePath.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\
+
+async function stableSelfHealingUuid(value) {");
+      return new RegExp("(?:^|[^A-Za-z0-9_-])" + escaped + ":\\d+(?::\\d+)?(?:$|[^0-9])").test(stack);
+    }))].slice(0, 5);
+}
+
+
 async function stableSelfHealingUuid(value) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value))));
   const bytes = digest.slice(0, 16);
@@ -265,7 +279,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         "Do not request, infer, or reproduce secrets. Do not claim to have inspected source code or run tests.",
         "Return only JSON with keys: summary, root_cause, risk_level, recommended_steps, suggested_files, test_plan.",
         "risk_level must be low, medium, high, or critical. suggested_files must use only these exact paths: " + ALLOWED_SOURCE_PATHS.join(", "),
-        "If evidence is insufficient, say so and recommend gathering evidence. Do not invent a patch or claim any change was applied.",
+        "suggested_files may contain only allowlisted paths that appear as exact file:line or file:line:column frames in the Worker stack. If no such Worker stack frame exists, return an empty suggested_files array. A route name or error text alone is not file evidence. If evidence is insufficient, say so and recommend gathering evidence. Do not invent a patch or claim any change was applied.",
         "Incident JSON: " + JSON.stringify(diagnosticInput)
       ].join("\n");
       let providerResponse;
@@ -285,6 +299,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const raw = providerData.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
       const diagnosis = parseDiagnosisOutput(raw);
       if (!diagnosis) return json({ error: "AI teşhisi doğrulanabilir bir rapor biçiminde üretilemedi." }, 502, cors);
+      diagnosis.suggested_files = filterEvidenceSupportedFiles(diagnosis.suggested_files, incident);
       const proposalId = crypto.randomUUID();
       const now = Date.now();
       await env.MINA_DB.prepare("INSERT INTO mina_self_healing_proposals (id, incident_id, summary, root_cause, risk_level, steps_json, files_json, test_plan, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?)")
