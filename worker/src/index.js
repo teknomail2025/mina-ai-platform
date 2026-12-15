@@ -1028,11 +1028,27 @@ export default {
   }
   if(body.taskMode!==undefined){
     const taskMode=body.taskMode;
-    if(!["plan","run","continue","status","list"].includes(taskMode))return json({error:"taskMode yalnızca plan, run, continue, status veya list değerini kabul eder."},400,cors);
+    if(!["plan","run","continue","status","list","pause"].includes(taskMode))return json({error:"taskMode yalnızca plan, run, continue, status, list veya pause değerini kabul eder."},400,cors);
     const taskMaxAdvances=body.taskMaxAdvances===undefined?1:body.taskMaxAdvances;
     if((taskMode==="run"||taskMode==="continue")&&(!Number.isInteger(taskMaxAdvances)||taskMaxAdvances<1||taskMaxAdvances>3))return json({error:"taskMode run/continue için taskMaxAdvances 1-3 arasında bir tam sayı olmalı."},400,cors);
     if(taskMode!=="run"&&taskMode!=="continue"&&body.taskMaxAdvances!==undefined)return json({error:"taskMaxAdvances yalnızca run/continue modunda kullanılabilir."},400,cors);
     if(body.image||body.document||body.fileAttachment)return json({error:"Görev modunda dosya veya görsel eki kullanılamaz."},400,cors);
+    if(taskMode==="pause"){
+      if(typeof body.taskId!=="string"||! /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.taskId)||!Number.isInteger(body.taskExpectedVersion)||body.taskExpectedVersion<1)return json({error:"Geçerli taskId ve taskExpectedVersion gerekli."},400,cors);
+      try{
+        await ensureTaskSchema(env.MINA_DB);
+        const ownerId=String(env.ADMIN_USERNAME||"admin"),now=Date.now();
+        const paused=await env.MINA_DB.prepare("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE id=? AND owner_id=? AND version=? AND status IN ('queued','running') RETURNING id,title,current_step,max_steps,version").bind(now,body.taskId,ownerId,body.taskExpectedVersion).first();
+        if(!paused){
+          const current=await env.MINA_DB.prepare("SELECT status,version FROM mina_tasks WHERE id=? AND owner_id=?").bind(body.taskId,ownerId).first();
+          if(!current)return json({error:"Görev bulunamadı."},404,cors);
+          if(Number(current.version)!==body.taskExpectedVersion)return json({error:"Görev sürümü değişti. Son durumu okuyup yeniden dene.",conflict:true,currentVersion:Number(current.version)},409,cors);
+          return json({error:current.status==="paused"?"Görev zaten duraklatılmış.":"Bu görev artık duraklatılamaz."},409,cors);
+        }
+        const content="Baba, \""+paused.title+"\" görevini güvenli biçimde duraklattım. İlerleme: "+Number(paused.current_step)+"/"+Number(paused.max_steps)+". İstediğinde son sürüm numarasıyla devam edebilirsin.";
+        return json({choices:[{message:{role:"assistant",content}}],taskPaused:true,task:{id:paused.id,title:paused.title,status:"paused",currentStep:Number(paused.current_step),maxSteps:Number(paused.max_steps),version:Number(paused.version),updatedAt:now}},200,{...cors,"Cache-Control":"no-store"});
+      }catch(error){return json({error:"Görev güvenli biçimde duraklatılamadı."},503,cors);}
+    }
     if(taskMode==="list"){
       try{
         await ensureTaskSchema(env.MINA_DB);
