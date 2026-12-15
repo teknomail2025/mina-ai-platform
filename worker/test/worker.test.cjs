@@ -171,7 +171,13 @@ function createWorker(fetchOverride) {
             },
             all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("UPDATE mina_tasks SET status=? ,lease_token=NULL")) {
+              if (sql.startsWith("UPDATE mina_tasks SET status='paused',lease_token=NULL,lease_until=NULL,version=version+1,updated_at=? WHERE status='running'")) {
+                const [updatedAt,now]=values;let changes=0;
+                for(const row of taskStore.values())if(row.status==="running"&&(row.lease_until===null||row.lease_until<=now)){
+                  Object.assign(row,{status:"paused",lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});changes++;
+                }
+                return {success:true,meta:{changes}};
+              } else if (sql.startsWith("UPDATE mina_tasks SET status=? ,lease_token=NULL")) {
                 const [status,updatedAt,id,ownerId,leaseToken]=values;
                 const row=taskStore.get(id);
                 if(row&&row.owner_id===ownerId&&row.lease_token===leaseToken)Object.assign(row,{status,lease_token:null,lease_until:null,version:row.version+1,updated_at:updatedAt});
@@ -702,6 +708,25 @@ test("CORS preflight allows MinaData PUT with authorization", async () => {
   assert.match(response.headers.get("Access-Control-Allow-Methods") || "", /PUT/);
   assert.match(response.headers.get("Access-Control-Allow-Methods") || "", /DELETE/);
   assert.match(response.headers.get("Access-Control-Allow-Headers") || "", /Authorization/i);
+});
+
+test("scheduled cleanup recovers expired running task leases without losing checkpoints", async () => {
+  const {worker,taskStore,mockDb,mockR2}=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Süresi dolan görev kilidi",goal:"Kesinti sonrası güvenli devam.",maxSteps:3}});
+  assert.equal(created.status,201);
+  const row=taskStore.get(created.data.task.id);
+  row.status="running";
+  row.lease_token="expired-lease";
+  row.lease_until=Date.now()-1000;
+  row.checkpoint_json=JSON.stringify({state:{lastSafeResult:"kaydedildi"},history:[{step:1,summary:"İlk adım tamamlandı."}]});
+  const checkpoint=row.checkpoint_json,version=row.version;
+  await worker.scheduled({}, {MINA_DB:mockDb,MINA_FILES:mockR2,ADMIN_USERNAME:env.ADMIN_USERNAME});
+  assert.equal(row.status,"paused");
+  assert.equal(row.lease_token,null);
+  assert.equal(row.lease_until,null);
+  assert.equal(row.version,version+1);
+  assert.equal(row.checkpoint_json,checkpoint);
 });
 
 test("scheduled cleanup removes expired admin sessions and old login attempts", async () => {
