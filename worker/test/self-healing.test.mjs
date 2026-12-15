@@ -97,7 +97,11 @@ test("isolated repair workflow tests without secrets and creates only a review p
   assert.match(workflow, /--base main/);
   assert.doesNotMatch(workflow, /wrangler@4 deploy --config/);
   assert.ok(workflow.includes("APPROVAL_SECRET: " + "$" + "{{ secrets.MINA_SELF_HEALING_APPROVAL_SECRET }}"));
-  assert.match(workflow, /hmac\.compare_digest/);
+  const validator = fs.readFileSync(new URL("../scripts/validate_self_healing_patch.py", import.meta.url), "utf8");
+  assert.match(validator, /hmac\.compare_digest/);
+  assert.match(workflow, /python worker\/scripts\/validate_self_healing_patch\.py/);
+  assert.match(workflow, /python -m unittest worker\/scripts\/test_validate_self_healing_patch\.py/);
+  assert.match(workflow, /^run-name: Mina self-healing \$\{\{ inputs\.proposal_id \}\}$/m);
   assert.match(workflow, /APPROVAL_SIGNATURE/);
   const writeJob = workflow.split("create-review-pull-request:")[1] || "";
   assert.doesNotMatch(writeJob, /APPROVAL_SECRET|secrets\.MINA_SELF_HEALING_APPROVAL_SECRET/);
