@@ -240,7 +240,7 @@ test("self-healing proposal listing reports persisted patch and runner dispatch 
   assert.match(route, /patchStatus: row\.patch_status \|\| null/);
   assert.doesNotMatch(route, /patchGenerated: false/);
   assert.doesNotMatch(route, /runnerDispatched: false/);
-  assert.match(route, /testsExecuted: false/);
+  assert.match(route, /testsExecuted,\n\s+testsConclusion: testsExecuted \? testStep\.conclusion : null,\n\s+testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
   assert.match(route, /applied: false/);
 });
 
@@ -263,7 +263,7 @@ test("self-healing proposal listing correlates GitHub runner status without hidi
   assert.match(route, /runnerStatus: run\?\.status \|\| null/);
   assert.match(route, /runnerConclusion: run\?\.conclusion \|\| null/);
   assert.match(route, /runnerUrl: run\?\.html_url \|\| null/);
-  assert.match(route, /testsExecuted: false/);
+  assert.match(route, /testsExecuted,\n\s+testsConclusion: testsExecuted \? testStep\.conclusion : null,\n\s+testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
   assert.match(route, /Keep D1 patch state available when GitHub status lookup is temporarily unavailable/);
   assert.match(route, /applied: false/);
 });
@@ -278,10 +278,26 @@ test("self-healing proposal status exposes bounded GitHub job and step outcomes"
   const route = worker.slice(start, end);
   assert.match(route, /actions\/runs\/" \+ encodeURIComponent\(String\(run\.id\)\) \+ "\/jobs\?per_page=100/);
   assert.match(route, /\.slice\(0, 10\)/);
-  assert.match(route, /runnerJobs: run \? runnerJobs\.get\(String\(run\.id\)\) \|\| null : null/);
+  assert.match(route, /runnerJobs: jobs/);
   assert.match(route, /steps: \(Array\.isArray\(job\.steps\) \? job\.steps : \[\]\)\.slice\(0, 25\)/);
   assert.match(route, /conclusion: typeof step\.conclusion === "string" \? step\.conclusion : null/);
   assert.match(route, /A failed per-run lookup must not hide the workflow-level result or D1 state/);
-  assert.match(route, /testsExecuted: false/);
+  assert.match(route, /testsExecuted,\n\s+testsConclusion: testsExecuted \? testStep\.conclusion : null,\n\s+testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
+  assert.match(route, /applied: false/);
+});
+
+
+test("self-healing test execution is true only when the actual regression-test step completes", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /step\.name === "Run regression and self-healing tests"/);
+  assert.match(route, /testStep\.status === "completed"/);
+  assert.match(route, /\["success", "failure"\]\.includes\(testStep\.conclusion\)/);
+  assert.match(route, /testsConclusion: testsExecuted \? testStep\.conclusion : null/);
+  assert.match(route, /testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
   assert.match(route, /applied: false/);
 });

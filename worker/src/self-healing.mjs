@@ -389,6 +389,9 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       }
       const proposals = rows.map(row => {
         const run = runnerRuns.get(String(row.id).toLowerCase()) || null;
+        const jobs = run ? runnerJobs.get(String(run.id)) || null : null;
+        const testStep = jobs?.flatMap(job => job.steps || []).find(step => step.name === "Run regression and self-healing tests") || null;
+        const testsExecuted = !!testStep && testStep.status === "completed" && ["success", "failure"].includes(testStep.conclusion);
         return {
           id: row.id, incidentId: row.incident_id, summary: row.summary, rootCause: row.root_cause,
           riskLevel: row.risk_level, recommendedSteps: JSON.parse(row.steps_json || "[]"),
@@ -400,8 +403,10 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
           patchGenerated: !!row.patch_id, runnerDispatched: row.patch_status === "runner_dispatched",
           runnerStatus: run?.status || null, runnerConclusion: run?.conclusion || null,
           runnerUrl: run?.html_url || null, runnerUpdatedAt: run?.updated_at || null,
-          runnerJobs: run ? runnerJobs.get(String(run.id)) || null : null,
-          testsExecuted: false,
+          runnerJobs: jobs,
+          testsExecuted,
+          testsConclusion: testsExecuted ? testStep.conclusion : null,
+          testsPassed: testsExecuted ? testStep.conclusion === "success" : null,
           applied: false
         };
       });
