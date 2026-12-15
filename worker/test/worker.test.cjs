@@ -2365,3 +2365,41 @@ test("task checkpoint size limit counts UTF-8 bytes rather than JavaScript chara
   assert.equal(guard("123456", 5), false);
   assert.equal(guard(null), false);
 });
+
+
+test("MinaData rejects secrets and control characters through the manual memory API", async () => {
+  const { worker, mockDb } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const secret = await call(worker, "/api/memory", {
+    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "API key: gizli-değer" }
+  });
+  assert.equal(secret.status, 400);
+  assert.match(secret.data.error, /Güvenlik/);
+  const bearer = await call(worker, "/api/memory", {
+    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Bearer abcdefghijklmnopqrstuvwxyz123456" }
+  });
+  assert.equal(bearer.status, 400);
+  const control = await call(worker, "/api/memory", {
+    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Kalıcı not\u0000bozuk" }
+  });
+  assert.equal(control.status, 400);
+  const safe = await call(worker, "/api/memory", {
+    method: "PUT", token: login.data.token, env: { MINA_DB: mockDb }, body: { memory: "Mina'nın ana dili Türkçedir." }
+  });
+  assert.equal(safe.status, 200);
+});
+
+test("Mina memory duplicate detection compares complete notes, not substrings", async () => {
+  const { worker, mockDb } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  for (const note of ["Mina", "Mina'nın ana dili Türkçedir."]) {
+    const result = await call(worker, "/api/chat", {
+      token: login.data.token,
+      body: { messages: [{ role: "user", content: "Bunu hatırla: " + note }] }
+    });
+    assert.equal(result.status, 200);
+    assert.equal(result.data.memory_saved, true);
+  }
+  const loaded = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
+  assert.match(loaded.data.memory, /^Mina\nMina'nın ana dili Türkçedir\.$/);
+});
