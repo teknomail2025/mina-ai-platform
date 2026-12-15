@@ -181,13 +181,13 @@ async function recordDisciplineViolation(db, userId) {
 }
 function chooseTask(messages) {
   const latest = [...messages].reverse().find(m => m.role === "user")?.content || "";
-  const s = latest.normalize("NFKC").toLocaleLowerCase("tr-TR").replace(/\\s+/g, " ").trim();
+  const s = latest.normalize("NFKC").toLocaleLowerCase("tr-TR").replace(/\s+/g, " ").trim();
   const matches = pattern => pattern.test(s);
-  const coding = matches(/(?:\\b(?:kod|kodunu|kodla|kodlama|programla|programlama|yazılım|debug|hata ayıkla|derle|compile|refactor|script|fonksiyon|algoritma|terminal|backend|frontend|repo|github)\\b|(?<![a-z0-9_ğüşöçı])bug(?![a-z0-9_ğüşöçı])|\\b(?:javascript|typescript|python|html|css|sql|react|node\\.js)\\b)/i);
+  const coding = matches(/(?:\b(?:kod|kodunu|kodla|kodlama|programla|programlama|yazılım|debug|hata ayıkla|derle|compile|refactor|script|fonksiyon|algoritma|terminal|backend|frontend|repo|github)\b|(?<![a-z0-9_ğüşöçı])bug(?![a-z0-9_ğüşöçı])|\b(?:javascript|typescript|python|html|css|sql|react|node\.js)\b)/i);
   const research = matches(/(?:internette ara|internetten (?:ara|bul|bak)|web(?:'de|de) ara|kaynak(?:larıyla|lardan)? (?:bul|ara|doğrula)|güncel (?:bilgi|veri|haber|fiyat|kur|hava)|son haber(?:ler)?|en son haber(?:ler)?|bugünkü (?:haber|fiyat|kur|hava|gelişme)|şu anki (?:haber|fiyat|kur|hava|gelişme)|fiyatı ne|en yeni gelişme|araştır(?:\s|$))/i);
   const reasoning = matches(/(?:adım adım|karşılaştır|karşılaştırma|analiz et|detaylı (?:incele|açıkla|anlat)|karmaşık|matematik|ispat|strateji|mimari|tasarla|planla|uzun belge|neden böyle|nasıl çalışır|değerlendir|incele ve açıkla)/i)
     || (latest.length > 1800 && matches(/(?:özetle|incele|analiz|değerlendir|karşılaştır|açıkla)/i));
-  const technicalConcept = matches(/\\b(?:api|backend|frontend|javascript|typescript|python|html|css|sql|react|node\\.js)\\b/i)
+  const technicalConcept = matches(/\b(?:api|backend|frontend|javascript|typescript|python|html|css|sql|react|node\.js)\b/i)
     && matches(/(?:nedir|ne demek|ne işe yarar|nasıl çalışır|açıkla|anlat)/i);
   const creative = matches(/(?:hikâye|hikaye|şiir|senaryo|karakter|yaratıcı|fikir üret|metin yaz|reklam metni)/i);
   if (coding) return {task:"coding",model:COMPLEX_MODEL,reason:"Kodlama ve teknik görev",research};
