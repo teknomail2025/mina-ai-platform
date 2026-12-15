@@ -496,20 +496,20 @@ test("patch risk assessment validates safe unified diff range coordinates", () =
 });
 
 test("patch risk assessment rejects unordered and overlapping hunks", () => {
-  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\\n--- a/worker/src/index.js\\n+++ b/worker/src/index.js\\n";
-  const valid = header + "@@ -1 +1 @@\\n-old\\n+new\\n@@ -3 +3 @@\\n-old2\\n+new2\\n";
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  const valid = header + "@@ -1 +1 @@\n-old\n+new\n@@ -3 +3 @@\n-old2\n+new2\n";
   assert.equal(assessPatchRisk(valid, ["worker/src/index.js"]).allowed, true);
 
-  const overlapping = header + "@@ -1,2 +1,2 @@\\n-old1\\n-old2\\n+new1\\n+new2\\n@@ -2 +3 @@\\n-old3\\n+new3\\n";
+  const overlapping = header + "@@ -1,2 +1,2 @@\n-old1\n-old2\n+new1\n+new2\n@@ -2 +3 @@\n-old3\n+new3\n";
   assert.equal(assessPatchRisk(overlapping, ["worker/src/index.js"]).allowed, false);
 
-  const oldOutOfOrder = header + "@@ -5 +5 @@\\n-old1\\n+new1\\n@@ -3 +6 @@\\n-old2\\n+new2\\n";
+  const oldOutOfOrder = header + "@@ -5 +5 @@\n-old1\n+new1\n@@ -3 +6 @@\n-old2\n+new2\n";
   assert.equal(assessPatchRisk(oldOutOfOrder, ["worker/src/index.js"]).allowed, false);
 
-  const newOutOfOrder = header + "@@ -1 +5 @@\\n-old1\\n+new1\\n@@ -3 +3 @@\\n-old2\\n+new2\\n";
+  const newOutOfOrder = header + "@@ -1 +5 @@\n-old1\n+new1\n@@ -3 +3 @@\n-old2\n+new2\n";
   assert.equal(assessPatchRisk(newOutOfOrder, ["worker/src/index.js"]).allowed, false);
 
-  const duplicateInsertionPoint = header + "@@ -0,0 +1 @@\\n+first\\n@@ -0,0 +2 @@\\n+second\\n";
+  const duplicateInsertionPoint = header + "@@ -0,0 +1 @@\n+first\n@@ -0,0 +2 @@\n+second\n";
   assert.equal(assessPatchRisk(duplicateInsertionPoint, ["worker/src/index.js"]).allowed, false);
 });
 test("patch risk assessment rejects misplaced blank lines and no-newline markers", () => {
