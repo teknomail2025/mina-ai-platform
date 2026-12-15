@@ -901,8 +901,19 @@ export default {
     if(containsSensitiveMemoryData(memoryText))return json({error:"Güvenlik nedeniyle şifre, API anahtarı, token, özel anahtar veya ödeme bilgisi hafızaya kaydedilemez."},400,cors);
     try{
       await ensureMemorySchema(env.MINA_DB);
-      const updatedAt=Date.now();
-      await env.MINA_DB.prepare("INSERT INTO mina_admin_memory (id, memory_text, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET memory_text = excluded.memory_text, updated_at = excluded.updated_at").bind(memoryText,updatedAt).run();
+      const expectedUpdatedAt=parsedMemory.value.expectedUpdatedAt;
+      if(expectedUpdatedAt!==null&&(!Number.isSafeInteger(expectedUpdatedAt)||expectedUpdatedAt<0))return json({error:"Hafıza sürümü geçersiz. Önce hafızayı yeniden yükle."},400,cors);
+      const updatedAt=Math.max(Date.now(),(expectedUpdatedAt||0)+1);
+      let write;
+      if(expectedUpdatedAt===null){
+        write=await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_admin_memory (id, memory_text, updated_at) VALUES (1, ?, ?)").bind(memoryText,updatedAt).run();
+      }else{
+        write=await env.MINA_DB.prepare("UPDATE mina_admin_memory SET memory_text = ?, updated_at = ? WHERE id = 1 AND updated_at = ?").bind(memoryText,updatedAt,expectedUpdatedAt).run();
+      }
+      if(Number(write.meta?.changes)!==1){
+        const current=await env.MINA_DB.prepare("SELECT updated_at FROM mina_admin_memory WHERE id = 1").first();
+        return json({error:"Hafıza başka bir oturumda değiştirildi. Yeni bilgiyi kaybetmemek için önce güncel hafızayı yükle.",conflict:true,currentUpdatedAt:current?.updated_at||null},409,{...cors,"Cache-Control":"no-store"});
+      }
       return json({saved:true,memory:memoryText,updatedAt},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"MinaData hafızası kaydedilemedi. Veritabanı geçişini kontrol edin."},503,cors);}
   }
@@ -1242,11 +1253,12 @@ export default {
       if(duplicate){saved=true;break;}
       const nextMemory=[currentMemory,note].filter(Boolean).join("\n");
       if(!isValidMemoryText(nextMemory))return json({error:"MinaData hafızası 2000 karakter/8000 bayt sınırına ulaştı. Eski veya önemsiz notları ayarlardan düzenleyebilirsin."},409,cors);
-      const update=await env.MINA_DB.prepare("UPDATE mina_admin_memory SET memory_text = ?, updated_at = ? WHERE id = 1 AND memory_text = ?").bind(nextMemory,Date.now(),currentMemory).run();
+      const memoryUpdatedAt=Math.max(Date.now(),Number(memoryRow?.updated_at||0)+1);
+      const update=await env.MINA_DB.prepare("UPDATE mina_admin_memory SET memory_text = ?, updated_at = ? WHERE id = 1 AND memory_text = ?").bind(nextMemory,memoryUpdatedAt,currentMemory).run();
       if(Number(update.meta?.changes)===1){currentMemory=nextMemory;saved=true;break;}
     }
     if(!saved)return json({error:"Hafıza eşzamanlı olarak değiştirildi. Lütfen isteği yeniden dene."},503,{...cors,"Cache-Control":"no-store"});
-    return json({choices:[{message:{role:"assistant",content:duplicate?"Baba, bu bilgi zaten hafızamda kayıtlı.":"Baba, bunu uzun süreli hafızama kaydettim. Önemli ve kalıcı bilgileri saklayacağım; sıradan sohbet ayrıntılarını kendiliğimden kaydetmeyeceğim."}}],provider:"Mina Core",memory_saved:true,memory_updated:currentMemory},200,cors);
+    return json({choices:[{message:{role:"assistant",content:duplicate?"Baba, bu bilgi zaten hafızamda kayıtlı.":"Baba, bunu uzun süreli hafızama kaydettim. Önemli ve kalıcı bilgileri saklayacağım; sıradan sohbet ayrıntılarını kendiliğimden kaydetmeyeceğim."}}],provider:"Mina Core",memory_saved:true,memory_updated:currentMemory,memory_updated_at:(await env.MINA_DB.prepare("SELECT updated_at FROM mina_admin_memory WHERE id = 1").first())?.updated_at||null},200,cors);
   }
   let durableMemory="";
   try{

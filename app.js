@@ -57,13 +57,15 @@
   let listQuery = "";
   let voiceMode = false;
   let userMemory = ""; try { userMemory = localStorage.getItem(MEMORY_KEY) || ""; } catch {}
+  let memoryUpdatedAt = null;
   let memorySyncPromise = Promise.resolve();
   async function saveCloudMemory(value) {
     const response = await fetch(API_BASE + "/api/memory", {
-      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({memory:value})
+      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({memory:value,expectedUpdatedAt:memoryUpdatedAt})
     });
     const data = await response.json().catch(()=>({}));
     if (!response.ok) throw new Error(data.error || "Sunucu hafızası kaydedilemedi.");
+    memoryUpdatedAt = data.updatedAt;
     return data;
   }
   async function syncCloudMemory() {
@@ -71,6 +73,7 @@
       const response = await fetch(API_BASE + "/api/memory", {cache:"no-store",headers:{Accept:"application/json"}});
       const data = await response.json().catch(()=>({}));
       if (!response.ok) throw new Error(data.error || "MinaData bağlantısı kurulamadı.");
+      memoryUpdatedAt = data.updatedAt;
       if (data.initialized) {
         userMemory = typeof data.memory === "string" ? data.memory : "";
       } else {
@@ -638,6 +641,7 @@
       const data = await response.json().catch(()=>({}));
       if(typeof data.memory_updated==="string"){
         userMemory=data.memory_updated;
+        if(Number.isSafeInteger(data.memory_updated_at))memoryUpdatedAt=data.memory_updated_at;
         try{if(userMemory)localStorage.setItem(MEMORY_KEY,userMemory);else localStorage.removeItem(MEMORY_KEY);}catch{}
         const memoryEditor=$("minaMemoryEditor");if(memoryEditor)memoryEditor.value=userMemory;
         const memoryStatus=$("memorySaveStatus");if(memoryStatus)memoryStatus.textContent="MinaData hafızası güncellendi.";
