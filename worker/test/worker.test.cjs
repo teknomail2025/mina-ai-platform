@@ -1981,6 +1981,24 @@ test("production environment can never enable localhost CORS, even if the local 
   assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
 });
 
+test("unknown or missing deployment environment fails closed for localhost CORS", async () => {
+  const { worker } = createWorker();
+  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
+    headers: { Origin: "http://localhost:8000" }
+  });
+  for (const deploymentEnv of [undefined, "staging", "Production"]) {
+    const vars = {
+      ...env,
+      ALLOW_LOCAL_ORIGINS: "true",
+      ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000"
+    };
+    if (deploymentEnv === undefined) delete vars.DEPLOYMENT_ENV;
+    else vars.DEPLOYMENT_ENV = deploymentEnv;
+    const response = await worker.fetch(localRequest, vars);
+    assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+  }
+});
+
 test("preview and development localhost access remains explicitly opt-in", async () => {
   const { worker } = createWorker();
   const localRequest = new Request("https://mina-test.workers.dev/api/health", {
