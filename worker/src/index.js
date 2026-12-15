@@ -462,7 +462,7 @@ async function handleTaskAdvance(request,env,cors,taskId){
       if(!env.GEMINI_API_KEY)return json({error:"Görev yürütme için Gemini sağlayıcısı yapılandırılmamış."},503,cors);
       try{
         await ensureTaskSchema(env.MINA_DB);
-        const ownerId=String(env.ADMIN_USERNAME||"admin"),now=Date.now(),leaseToken=crypto.randomUUID(),leaseUntil=now+5*60*1000;
+        const ownerId=String(env.ADMIN_USERNAME||"admin"),now=Date.now(),leaseToken=crypto.randomUUID(),leaseUntil=now+15*60*1000;
         const current=await env.MINA_DB.prepare("SELECT * FROM mina_tasks WHERE id = ? AND owner_id = ?").bind(taskId,ownerId).first();
         if(!current)return json({error:"Görev bulunamadı."},404,cors);
         if(Number(current.version)!==advanceRequest.value.expectedVersion)return json({error:"Görev sürümü değişti. Son durumu okuyup yeniden dene.",conflict:true,currentVersion:Number(current.version)},409,cors);
