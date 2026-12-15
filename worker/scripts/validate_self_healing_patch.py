@@ -20,10 +20,10 @@ def validate_unified_diff(patch):
         "GIT binary patch", "Binary files ", "similarity index ", "dissimilarity index "
     )
     dangerous_added = re.compile(
-        r"(?:\\b(?:eval|Function)\\s*\\(|child_process|process\\.env|"
-        r"localStorage\\.(?:setItem|removeItem)|document\\.cookie|"
-        r"(?:DROP|ALTER)\\s+TABLE|\\b(?:INSERT|UPDATE|DELETE)\\s+(?:INTO|FROM)\\b|"
-        r"wrangler\\s+deploy|git\\s+push|Bearer\\s+|AIza[0-9A-Za-z_-]{20,}|"
+        r"(?:\b(?:eval|Function)\s*\(|child_process|process\.env|"
+        r"localStorage\.(?:setItem|removeItem)|document\.cookie|"
+        r"(?:DROP|ALTER)\s+TABLE|\b(?:INSERT|UPDATE|DELETE)\s+(?:INTO|FROM)\b|"
+        r"wrangler\s+deploy|git\s+push|Bearer\s+|AIza[0-9A-Za-z_-]{20,}|"
         r"gh[pousr]_[A-Za-z0-9_]{20,}|-----BEGIN .*PRIVATE KEY-----)",
         re.IGNORECASE
     )
@@ -73,7 +73,7 @@ def validate_unified_diff(patch):
             file_changed = 0
             continue
         if line.startswith("index "):
-            if current is None or old_header or new_header or hunk_count or not re.fullmatch(r"index [0-9a-f]+\\.\\.[0-9a-f]+(?: \\d+)?", line, re.IGNORECASE):
+            if current is None or old_header or new_header or hunk_count or not re.fullmatch(r"index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?", line, re.IGNORECASE):
                 fail("Malformed diff index metadata.")
             continue
         if line.startswith("--- "):
@@ -90,7 +90,7 @@ def validate_unified_diff(patch):
             if current is None or not old_header or not new_header:
                 fail("Unified diff headers are incomplete.")
             finish_hunk()
-            match = re.fullmatch(r"@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(?:.*)", line)
+            match = re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)", line)
             if not match:
                 fail("Malformed unified diff hunk header.")
             old_start = int(match.group(1))
@@ -112,10 +112,10 @@ def validate_unified_diff(patch):
                     fail("Unified diff hunks overlap or are out of order.")
             previous_ranges = ((old_start, old_count), (new_start, new_count))
             hunk = {"expected_removed": old_count, "expected_added": new_count,
-                    "added": 0, "removed": 0, "context": 0, "has_change": False}
+                    "added": 0, "removed": 0, "context": 0}
             hunk_count += 1
             continue
-        if line == "\\\\ No newline at end of file":
+        if line == "\\ No newline at end of file":
             if hunk is None:
                 fail("Unexpected no-newline marker.")
             continue
@@ -124,14 +124,12 @@ def validate_unified_diff(patch):
         if line.startswith("+"):
             added_line = line[1:]
             hunk["added"] += 1
-            hunk["has_change"] = True
             total_changed += 1
             file_changed += 1
             if dangerous_added.search(added_line):
                 fail("Patch adds a prohibited execution, secret, or deployment pattern.")
         elif line.startswith("-"):
             hunk["removed"] += 1
-            hunk["has_change"] = True
             total_changed += 1
             file_changed += 1
         elif line.startswith(" "):
@@ -172,7 +170,7 @@ issued_ms = int(issued_at)
 if abs(int(time.time() * 1000) - issued_ms) > 600000:
     fail("Approval proof expired; request a fresh diagnosis.")
 patch_sha256 = hashlib.sha256(patch.encode("utf-8")).hexdigest()
-message = "\\n".join([proposal_id.lower(), base_sha.lower(), patch_sha256, issued_at]).encode("utf-8")
+message = "\n".join([proposal_id.lower(), base_sha.lower(), patch_sha256, issued_at]).encode("utf-8")
 expected = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 if not hmac.compare_digest(expected, signature):
     fail("Approval proof does not match this proposal, source commit, or patch.")
