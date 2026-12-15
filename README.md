@@ -17,8 +17,9 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 - Zamanlayıcı: geri sayım, tarayıcı bildirim izni isteme ve süre bitişini algılama. Uygulama kapalıyken arka plan bildirimi garantisi yoktur; tekrar açıldığında süre kontrol edilir.
 - Kitaplık: en fazla 500 KB metin/kod dosyasını tarayıcıda saklama, açma, indirme ve silme.
 - Eklenti merkezi: mevcut araçları listeleme ve ilgili arayüzleri açma.
-- Tek yönetici hesabı için oturum açma; herkese açık kayıt kapalıdır.
-- Normal yönetici oturumu 8 saat geçerlidir ve sessionStorage alanında tutulur. “Oturumumu açık tut” seçeneği işaretlenirse belirteç localStorage alanında saklanır ve 30 gün sonra sona erer.
+- Tek yönetici hesabı için oturum açma; herkese açık kayıt kapalıdır. Giriş denemeleri IP adresinin SHA-256 özeti üzerinden D1 tabanlı 15 dakikalık pencereyle sınırlandırılır (en fazla 5 başarısız deneme).
+- Normal yönetici oturumu 8 saat, “Oturumumu açık tut” oturumu 30 gün geçerlidir. Tarayıcıda oturum belirteci sırasıyla sessionStorage veya localStorage alanında tutulur.
+- Yönetici, aktif oturumları listeleyebilir ve diğer cihazlardaki oturumları anında iptal edebilir.
 
 ## Veri ve entegrasyon sınırları
 
@@ -36,7 +37,7 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 
 Worker üzerinde aşağıdaki gizli değişkenler gerekir:
 
-- `ADMIN_USERNAME`: Yönetici kullanıcı adı (şu an belirlenen değer: `Argion`).
+- `ADMIN_USERNAME`: Yönetici kullanıcı adı; gerçek değer yalnızca Cloudflare Worker Secret olarak tanımlanmalıdır.
 - `ADMIN_PASSWORD`: Yönetici parolası; en az 12 karakter olmalıdır. Sohbette veya GitHub deposunda paylaşılmamalıdır.
 - `SESSION_SECRET`: Oturum imzalama anahtarı; en az 32 karakter olmalıdır.
 - `GEMINI_API_KEY`: Gemini sohbeti, görsel anlama, görsel üretimi ve web araştırması için API anahtarı.
@@ -75,11 +76,14 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 
 ## Güvenlik ve sınırlar
 
-- Kayıt ve genel kullanıcı girişi kapalıdır; tek yönetici kimliği kullanılır.
+- Kayıt ve genel kullanıcı hesabı oluşturma kapalıdır; tek yönetici kimliği kullanılır.
 - Yönetici gerektiren API uç noktaları imzalı oturum ister; yalnızca sağlık kontrolü ve CORS preflight herkese açıktır.
-- Oturum tokenları HMAC-SHA256 ile imzalanır. Normal oturum 8 saat, “Oturumumu açık tut” oturumu 30 gün geçerlidir. Sunucu tarafında token iptal listesi yoktur; çalınmış bir token süresi dolana kadar geçerli kalabilir.
-- Cloudflare tarafında giriş uç noktası için rate limiting ayrıca yapılandırılmalıdır; bu kuralın etkinliği bu depodaki otomatik testlerle doğrulanamaz.
+- Oturum tokenları HMAC-SHA256 ile imzalanır ve sunucu tarafındaki D1 oturum kaydıyla doğrulanır. Normal oturum 8 saat, “Oturumumu açık tut” oturumu 30 gün geçerlidir. Çıkış veya uzaktan iptal, ilgili oturum kaydını silerek tokenı hemen geçersiz kılar.
+- Giriş denemeleri IP adresinin SHA-256 özetiyle D1 üzerinde 15 dakikalık pencerede takip edilir; beş başarısız denemeden sonra 429 ve Retry-After döner. Bu, uygulama katmanı korumasıdır; genel kullanıma açılmadan önce Cloudflare WAF/rate-limiting ve bot koruması ayrıca değerlendirilmelidir.
+- Aktif oturum listesi yalnızca oturum kimliği, oluşturulma/sona erme zamanı ve mevcut oturum işaretini döndürür; bearer tokenları, IP adreslerini veya user-agent değerlerini döndürmez.
+- Arka plan görevleri varsayılan olarak manuel modda kalır. Yalnızca açıkça `background` olarak işaretlenen görevler dakikalık zamanlayıcıyla çalışır; görev adımları lease, sürüm kontrolü ve sınırlı yeniden denemeyle korunur.
 - MinaData hafızası ile tema/dil tercihleri bulutta eşitlenir. Sohbetler, projeler, zamanlayıcılar ve kitaplık cihaz yerelidir.
+- Oturum yönetimi API: `GET /api/auth/sessions` aktif oturumları listeler; `DELETE /api/auth/sessions/{sessionId}` ilgili oturumu iptal eder. Her iki uç nokta da geçerli yönetici oturumu gerektirir.
 - Kod alanı yerel bir editördür; kullanıcının bilgisayarındaki dosyaları otomatik değiştirmez veya kod çalıştırmaz.
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.

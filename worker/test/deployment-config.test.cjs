@@ -54,6 +54,25 @@ test("production deployment and frontend target mina-ai-api with production stor
   assert.match(packageJson.scripts.test, /^node scripts\/run-tests\.mjs$/);
 });
 
+test("README security documentation matches implemented login and revocable session controls", () => {
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  assert.match(readme, /15 dakikalık pencerede/);
+  assert.match(readme, /beş başarısız denemeden/);
+  assert.match(readme, /D1 oturum kaydıyla doğrulanır/);
+  assert.match(readme, /ilgili oturum kaydını silerek tokenı hemen geçersiz kılar/);
+  assert.ok(readme.includes("`GET /api/auth/sessions`"));
+  assert.ok(readme.includes("`DELETE /api/auth/sessions/{sessionId}`"));
+  assert.doesNotMatch(readme, /Sunucu tarafında token iptal listesi yoktur/);
+  assert.doesNotMatch(readme, /şu an belirlenen değer: `Argion`/);
+});
+
+test("README documents manual-only deployment and opt-in background task safety", () => {
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  assert.match(readme, /Yalnızca açıkça `background` olarak işaretlenen görevler dakikalık zamanlayıcıyla çalışır/);
+  assert.match(readme, /Üretim dağıtımı yalnızca/);
+  assert.match(deployWorkflow, /workflow_dispatch:/);
+});
+
 test("GitHub Pages production deployment is manual-only", () => {
   const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);
