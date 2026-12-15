@@ -235,10 +235,10 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const summary = "İzole self-healing runner başarısız oldu. Başarısız işler: " + (failedJobs.join(", ") || "belirlenemedi") + ". Başarısız adımlar: " + (failedSteps.map(item => item.step).join(", ") || "belirlenemedi") + ".";
       const stack = failedSteps.map(item => "job=" + item.job + "; step=" + item.step).join("\n").slice(0, 2500);
       const now = Date.now();
-      await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_self_healing_incidents (id, source, route, message, stack, status, created_at, updated_at) VALUES (?, 'test', '/api/admin/self-healing/runner', ?, ?, 'new', ?, ?)")
+      const insertIncident = await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_self_healing_incidents (id, source, route, message, stack, status, created_at, updated_at) VALUES (?, 'test', '/api/admin/self-healing/runner', ?, ?, 'new', ?, ?)")
         .bind(incidentId, sanitizeDiagnosticText(summary, 1000), sanitizeDiagnosticText(stack, 2500), now, now).run();
       const incident = await env.MINA_DB.prepare("SELECT id, source, route, status, created_at FROM mina_self_healing_incidents WHERE id = ?").bind(incidentId).first();
-      return json({ incidentCreated: true, alreadyRecorded: Number(incident?.created_at) !== now, incident: incident ? { id: incident.id, source: incident.source, route: incident.route, status: incident.status, createdAt: Number(incident.created_at) || null } : null, diagnosisEndpoint: "/api/admin/self-healing/diagnose", nextStep: "Bu incidentId değerini mevcut teşhis endpoint'ine göndererek ayrı bir onarım önerisi oluştur." }, 201, { ...cors, "Cache-Control": "no-store" });
+      return json({ incidentCreated: Number(insertIncident.meta?.changes ?? insertIncident.changes ?? 0) === 1, alreadyRecorded: Number(insertIncident.meta?.changes ?? insertIncident.changes ?? 0) === 0, incident: incident ? { id: incident.id, source: incident.source, route: incident.route, status: incident.status, createdAt: Number(incident.created_at) || null } : null, diagnosisEndpoint: "/api/admin/self-healing/diagnose", nextStep: "Bu incidentId değerini mevcut teşhis endpoint'ine göndererek ayrı bir onarım önerisi oluştur." }, 201, { ...cors, "Cache-Control": "no-store" });
     }
 
     if (path === "/api/admin/self-healing/diagnose" && request.method === "POST") {
