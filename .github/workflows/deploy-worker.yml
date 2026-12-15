@@ -28,8 +28,8 @@ jobs:
           node --check worker/src/index.js
           node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)
           npx --yes wrangler@4.167.0 deploy --dry-run --config worker/wrangler.production.toml
-          npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.toml
-          npx --yes wrangler@4 deploy --dry-run --config wrangler.toml
+          npx --yes wrangler@4.167.0 deploy --dry-run --config worker/wrangler.toml
+          npx --yes wrangler@4.167.0 deploy --dry-run --config wrangler.toml
       - name: Deploy Worker to Cloudflare
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
         with:
@@ -37,4 +37,4 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
           command: deploy --config wrangler.production.toml
-          wranglerVersion: "4"
+          wranglerVersion: "4.167.0"
