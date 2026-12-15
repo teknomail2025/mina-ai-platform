@@ -109,7 +109,10 @@ export function filterEvidenceSupportedFiles(suggestedFiles, incident) {
   return [...new Set((Array.isArray(suggestedFiles) ? suggestedFiles : [])
     .filter(isAllowedDiagnosticPath)
     .filter(filePath => {
-      const escaped = filePath.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\
+      const escaped = filePath.split(".").join("\\\\.");
+      return new RegExp("(?:^|[^A-Za-z0-9_-])" + escaped + ":\\\\d+(?::\\\\d+)?(?:$|[^0-9])").test(stack);
+    }))].slice(0, 5);
+}
 
 async function stableSelfHealingUuid(value) {");
       return new RegExp("(?:^|[^A-Za-z0-9_-])" + escaped + ":\\d+(?::\\d+)?(?:$|[^0-9])").test(stack);
