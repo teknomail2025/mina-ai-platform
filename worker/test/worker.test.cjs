@@ -1318,6 +1318,23 @@ test("auto language preference keeps Mina replies in Turkish by default", async 
   assert.doesNotMatch(instruction, /Detect whether the latest user message/);
 });
 
+test("explicit English preference changes reply language only when selected", async () => {
+  const { worker, requestedPayloads } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    method: "POST",
+    token: login.data.token,
+    body: { language: "en", messages: [{ role: "user", content: "Merhaba, nasılsın?" }] }
+  });
+  assert.equal(result.status, 200);
+  const instruction = requestedPayloads[0].systemInstruction.parts[0].text;
+  assert.match(instruction, /response language is fixed to English/i);
+  assert.doesNotMatch(instruction, /Detect whether the latest user message/);
+});
+
 test("ordinary chat uses the Flash model", async () => {
   const { worker, requestedModels } = createWorker();
   const login = await call(worker, "/api/auth/login", {
