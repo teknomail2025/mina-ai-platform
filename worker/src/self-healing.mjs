@@ -31,6 +31,51 @@ export function isAllowedDiagnosticPath(value) {
   return typeof value === "string" && ALLOWED_SOURCE_PATHS.includes(value);
 }
 
+export function assessPatchRisk(patch, files = []) {
+  if (typeof patch !== "string" || !Array.isArray(files) || !files.length) return { allowed: false, risk: "blocked", reason: "invalid_input" };
+  if (patch.length > 12000 || files.length > 3) return { allowed: false, risk: "blocked", reason: "scope_limit" };
+  const lines = patch.split(/\r?\n/);
+  let added = 0;
+  let removed = 0;
+  let fileAdded = 0;
+  let fileRemoved = 0;
+  let current = null;
+  let hunk = null;
+  const seen = [];
+  const finishHunk = () => {
+    if (hunk && (hunk.added !== hunk.expectedAdded || hunk.removed !== hunk.expectedRemoved)) return false;
+    return true;
+  };
+  for (const line of lines) {
+    if (line.startsWith("diff --git ")) {
+      if (!finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      const match = line.match(/^diff --git a\/([^ ]+) b\/([^ ]+)$/);
+      if (!match || match[1] !== match[2] || !isAllowedDiagnosticPath(match[1]) || seen.includes(match[1])) return { allowed: false, risk: "blocked", reason: "path_mismatch" };
+      current = match[1]; seen.push(current); fileAdded = 0; fileRemoved = 0; hunk = null;
+      continue;
+    }
+    if (line.startsWith("@@ ")) {
+      if (!current || !finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/);
+      if (!match) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      hunk = { expectedRemoved: Number(match[2] ?? 1), expectedAdded: Number(match[4] ?? 1), added: 0, removed: 0 };
+      continue;
+    }
+    if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("index ") || line === "\\ No newline at end of file" || line === "") continue;
+    if (!current || !hunk) return { allowed: false, risk: "blocked", reason: "malformed_diff" };
+    if (line.startsWith("+")) { hunk.added++; added++; fileAdded++; }
+    else if (line.startsWith("-")) { hunk.removed++; removed++; fileRemoved++; }
+    else if (line.startsWith(" ")) { /* context */ }
+    else return { allowed: false, risk: "blocked", reason: "malformed_diff" };
+    if (added + removed > 120 || fileAdded + fileRemoved > 80) return { allowed: false, risk: "blocked", reason: "change_limit" };
+    if (line.startsWith("+") && !line.startsWith("+++") && /(?:\b(?:eval|Function)\s*\(|child_process|process\.env|localStorage\.(?:setItem|removeItem)|document\.cookie|(?:DROP|ALTER)\s+TABLE|\b(?:INSERT|UPDATE|DELETE)\s+(?:INTO|FROM)\b|wrangler\s+deploy|git\s+push|Bearer\s+|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|-----BEGIN .*PRIVATE KEY-----)/i.test(line.slice(1))) {
+      return { allowed: false, risk: "blocked", reason: "dangerous_content" };
+    }
+  }
+  if (!finishHunk() || seen.length !== files.length || seen.some(file => !files.includes(file))) return { allowed: false, risk: "blocked", reason: "diff_integrity" };
+  return { allowed: true, risk: added + removed > 40 ? "high" : added + removed > 20 ? "medium" : "low", added, removed, files: seen };
+}
+
 export function parsePatchOutput(raw, allowedFiles = []) {
   const source = String(raw ?? "").trim().replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\s*\`\`\`$/, "");
   let parsed;
@@ -62,7 +107,9 @@ export function parsePatchOutput(raw, allowedFiles = []) {
     files.push(oldPath);
   }
   if (!/^@@ /m.test(patch)) return null;
-  return { patch, explanation, files };
+  const riskAssessment = assessPatchRisk(patch, files);
+  if (!riskAssessment.allowed) return null;
+  return { patch, explanation, files, riskAssessment };
 }
 
 export async function createRunnerApprovalSignature({ proposalId, baseSha, patch, issuedAt, secret }) {
