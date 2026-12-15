@@ -3164,6 +3164,42 @@ test("deterministic memory relevance keeps matching Turkish notes and excludes u
   assert.doesNotMatch(styleNotes, /ana dili Türkçedir/);
 });
 
+
+test("memory relevance considers only the latest three user messages", () => {
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\\([\\s\\S]*?function selectRelevantMemoryNotes\\([\\s\\S]*?\\n\\}/);
+  assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
+  const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
+  const memory = "Metehan'ın favori rengi turkuazdır.";
+  const messages = [
+    { role: "user", content: "Metehan'ın favori rengi nedir?" },
+    { role: "user", content: "Bugün hava nasıl?" },
+    { role: "user", content: "Yarın toplantı var mı?" },
+    { role: "user", content: "Bir yemek tarifi öner." }
+  ];
+  assert.equal(select(memory, messages), "");
+  assert.equal(select(memory, [
+    { role: "user", content: "Bugün hava nasıl?" },
+    { role: "assistant", content: "Metehan'ın favori rengi turkuazdır." }
+  ]), "");
+});
+
+test("durable memory character limit includes newline separators exactly", () => {
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\\([\\s\\S]*?function selectRelevantMemoryNotes\\([\\s\\S]*?\\n\\}/);
+  assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
+  const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
+  const first = "Baba'nın favori rengi laciverttir.";
+  const second = "Baba'nın sevdiği şehir İzmir'dir.";
+  const memory = first + "\\n" + second;
+  const query = [{ role: "user", content: "Baba'nın favori rengi ve sevdiği şehir nedir?" }];
+  const exactLimit = first.length + 1 + second.length;
+  const exact = select(memory, query, exactLimit);
+  assert.equal(exact, first + "\\n" + second);
+  assert.ok(exact.length <= exactLimit);
+  const smaller = select(memory, query, exactLimit - 1);
+  assert.equal(smaller, first);
+  assert.ok(smaller.length <= exactLimit - 1);
+});
+
 test("deterministic memory relevance fails closed for empty or unrelated context and enforces a size bound", () => {
   const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
