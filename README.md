@@ -74,6 +74,14 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - Sohbet geçmişi, projeler, zamanlayıcılar ve kitaplık bu sürümde tarayıcı depolamasında kalır; bunlar henüz cihazlar arasında eşitlenmez.
 - `0001_auth_and_user_data.sql` çok kullanıcılı hesap mimarisi için eski şema taslağıdır; mevcut tek yönetici oturum akışının parçası değildir. `0002` ve `0003` migration dosyaları hafıza ve disiplin tablolarının şemasını ayrıca belgeler.
 
+### Üretim ve geliştirme ortamı ayrımı
+
+- Worker yapılandırmaları `DEPLOYMENT_ENV` ile `development`, `preview` ve `production` ortamlarını açıkça ayırır.
+- Üretim ortamında localhost CORS erişimi, `ALLOW_LOCAL_ORIGINS=true` yanlışlıkla ayarlansa bile Worker tarafından reddedilir.
+- Preview D1/R2 bağlantıları yalnızca preview kaynaklarını kullanır; üretim D1/R2 kaynakları yalnızca üretim yapılandırmasının ana binding'lerinde tanımlıdır.
+- Geliştirme ve preview ortamlarında localhost erişimi ayrıca `ALLOW_LOCAL_ORIGINS=true` ile açıkça etkinleştirilmelidir.
+- Üretim dağıtımı manuel iş akışıdır; `main` dalına push tek başına Worker üretim dağıtımı başlatmaz.
+
 ## Güvenlik ve sınırlar
 
 - Kayıt ve genel kullanıcı hesabı oluşturma kapalıdır; tek yönetici kimliği kullanılır.
