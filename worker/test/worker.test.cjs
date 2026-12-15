@@ -1962,7 +1962,7 @@ test("local development origins are denied unless explicitly enabled", async () 
   const denied = await worker.fetch(localRequest, env);
   assert.notEqual(denied.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
 
-  const enabled = await worker.fetch(localRequest, { ...env, DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true" });
+  const enabled = await worker.fetch(localRequest, { ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true" });
   assert.equal(enabled.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
 });
 
@@ -2005,11 +2005,11 @@ test("preview and development localhost access remains explicitly opt-in", async
     headers: { Origin: "http://localhost:8000" }
   });
   const preview = await worker.fetch(localRequest, {
-    ...env, DEPLOYMENT_ENV: "preview", ALLOW_LOCAL_ORIGINS: "true"
+    ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "preview", ALLOW_LOCAL_ORIGINS: "true"
   });
   assert.equal(preview.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
   const development = await worker.fetch(localRequest, {
-    ...env, DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true"
+    ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true"
   });
   assert.equal(development.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
 });
