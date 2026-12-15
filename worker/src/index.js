@@ -806,6 +806,22 @@ export default {
       return json({day:istanbulUsageDay(),timezone:"Europe/Istanbul",usage},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"Günlük kullanım bilgisi okunamadı."},503,cors);}
   }
+  if(url.pathname==="/api/auth/sessions"&&request.method==="GET"){
+    try{
+      const payload=await readSessionPayload(request,env);
+      const now=Math.floor(Date.now()/1000);
+      const rows=await env.MINA_DB.prepare("SELECT jti,expires_at,created_at FROM mina_admin_sessions WHERE revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 25").bind(now).all();
+      return json({sessions:(rows.results||[]).map(row=>({id:row.jti,createdAt:Number(row.created_at),expiresAt:Number(row.expires_at),current:row.jti===payload?.jti}))},200,{...cors,"Cache-Control":"no-store"});
+    }catch{return json({error:"Aktif oturumlar güvenli biçimde okunamadı."},503,cors);}
+  }
+  const sessionRevokeMatch=url.pathname.match(new RegExp("^/api/auth/sessions/([0-9a-f-]{36})$","i"));
+  if(sessionRevokeMatch&&request.method==="DELETE"){
+    try{
+      const result=await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL").bind(sessionRevokeMatch[1]).run();
+      const revoked=Number(result.meta?.changes??result.changes??0)>0;
+      return json({revoked,sessionId:sessionRevokeMatch[1]},revoked?200:404,{...cors,"Cache-Control":"no-store"});
+    }catch{return json({error:"Oturum güvenli biçimde iptal edilemedi."},503,cors);}
+  }
   if(url.pathname==="/api/auth/me"&&request.method==="GET") return json({authenticated:true,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
   if(url.pathname==="/api/preferences"&&request.method==="GET"){
     if(!env.MINA_DB)return json({error:"MinaData veritabanı bağlantısı yapılandırılmamış."},503,cors);

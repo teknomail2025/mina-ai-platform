@@ -180,7 +180,7 @@ function createWorker(fetchOverride) {
               if (sql.includes("mina_admin_login_attempts")) return loginAttempts.get(values[0]) || null;
               return sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row;
             },
-            all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : ({ results: disciplineStore.events.slice().reverse() }),
+            all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : sql.includes("FROM mina_admin_sessions") ? ({ results: [...adminSessions.entries()].filter(([,row])=>row.revoked_at===null&&row.expires_at>values[0]).sort((a,b)=>b[1].created_at-a[1].created_at).slice(0,25).map(([jti,row])=>({jti,expires_at:row.expires_at,created_at:row.created_at})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
               if (sql.startsWith("UPDATE mina_tasks SET status=CASE WHEN execution_mode='background'")) {
                 const [retryAt,expiresAt,updatedAt,now]=values;let changes=0;
@@ -229,6 +229,9 @@ function createWorker(fetchOverride) {
                 let changes=0;
                 for (const [key] of usageStore) if(key.split("|")[2]<values[0]) { usageStore.delete(key); changes++; }
                 return { success: true, meta: { changes } };
+              } else if (sql.startsWith("DELETE FROM mina_admin_sessions WHERE jti")) {
+                const existed=adminSessions.delete(values[0]);
+                return {success:true,meta:{changes:existed?1:0}};
               } else if (sql.startsWith("DELETE FROM mina_admin_sessions WHERE expires_at")) {
                 for (const [key,row] of adminSessions) if(row.expires_at<=values[0]) adminSessions.delete(key);
               } else if (sql.startsWith("DELETE FROM mina_admin_sessions")) {
@@ -1659,6 +1662,35 @@ test("invalid image responses never expose model diagnostic text", async () => {
   assert.equal(result.data.provider_detail, undefined);
   assert.doesNotMatch(JSON.stringify(result.data), new RegExp(privateDiagnostic));
 });
+test("admin can list active sessions without exposing bearer tokens and identify the current session", async () => {
+  const { worker, mockDb } = createWorker();
+  const first = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  const second = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const result = await call(worker, "/api/auth/sessions", { token: first.data.token });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.sessions.length, 2);
+  assert.equal(result.data.sessions.filter(session => session.current).length, 1);
+  assert.ok(result.data.sessions.every(session => typeof session.id === "string" && !("token" in session)));
+});
+
+test("admin can revoke another active session and its bearer token is rejected immediately", async () => {
+  const { worker } = createWorker();
+  const first = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  const second = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  const sessions = await call(worker, "/api/auth/sessions", { token: first.data.token });
+  const other = sessions.data.sessions.find(session => !session.current);
+  assert.ok(other);
+  const revoked = await call(worker, "/api/auth/sessions/" + other.id, { method: "DELETE", token: first.data.token });
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.data.revoked, true);
+  const rejected = await call(worker, "/api/auth/me", { token: second.data.token });
+  assert.equal(rejected.status, 401);
+  const repeated = await call(worker, "/api/auth/sessions/" + other.id, { method: "DELETE", token: first.data.token });
+  assert.equal(repeated.status, 404);
+});
+
 test("expired admin sessions are rejected", async () => {
   const { worker } = createWorker();
   const realNow = Date.now;
