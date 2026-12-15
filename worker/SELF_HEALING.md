@@ -29,7 +29,7 @@ Every endpoint below requires the existing signed administrator session in the `
 3. The proposed unified diff is checked for exact paths, duplicate files, hunk counts and ordering, metadata/rename/binary operations, changed-line limits, and dangerous added content.
 4. The Worker signs the proposal ID, immutable base SHA, exact patch digest, and issue time with an HMAC approval proof.
 5. GitHub Actions independently validates the signature, expiry, source commit, and patch structure before applying the patch in a disposable runner.
-6. The read-only test job has no application secrets or repository write permission. It runs regression tests, syntax checks, and Wrangler dry-run validation.
+6. The validation job has read-only repository permissions and no application/runtime credentials or repository write permission. It receives only `MINA_SELF_HEALING_APPROVAL_SECRET` to verify the short-lived HMAC proof; the Worker GitHub token is not passed to this job. It runs regression tests, syntax checks, and Wrangler dry-run validation.
 7. Only after all checks pass can a separate write-enabled job create a review-only pull request. That job does not execute the generated source code.
 
 The validator rejects malformed or out-of-scope patches before writing the patch artifact. Its Python unit tests run both in the isolated repair workflow and in Worker PR validation.
