@@ -32,7 +32,7 @@ export function isAllowedDiagnosticPath(value) {
 }
 
 export function assessPatchRisk(patch, files = []) {
-  if (typeof patch !== "string" || !Array.isArray(files) || !files.length) return { allowed: false, risk: "blocked", reason: "invalid_input" };
+  if (typeof patch !== "string" || !Array.isArray(files) || !files.length || files.some(file => !isAllowedDiagnosticPath(file))) return { allowed: false, risk: "blocked", reason: "invalid_input" };
   if (patch.length > 12000 || files.length > 3) return { allowed: false, risk: "blocked", reason: "scope_limit" };
   const lines = patch.split(/\r?\n/);
   let added = 0;
@@ -41,27 +41,47 @@ export function assessPatchRisk(patch, files = []) {
   let fileRemoved = 0;
   let current = null;
   let hunk = null;
+  let oldHeader = false;
+  let newHeader = false;
+  let hunkCount = 0;
   const seen = [];
   const finishHunk = () => {
     if (hunk && (hunk.added !== hunk.expectedAdded || hunk.removed !== hunk.expectedRemoved)) return false;
     return true;
   };
+  const finishFile = () => !!current && oldHeader && newHeader && hunkCount > 0 && finishHunk();
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
-      if (!finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      if (current && !finishFile()) return { allowed: false, risk: "blocked", reason: "diff_integrity" };
       const match = line.match(/^diff --git a\/([^ ]+) b\/([^ ]+)$/);
       if (!match || match[1] !== match[2] || !isAllowedDiagnosticPath(match[1]) || seen.includes(match[1])) return { allowed: false, risk: "blocked", reason: "path_mismatch" };
       current = match[1]; seen.push(current); fileAdded = 0; fileRemoved = 0; hunk = null;
+      oldHeader = false; newHeader = false; hunkCount = 0;
       continue;
     }
     if (line.startsWith("@@ ")) {
-      if (!current || !finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      if (!current || !oldHeader || !newHeader || !finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
       const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/);
       if (!match) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
       hunk = { expectedRemoved: Number(match[2] ?? 1), expectedAdded: Number(match[4] ?? 1), added: 0, removed: 0 };
+      hunkCount++;
       continue;
     }
-    if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("index ") || line === "\\ No newline at end of file" || line === "") continue;
+    if (line.startsWith("--- ")) {
+      if (!current || oldHeader || newHeader || hunkCount || line !== "--- a/" + current) return { allowed: false, risk: "blocked", reason: "path_mismatch" };
+      oldHeader = true;
+      continue;
+    }
+    if (line.startsWith("+++ ")) {
+      if (!current || !oldHeader || newHeader || hunkCount || line !== "+++ b/" + current) return { allowed: false, risk: "blocked", reason: "path_mismatch" };
+      newHeader = true;
+      continue;
+    }
+    if (line.startsWith("index ")) {
+      if (!current || oldHeader || newHeader || hunkCount || !/^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?$/i.test(line)) return { allowed: false, risk: "blocked", reason: "malformed_diff" };
+      continue;
+    }
+    if (line === "\\ No newline at end of file" || line === "") continue;
     if (!current || !hunk) return { allowed: false, risk: "blocked", reason: "malformed_diff" };
     if (line.startsWith("+")) { hunk.added++; added++; fileAdded++; }
     else if (line.startsWith("-")) { hunk.removed++; removed++; fileRemoved++; }
@@ -72,10 +92,9 @@ export function assessPatchRisk(patch, files = []) {
       return { allowed: false, risk: "blocked", reason: "dangerous_content" };
     }
   }
-  if (!finishHunk() || seen.length !== files.length || seen.some(file => !files.includes(file))) return { allowed: false, risk: "blocked", reason: "diff_integrity" };
+  if (!finishFile() || seen.length !== files.length || seen.some(file => !files.includes(file))) return { allowed: false, risk: "blocked", reason: "diff_integrity" };
   return { allowed: true, risk: added + removed > 40 ? "high" : added + removed > 20 ? "medium" : "low", added, removed, files: seen };
 }
-
 export function parsePatchOutput(raw, allowedFiles = []) {
   const source = String(raw ?? "").trim().replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\s*\`\`\`$/, "");
   let parsed;
