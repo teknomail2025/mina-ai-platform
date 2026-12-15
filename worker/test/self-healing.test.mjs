@@ -482,6 +482,19 @@ test("patch risk assessment rejects empty and context-only hunks", () => {
   assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n unchanged\n", ["worker/src/index.js"]).allowed, false);
 });
 
+test("patch risk assessment validates safe unified diff range coordinates", () => {
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  const patch = (hunk, body) => header + hunk + "\n" + body;
+  assert.equal(assessPatchRisk(patch("@@ -1 +1 @@", "-old\n+new\n"), ["worker/src/index.js"]).allowed, true);
+  assert.equal(assessPatchRisk(patch("@@ -0,0 +1 @@", "+new\n"), ["worker/src/index.js"]).allowed, true);
+  assert.equal(assessPatchRisk(patch("@@ -1 +0,0 @@", "-old\n"), ["worker/src/index.js"]).allowed, true);
+  assert.equal(assessPatchRisk(patch("@@ -0 +1 @@", "+new\n"), ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(patch("@@ -0,0 +0,0 @@", ""), ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(patch("@@ -9007199254740992 +1 @@", "-old\n+new\n"), ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(patch("@@ -1 +9007199254740992 @@", "-old\n+new\n"), ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(patch("@@ -9007199254740991,2 +1 @@", "-old\n+new\n"), ["worker/src/index.js"]).allowed, false);
+});
+
 test("patch risk assessment rejects misplaced blank lines and no-newline markers", () => {
   const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
   assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n-old\n+new\n", ["worker/src/index.js"]).allowed, true);
