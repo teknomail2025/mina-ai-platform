@@ -114,12 +114,6 @@ export function filterEvidenceSupportedFiles(suggestedFiles, incident) {
     }))].slice(0, 5);
 }
 
-async function stableSelfHealingUuid(value) {");
-      return new RegExp("(?:^|[^A-Za-z0-9_-])" + escaped + ":\\d+(?::\\d+)?(?:$|[^0-9])").test(stack);
-    }))].slice(0, 5);
-}
-
-
 async function stableSelfHealingUuid(value) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value))));
   const bytes = digest.slice(0, 16);
