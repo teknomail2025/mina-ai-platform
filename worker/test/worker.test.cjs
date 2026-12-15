@@ -2509,3 +2509,93 @@ test("task routing follows the latest user turn instead of stale earlier coding 
   assert.equal(result.data.task, "chat");
   assert.equal(captured.model, "gpt-4.1-mini");
 });
+
+
+
+test("manual tasks never run in the background unless explicitly opted in", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const invalid=await call(worker,"/api/tasks",{token,body:{title:"Geçersiz arka plan",goal:"Test",executionMode:"background",maxAttempts:6}});
+  assert.equal(invalid.status,400);
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Elle yürütülen görev",goal:"Yalnızca açık istekle yürüt.",maxSteps:2}});
+  assert.equal(created.status,201);
+  assert.equal(created.data.task.executionMode,"manual");
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,0);
+  assert.equal(taskStore.get(created.data.task.id).status,"queued");
+});
+
+test("scheduled background queue executes one bounded step per minute and resumes to completion", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2,usageStore}=createWorker(async ()=>{
+    providerCalls++;
+    const result={summary:"Arka plan adımı "+providerCalls+" tamamlandı.",checkpoint:{step:providerCalls},done:providerCalls===2};
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Arka plan görevi",goal:"İki adımda tamamla.",maxSteps:3,executionMode:"background",maxAttempts:3}});
+  assert.equal(created.status,201);
+  const row=taskStore.get(created.data.task.id);
+  assert.equal(row.execution_mode,"background");
+  assert.equal(row.max_attempts,3);
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1);
+  assert.equal(row.status,"queued");
+  assert.equal(row.current_step,1);
+  assert.equal(row.attempt_count,0,"a successful step resets the per-step retry budget");
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,2);
+  assert.equal(row.status,"completed");
+  assert.equal(row.current_step,2);
+  assert.equal(row.lease_token,null);
+  assert.equal(row.attempt_count,0);
+  assert.equal([...usageStore.values()].reduce((sum,item)=>sum+(item.used||0),0),2);
+});
+
+test("background tasks retry transient structured-output failures with backoff and a bounded attempt count", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    const output=providerCalls===1?"not-json":JSON.stringify({summary:"Tekrar denemede tamamlandı.",checkpoint:{recovered:true},done:true});
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:output}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Tekrar deneme",goal:"Hatalı model çıktısını güvenli biçimde tekrar dene.",maxSteps:2,executionMode:"background",maxAttempts:2}});
+  const row=taskStore.get(created.data.task.id);
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1);
+  assert.equal(row.status,"queued");
+  assert.equal(row.attempt_count,1);
+  assert.equal(row.last_error,"invalid_structured_output");
+  assert.ok(row.next_attempt_at>Date.now());
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1,"a retry must not run before its backoff deadline");
+  row.next_attempt_at=Date.now()-1;
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,2);
+  assert.equal(row.status,"completed");
+  assert.equal(row.attempt_count,0);
+  assert.equal(row.last_error,null);
+});
+
+test("background tasks stop after the configured retry limit and retain a safe error code", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:"not-json"}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Sınırlı deneme",goal:"En fazla bir kez dene.",executionMode:"background",maxAttempts:1}});
+  const row=taskStore.get(created.data.task.id);
+  await worker.scheduled({}, {...env,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,1);
+  assert.equal(row.status,"failed");
+  assert.equal(row.attempt_count,1);
+  assert.equal(row.last_error,"invalid_structured_output");
+  assert.ok(row.expires_at>Date.now());
+});
