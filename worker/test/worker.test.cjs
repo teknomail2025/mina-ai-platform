@@ -2403,3 +2403,95 @@ test("Mina memory duplicate detection compares complete notes, not substrings", 
   const loaded = await call(worker, "/api/memory", { token: login.data.token, env: { MINA_DB: mockDb } });
   assert.match(loaded.data.memory, /^Mina\nMina'nın ana dili Türkçedir\.$/);
 });
+
+
+test("task routing uses the latest user intent and avoids keyword-only technical false positives", async () => {
+  const scenarios = [
+    { message: "API nedir? Kısaca açıkla.", task: "reasoning", model: "gpt-4.1" },
+    { message: "Bugün nasılsın?", task: "chat", model: "gpt-4.1-mini" },
+    { message: "Şiir yaz: sonbahar akşamı.", task: "creative", model: "gpt-4.1-mini" },
+    { message: "Python ile CSV dosyasını okuyup temizleyen kod yaz.", task: "coding", model: "gpt-4.1" }
+  ];
+  for (const scenario of scenarios) {
+    let captured;
+    const { worker } = createWorker(async (url, options) => {
+      captured = { url, payload: JSON.parse(options.body || "{}") };
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Test yanıtı" }, finish_reason: "stop" }] }), { status: 200 });
+    });
+    const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+    const result = await call(worker, "/api/chat", {
+      token: login.data.token,
+      env: { OPENAI_API_KEY: "test-openai-key" },
+      body: { provider: "openai", messages: [{ role: "user", content: scenario.message }] }
+    });
+    assert.equal(result.status, 200, scenario.message);
+    assert.equal(result.data.task, scenario.task, scenario.message);
+    assert.equal(captured.payload.model, scenario.model, scenario.message);
+    if (scenario.task === "research") assert.equal(captured.payload.tools, undefined, "unsupported providers must not receive fabricated search tools");
+  }
+});
+
+test("long ordinary messages do not automatically force deep-reasoning routing", async () => {
+  let captured;
+  const { worker } = createWorker(async (url, options) => {
+    captured = JSON.parse(options.body || "{}");
+    return new Response(JSON.stringify({ choices: [{ message: { content: "Yanıt" }, finish_reason: "stop" }] }), { status: 200 });
+  });
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const message = "Merhaba, bugün sana anlatacaklarım var. ".repeat(60);
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    env: { OPENAI_API_KEY: "test-openai-key" },
+    body: { provider: "openai", messages: [{ role: "user", content: message }] }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.task, "chat");
+  assert.equal(captured.model, "gpt-4.1-mini");
+});
+
+test("Mina core prompt defines an explicit safe decision hierarchy", () => {
+  assert.match(workerSource, /KARAR MEKANİZMASI/);
+  assert.match(workerSource, /Öncelik sırası güvenlik ve sistem sınırları/);
+  assert.match(workerSource, /GÖREV SEÇİMİ/);
+  assert.match(workerSource, /son kullanıcı mesajının amacı/);
+  assert.match(workerSource, /geri alınması zor bir işlem için açık onay/);
+});
+
+
+test("explicit web research routes to grounded Gemini search", async () => {
+  let captured;
+  const { worker } = createWorker(async (url, options) => {
+    captured = JSON.parse(options.body || "{}");
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "Kaynaklı araştırma yanıtı" }] } }] }), { status: 200 });
+  });
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    env: { GEMINI_API_KEY: "test-gemini-key" },
+    body: { messages: [{ role: "user", content: "İnternetten bugünkü döviz kurunu bul." }] }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.task, "research");
+  assert.deepEqual(captured.tools, [{ google_search: {} }]);
+});
+
+test("task routing follows the latest user turn instead of stale earlier coding intent", async () => {
+  let captured;
+  const { worker } = createWorker(async (url, options) => {
+    captured = JSON.parse(options.body || "{}");
+    return new Response(JSON.stringify({ choices: [{ message: { content: "İyiyim Baba." }, finish_reason: "stop" }] }), { status: 200 });
+  });
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    env: { OPENAI_API_KEY: "test-openai-key" },
+    body: { provider: "openai", messages: [
+      { role: "user", content: "Python kodunu düzenle." },
+      { role: "assistant", content: "Elbette, kodu inceleyelim." },
+      { role: "user", content: "Bugün nasılsın?" }
+    ] }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.task, "chat");
+  assert.equal(captured.model, "gpt-4.1-mini");
+});
