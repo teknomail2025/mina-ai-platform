@@ -46,8 +46,10 @@ export function assessPatchRisk(patch, files = []) {
   let hunkCount = 0;
   const seen = [];
   const finishHunk = () => {
-    if (hunk && (hunk.added !== hunk.expectedAdded || hunk.removed !== hunk.expectedRemoved)) return false;
-    return true;
+    if (!hunk) return true;
+    return hunk.added + hunk.context === hunk.expectedAdded
+      && hunk.removed + hunk.context === hunk.expectedRemoved
+      && hunk.added + hunk.removed > 0;
   };
   const finishFile = () => !!current && oldHeader && newHeader && hunkCount > 0 && finishHunk();
   for (const line of lines) {
@@ -63,7 +65,10 @@ export function assessPatchRisk(patch, files = []) {
       if (!current || !oldHeader || !newHeader || !finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
       const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/);
       if (!match) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
-      hunk = { expectedRemoved: Number(match[2] ?? 1), expectedAdded: Number(match[4] ?? 1), added: 0, removed: 0 };
+      const expectedRemoved = Number(match[2] ?? 1);
+      const expectedAdded = Number(match[4] ?? 1);
+      if (!Number.isSafeInteger(expectedRemoved) || !Number.isSafeInteger(expectedAdded)) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
+      hunk = { expectedRemoved, expectedAdded, added: 0, removed: 0, context: 0 };
       hunkCount++;
       continue;
     }
@@ -85,7 +90,7 @@ export function assessPatchRisk(patch, files = []) {
     if (!current || !hunk) return { allowed: false, risk: "blocked", reason: "malformed_diff" };
     if (line.startsWith("+")) { hunk.added++; added++; fileAdded++; }
     else if (line.startsWith("-")) { hunk.removed++; removed++; fileRemoved++; }
-    else if (line.startsWith(" ")) { /* context */ }
+    else if (line.startsWith(" ")) { hunk.context++; }
     else return { allowed: false, risk: "blocked", reason: "malformed_diff" };
     if (added + removed > 120 || fileAdded + fileRemoved > 80) return { allowed: false, risk: "blocked", reason: "change_limit" };
     if (line.startsWith("+") && !line.startsWith("+++") && /(?:\b(?:eval|Function)\s*\(|child_process|process\.env|localStorage\.(?:setItem|removeItem)|document\.cookie|(?:DROP|ALTER)\s+TABLE|\b(?:INSERT|UPDATE|DELETE)\s+(?:INTO|FROM)\b|wrangler\s+deploy|git\s+push|Bearer\s+|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|-----BEGIN .*PRIVATE KEY-----)/i.test(line.slice(1))) {
