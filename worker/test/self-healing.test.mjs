@@ -190,3 +190,18 @@ test("runner approval signature binds proposal, source, exact patch and expires 
   await assert.rejects(createRunnerApprovalSignature({ ...input, secret: "short" }));
 });
 
+
+
+test("self-healing patch dispatch claims an approved proposal atomically before storing or dispatching a patch", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const claim = worker.indexOf("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'");
+  const save = worker.indexOf("INSERT INTO mina_self_healing_patches", claim);
+  const dispatch = worker.indexOf("/actions/workflows/mina-self-healing-runner.yml/dispatches", save);
+  assert.ok(claim >= 0, "patch dispatch must claim the approved proposal with compare-and-set");
+  assert.ok(save > claim, "patch data must not be persisted before the proposal claim");
+  assert.ok(dispatch > save, "runner dispatch must happen only after the claim and patch save");
+  assert.match(worker, /claim\.meta\?\.changes \?\? claim\.changes \?\? 0/);
+  assert.match(worker, /UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = \? AND status = 'patch_queued'/);
+  assert.match(worker, /Bu önerinin patch süreci başka bir istek tarafından başlatıldı/);
+});
