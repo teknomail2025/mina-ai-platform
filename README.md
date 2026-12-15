@@ -48,8 +48,8 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 
 ### Kendi kendini onarma güvenlik sınırı
 
-- Kendi kendini onarma kod yolu varsayılan olarak kapalıdır. Ana dalda izole runner iş akışı henüz etkinleştirilmiş değildir; gerekli workflow, yapılandırma ve gizli anahtarlar olmadan patch üretimi başlatılamaz.
-- Runner etkinleştirilmeden önce öneri için yönetici onayı, imzalı ve süreli onay kanıtı, izin verilen dosya listesi, diff doğrulaması ve değişiklik sınırları zorunlu olmalıdır. Runner güvenlik sertleştirmesi ayrı inceleme PR'ında tutulmaktadır.
+- İzole self-healing runner iş akışı depoda bulunur; ancak patch üretimi varsayılan olarak kapalıdır. Açılması için yönetici onayı, SELF_HEALING_RUNNER_ENABLED=true ayarı ve gerekli GitHub/Worker gizli anahtarları gerekir.
+- Her öneri için yönetici onayı, imzalı ve süreli onay kanıtı, izin verilen dosya listesi, diff yapısı ve değişiklik sınırları doğrulanır. Validator testleri hem Worker PR CI içinde hem de izole runner öncesinde çalışır.
 - Runner akışı patch'i geçici GitHub Actions ortamında test eder ve yalnızca inceleme için Pull Request açar; başarılı test sonucu kodu otomatik olarak ana dala birleştirmez veya üretime dağıtmaz.
 - Runner'ın etkinleştirilmesi, herhangi bir onarımın birleştirilmesi ve üretime alınması ayrı, insan onayı gerektiren işlemlerdir.
 
