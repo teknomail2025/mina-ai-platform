@@ -372,6 +372,34 @@ test("chat continue mode resumes an existing task without replanning", async () 
   assert.equal(continued.data.task.status,"completed");
   assert.equal(taskStore.get(created.data.task.id).status,"completed");
 });
+
+test("chat status mode reads an owned task without invoking an AI provider", async () => {
+  let providerCalls=0;
+  const {worker,taskStore}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const created=await call(worker,"/api/tasks",{token,body:{title:"Durum kontrolü",goal:"Kayıtlı görevin durumunu denetle.",maxSteps:3}});
+  assert.equal(created.status,201);
+  const paused=await call(worker,"/api/tasks/"+created.data.task.id+"/checkpoint",{token,method:"PUT",body:{expectedVersion:1,status:"paused",currentStep:0,checkpoint:{next:"İlk adım"},summary:"Görev güvenli biçimde bekletildi."}});
+  assert.equal(paused.status,200);
+  const status=await call(worker,"/api/chat",{token,body:{taskMode:"status",taskId:created.data.task.id,messages:[{role:"user",content:"Görevimin durumu ne?"}]}});
+  assert.equal(status.status,200);
+  assert.equal(status.data.taskStatus,true);
+  assert.equal(status.data.task.status,"paused");
+  assert.equal(status.data.task.version,2);
+  assert.deepEqual(status.data.task.checkpoint,{next:"İlk adım"});
+  assert.match(status.data.choices[0].message.content,/duraklatıldı/);
+  assert.match(status.data.choices[0].message.content,/0\/3/);
+  assert.equal(providerCalls,0,"status reads must not consume an AI provider call");
+  const missing=await call(worker,"/api/chat",{token,body:{taskMode:"status",taskId:"123e4567-e89b-42d3-a456-426614174000",messages:[{role:"user",content:"Durumu kontrol et."}]}});
+  assert.equal(missing.status,404);
+  const invalid=await call(worker,"/api/chat",{token,body:{taskMode:"status",taskId:"bad",messages:[{role:"user",content:"Durumu kontrol et."}]}});
+  assert.equal(invalid.status,400);
+});
+
 test("chat run mode explicitly executes at most the requested three task steps", async () => {
   let providerCalls=0;
   const {worker,taskStore,requestedPayloads}=createWorker(async ()=>{
