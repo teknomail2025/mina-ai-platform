@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, createRunnerApprovalSignature } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -425,4 +425,23 @@ test("patch generation rechecks Worker stack file evidence before fetching or us
   assert.match(route, /for \(const filePath of evidenceSupportedFiles\)/);
   assert.match(route, /"Allowed file paths: " \+ evidenceSupportedFiles\.join/);
   assert.match(route, /parsePatchOutput\(raw, evidenceSupportedFiles\)/);
+});
+
+\ntest("independent patch risk assessment bounds scope and rejects sensitive operations", () => {
+  const safe = "diff --git a/app.js b/app.js\\n--- a/app.js\\n+++ b/app.js\\n@@ -1 +1 @@\\n-old\\n+new\\n";
+  assert.deepEqual(assessPatchRisk(safe, ["app.js"]).allowed, true);
+  assert.equal(assessPatchRisk(safe + "diff --git a/auth.js b/auth.js\\n--- a/auth.js\\n+++ b/auth.js\\n@@ -1 +1 @@\\n-a\\n+b\\n", ["app.js", "auth.js"]).allowed, true);
+  const dangerous = safe.replace("+new", "+process.env.SECRET");
+  assert.deepEqual(assessPatchRisk(dangerous, ["app.js"]), { allowed: false, risk: "blocked", reason: "dangerous_content" });
+  assert.equal(assessPatchRisk(safe.replace("@@ -1 +1 @@", "@@ malformed @@"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.repeat(400), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe, ["auth.js"]).allowed, false);
+});
+
+test("patch parser exposes deterministic risk assessment and rejects unsafe additions", () => {
+  const safe = "diff --git a/app.js b/app.js\\n--- a/app.js\\n+++ b/app.js\\n@@ -1 +1 @@\\n-old\\n+new\\n";
+  const parsed = parsePatchOutput(JSON.stringify({ explanation: "Minimal guarded fix", patch: safe }), ["app.js"]);
+  assert.equal(parsed.riskAssessment.risk, "low");
+  const unsafe = safe.replace("+new", "+eval(userInput)");
+  assert.equal(parsePatchOutput(JSON.stringify({ explanation: "Unsafe", patch: unsafe }), ["app.js"]), null);
 });
