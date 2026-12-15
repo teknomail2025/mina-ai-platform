@@ -3135,7 +3135,7 @@ test("memory edits and deletions are reflected in the very next provider request
     body: { messages: [{ role: "user", content: "Ana dilim ne?" }] }
   });
   assert.equal(afterUpdate.status, 200);
-  let prompt = requestedPayloads.at(-1).systemInstruction.parts.map(part => part.text).join("\\n");
+  let prompt = requestedPayloads.at(-1).systemInstruction.parts.map(part => part.text).join("\n");
   assert.match(prompt, /Mina'nın ana dili Türkçedir/);
   assert.doesNotMatch(prompt, /eski dili İngilizcedir/);
 
@@ -3146,7 +3146,7 @@ test("memory edits and deletions are reflected in the very next provider request
     body: { messages: [{ role: "user", content: "Mina'nın dili nedir?" }] }
   });
   assert.equal(afterDelete.status, 200);
-  prompt = requestedPayloads.at(-1).systemInstruction.parts.map(part => part.text).join("\\n");
+  prompt = requestedPayloads.at(-1).systemInstruction.parts.map(part => part.text).join("\n");
   assert.doesNotMatch(prompt, /Mina'nın ana dili Türkçedir/);
 });
 
@@ -3166,7 +3166,7 @@ test("deterministic memory relevance keeps matching Turkish notes and excludes u
 
 
 test("memory relevance considers only the latest three user messages", () => {
-  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\\([\\s\\S]*?function selectRelevantMemoryNotes\\([\\s\\S]*?\\n\\}/);
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
   const memory = "Metehan'ın favori rengi turkuazdır.";
@@ -3184,16 +3184,16 @@ test("memory relevance considers only the latest three user messages", () => {
 });
 
 test("durable memory character limit includes newline separators exactly", () => {
-  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\\([\\s\\S]*?function selectRelevantMemoryNotes\\([\\s\\S]*?\\n\\}/);
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
   const first = "Baba'nın favori rengi laciverttir.";
   const second = "Baba'nın sevdiği şehir İzmir'dir.";
-  const memory = first + "\\n" + second;
+  const memory = first + "\n" + second;
   const query = [{ role: "user", content: "Baba'nın favori rengi ve sevdiği şehir nedir?" }];
   const exactLimit = first.length + 1 + second.length;
   const exact = select(memory, query, exactLimit);
-  assert.equal(exact, first + "\\n" + second);
+  assert.equal(exact, first + "\n" + second);
   assert.ok(exact.length <= exactLimit);
   const smaller = select(memory, query, exactLimit - 1);
   assert.equal(smaller, first);
