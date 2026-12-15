@@ -1028,11 +1028,24 @@ export default {
   }
   if(body.taskMode!==undefined){
     const taskMode=body.taskMode;
-    if(taskMode!=="plan"&&taskMode!=="run"&&taskMode!=="continue")return json({error:"taskMode yalnızca plan, run veya continue değerini kabul eder."},400,cors);
+    if(!["plan","run","continue","status"].includes(taskMode))return json({error:"taskMode yalnızca plan, run, continue veya status değerini kabul eder."},400,cors);
     const taskMaxAdvances=body.taskMaxAdvances===undefined?1:body.taskMaxAdvances;
-    if((taskMode==="run"||taskMode==="continue")&&(!Number.isInteger(taskMaxAdvances)||taskMaxAdvances<1||taskMaxAdvances>3))return json({error:"taskMode run için taskMaxAdvances 1-3 arasında bir tam sayı olmalı."},400,cors);
-    if(taskMode==="plan"&&body.taskMaxAdvances!==undefined)return json({error:"taskMaxAdvances yalnızca run/continue modunda kullanılabilir."},400,cors);
+    if((taskMode==="run"||taskMode==="continue")&&(!Number.isInteger(taskMaxAdvances)||taskMaxAdvances<1||taskMaxAdvances>3))return json({error:"taskMode run/continue için taskMaxAdvances 1-3 arasında bir tam sayı olmalı."},400,cors);
+    if(taskMode!=="run"&&taskMode!=="continue"&&body.taskMaxAdvances!==undefined)return json({error:"taskMaxAdvances yalnızca run/continue modunda kullanılabilir."},400,cors);
     if(body.image||body.document||body.fileAttachment)return json({error:"Görev modunda dosya veya görsel eki kullanılamaz."},400,cors);
+    if(taskMode==="status"){
+      if(typeof body.taskId!=="string"||! /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.taskId))return json({error:"Geçerli taskId gerekli."},400,cors);
+      try{
+        await ensureTaskSchema(env.MINA_DB);
+        const row=await env.MINA_DB.prepare("SELECT * FROM mina_tasks WHERE id = ? AND owner_id = ?").bind(body.taskId,String(env.ADMIN_USERNAME||"admin")).first();
+        if(!row)return json({error:"Görev bulunamadı."},404,cors);
+        let checkpoint={};try{checkpoint=JSON.parse(row.checkpoint_json);}catch{return json({error:"Görev kayıt bütünlüğü doğrulanamadı."},503,cors);}
+        const task={id:row.id,title:row.title,goal:row.goal,status:row.status,currentStep:Number(row.current_step),maxSteps:Number(row.max_steps),checkpoint,summary:row.summary??null,version:Number(row.version),createdAt:Number(row.created_at),updatedAt:Number(row.updated_at),expiresAt:row.expires_at===null?null:Number(row.expires_at)};
+        const statusLabels={queued:"kuyrukta",running:"çalışıyor",paused:"duraklatıldı",completed:"tamamlandı",failed:"başarısız"};
+        const content="Baba, \""+task.title+"\" görevinin durumu: "+(statusLabels[task.status]||task.status)+". İlerleme: "+task.currentStep+"/"+task.maxSteps+". "+(task.summary||"Henüz bir sonuç özeti kaydedilmedi.");
+        return json({choices:[{message:{role:"assistant",content}}],task,taskStatus:true},200,{...cors,"Cache-Control":"no-store"});
+      }catch(error){return json({error:"Görev durumu okunamadı."},503,cors);}
+    }
     if(taskMode==="continue"){
       if(typeof body.taskId!=="string"||body.taskId.length!==36)return json({error:"Geçerli taskId gerekli."},400,cors);
       if(!Number.isInteger(body.taskExpectedVersion)||body.taskExpectedVersion<1)return json({error:"taskExpectedVersion gerekli."},400,cors);
