@@ -13,7 +13,7 @@ def fail(message):
 
 
 def validate_unified_diff(patch):
-    allowed = {"worker/src/index.js", "app.js", "media.js", "auth.js", "voice.js", "i18n.js"}
+    allowed = {"worker/src/index.js", "app.js", "auth.js", "voice.js", "i18n.js"}
     forbidden_metadata = (
         "new file mode ", "deleted file mode ", "old mode ", "new mode ",
         "rename from ", "rename to ", "copy from ", "copy to ",
