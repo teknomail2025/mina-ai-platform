@@ -373,6 +373,29 @@ test("chat continue mode resumes an existing task without replanning", async () 
   assert.equal(taskStore.get(created.data.task.id).status,"completed");
 });
 
+test("chat list mode returns only the owner's recent durable tasks without AI usage", async () => {
+  let providerCalls=0;
+  const {worker,taskStore}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const token=login.data.token;
+  const first=await call(worker,"/api/tasks",{token,body:{title:"İlk kayıtlı görev",goal:"Birinci hedef.",maxSteps:2}});
+  const second=await call(worker,"/api/tasks",{token,body:{title:"İkinci kayıtlı görev",goal:"İkinci hedef.",maxSteps:3}});
+  assert.equal(first.status,201);
+  assert.equal(second.status,201);
+  const listed=await call(worker,"/api/chat",{token,body:{taskMode:"list",messages:[{role:"user",content:"Kayıtlı görevlerimi göster."}]}});
+  assert.equal(listed.status,200);
+  assert.equal(listed.data.taskList,true);
+  assert.equal(listed.data.tasks.length,2);
+  assert.equal(listed.data.tasks[0].id,second.data.task.id);
+  assert.equal(listed.data.tasks[1].id,first.data.task.id);
+  assert.match(listed.data.choices[0].message.content,/İkinci kayıtlı görev/);
+  assert.equal(providerCalls,0,"task listing must not invoke an AI provider");
+  assert.equal(taskStore.size,2);
+});
+
 test("chat status mode reads an owned task without invoking an AI provider", async () => {
   let providerCalls=0;
   const {worker,taskStore}=createWorker(async ()=>{
