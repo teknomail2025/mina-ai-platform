@@ -63,8 +63,9 @@ function selectRelevantMemoryNotes(memoryText,messages,maxCharacters=1200){
   for(const note of notes){
     const noteRoots=memoryTokenRoots(note);let overlap=0;
     for(const root of noteRoots)if(queryRoots.has(root)&&frequency.get(root)===1)overlap++;
-    if(overlap===0||used+note.length>maxCharacters)continue;
-    selected.push(note);used+=note.length+1;
+    const separator=selected.length?1:0;
+    if(overlap===0||used+separator+note.length>maxCharacters)continue;
+    selected.push(note);used+=separator+note.length;
   }
   return selected.join("\n");
 }
