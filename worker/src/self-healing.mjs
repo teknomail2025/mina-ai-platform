@@ -52,13 +52,16 @@ export function assessPatchRisk(patch, files = []) {
       && hunk.added + hunk.removed > 0;
   };
   const finishFile = () => !!current && oldHeader && newHeader && hunkCount > 0 && finishHunk();
-  for (const line of lines) {
+  let previousHunkLine = false;
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex];
+    if (line === "" && lineIndex === lines.length - 1) continue;
     if (line.startsWith("diff --git ")) {
       if (current && !finishFile()) return { allowed: false, risk: "blocked", reason: "diff_integrity" };
       const match = line.match(/^diff --git a\/([^ ]+) b\/([^ ]+)$/);
       if (!match || match[1] !== match[2] || !isAllowedDiagnosticPath(match[1]) || seen.includes(match[1])) return { allowed: false, risk: "blocked", reason: "path_mismatch" };
       current = match[1]; seen.push(current); fileAdded = 0; fileRemoved = 0; hunk = null;
-      oldHeader = false; newHeader = false; hunkCount = 0;
+      oldHeader = false; newHeader = false; hunkCount = 0; previousHunkLine = false;
       continue;
     }
     if (line.startsWith("@@ ")) {
@@ -69,7 +72,7 @@ export function assessPatchRisk(patch, files = []) {
       const expectedAdded = Number(match[4] ?? 1);
       if (!Number.isSafeInteger(expectedRemoved) || !Number.isSafeInteger(expectedAdded)) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
       hunk = { expectedRemoved, expectedAdded, added: 0, removed: 0, context: 0 };
-      hunkCount++;
+      hunkCount++; previousHunkLine = false;
       continue;
     }
     if (line.startsWith("--- ")) {
@@ -86,12 +89,17 @@ export function assessPatchRisk(patch, files = []) {
       if (!current || oldHeader || newHeader || hunkCount || !/^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?$/i.test(line)) return { allowed: false, risk: "blocked", reason: "malformed_diff" };
       continue;
     }
-    if (line === "\\ No newline at end of file" || line === "") continue;
+    if (line === "\\ No newline at end of file") {
+      if (!current || !hunk || !previousHunkLine) return { allowed: false, risk: "blocked", reason: "malformed_diff" };
+      previousHunkLine = false;
+      continue;
+    }
     if (!current || !hunk) return { allowed: false, risk: "blocked", reason: "malformed_diff" };
     if (line.startsWith("+")) { hunk.added++; added++; fileAdded++; }
     else if (line.startsWith("-")) { hunk.removed++; removed++; fileRemoved++; }
     else if (line.startsWith(" ")) { hunk.context++; }
     else return { allowed: false, risk: "blocked", reason: "malformed_diff" };
+    previousHunkLine = true;
     if (added + removed > 120 || fileAdded + fileRemoved > 80) return { allowed: false, risk: "blocked", reason: "change_limit" };
     if (line.startsWith("+") && !line.startsWith("+++") && /(?:\b(?:eval|Function)\s*\(|child_process|process\.env|localStorage\.(?:setItem|removeItem)|document\.cookie|(?:DROP|ALTER)\s+TABLE|\b(?:INSERT|UPDATE|DELETE)\s+(?:INTO|FROM)\b|wrangler\s+deploy|git\s+push|Bearer\s+|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|-----BEGIN .*PRIVATE KEY-----)/i.test(line.slice(1))) {
       return { allowed: false, risk: "blocked", reason: "dangerous_content" };
