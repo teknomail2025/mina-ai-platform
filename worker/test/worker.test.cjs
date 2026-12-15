@@ -130,7 +130,7 @@ function createWorker(fetchOverride) {
                 const [status,currentStep,checkpointJson,summary,updatedAt,expiresAt,id,ownerId,leaseToken,expectedVersion]=values;
                 const row=taskStore.get(id);
                 if(!row||row.owner_id!==ownerId||row.lease_token!==leaseToken||row.version!==expectedVersion)return null;
-                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt,lease_token:null,lease_until:null});
+                Object.assign(row,{status,current_step:currentStep,checkpoint_json:checkpointJson,summary,attempt_count:0,next_attempt_at:0,last_error:null,version:row.version+1,updated_at:updatedAt,expires_at:expiresAt,lease_token:null,lease_until:null});
                 return {version:row.version};
               }
               if (sql.startsWith("UPDATE mina_tasks SET status=?,current_step=")) {
