@@ -65,7 +65,7 @@ Cloudflare Workers Builds önizleme yapılandırması `worker/wrangler.toml` dos
 
 Sağlık kontrolü: `/api/health`
 
-Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini reddeder. Genel kullanıma açılmadan önce Cloudflare tarafında giriş uç noktası için rate limiting ve kötüye kullanım koruması da etkinleştirilmelidir.
+Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini reddeder. Üretim CORS izin listesi yalnızca GitHub Pages HTTPS kökenini içerir; localhost erişimi üretimde kapalıdır ve yalnızca Preview yapılandırmasında açıkça etkinleştirilir. Genel kullanıma açılmadan önce Cloudflare tarafında giriş uç noktası için rate limiting ve kötüye kullanım koruması da etkinleştirilmelidir.
 
 ## Veritabanı ve kalıcılık
 

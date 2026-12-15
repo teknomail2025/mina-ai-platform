@@ -36,6 +36,10 @@ test("Cloudflare Worker Preview and migration configs use isolated D1/R2 resourc
 
 test("production deployment and frontend target mina-ai-api with production storage", () => {
   assert.match(productionConfig, /^name = "mina-ai-api"$/m);
+  assert.match(productionConfig, /^ALLOWED_ORIGINS = "https:\/\/teknomail2025\.github\.io"$/m);
+  assert.match(productionConfig, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
+  const productionPreviewVars = productionConfig.split("[previews.vars]")[1]?.split("[[previews.")[0] || "";
+  assert.match(productionPreviewVars, /^ALLOW_LOCAL_ORIGINS = "true"$/m);
   assert.match(productionConfig, /^database_name = "mina-ai-db"$/m);
   assert.match(productionConfig, /^database_id = "bdf7737f-b4b2-4158-982b-b7c7483ca702"$/m);
   assert.match(productionConfig, /^bucket_name = "mina-temporary-files"$/m);
