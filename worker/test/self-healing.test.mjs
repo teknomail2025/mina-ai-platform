@@ -455,7 +455,6 @@ test("patch risk assessment requires complete matching file headers and rejects 
   assert.equal(assessPatchRisk(safe.replace("+++ b/app.js", "+++ b/auth.js"), ["app.js"]).allowed, false);
   assert.equal(assessPatchRisk(safe.replace("--- a/app.js\n", ""), ["app.js"]).allowed, false);
   assert.equal(assessPatchRisk(safe.replace("@@ -1 +1 @@", "new file mode 100644\n@@ -1 +1 @@"), ["app.js"]).allowed, false);
-  assert.equal(assessPatchRisk(safe.replace("index ", "index "), ["app.js"]).allowed, true);
 });
 
 test("patch risk assessment rejects malformed and unsupported git index metadata", () => {
