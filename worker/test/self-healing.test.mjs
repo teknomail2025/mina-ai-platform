@@ -86,7 +86,7 @@ test("isolated repair workflow tests without secrets and creates only a review p
   const fs = await import("node:fs");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
   assert.match(workflow, /repository_dispatch:/);
-  assert.match(workflow, /types: \\[mina-self-healing-repair\\]/);
+  assert.match(workflow, /types: \[mina-self-healing-repair\]/);
   assert.doesNotMatch(workflow, /workflow_dispatch:/);
   assert.match(workflow, /validate-and-test:[\s\S]*?permissions:\s*contents: read/);
   assert.match(workflow, /create-review-pull-request:[\s\S]*?permissions:\s*contents: write\s*pull-requests: write/);
@@ -207,6 +207,8 @@ test("self-healing patch dispatch claims an approved proposal atomically before 
   assert.ok(claim >= 0, "patch dispatch must claim the approved proposal with compare-and-set");
   assert.ok(save > claim, "patch data must not be persisted before the proposal claim");
   assert.ok(dispatch > save, "runner dispatch must happen only after the claim and patch save");
+  assert.match(worker, /event_type: "mina-self-healing-repair"/);
+  assert.match(worker, /client_payload: \{ proposal_id: proposalId, base_sha: baseSha, patch: generated\.patch/);
   assert.match(worker, /claim\.meta\?\.changes \?\? claim\.changes \?\? 0/);
   assert.match(worker, /UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = \? AND status = 'patch_queued'/);
   assert.match(worker, /Bu önerinin patch süreci başka bir istek tarafından başlatıldı/);
