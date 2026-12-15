@@ -577,14 +577,27 @@ async function createTaskPlan(body,env,cors){
 }
 
 export default {
- async scheduled(controller,env){ try {
-   await cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/");
-   await cleanupExpiredAdminSecurityRecords(env.MINA_DB);
-   await cleanupExpiredDailyUsage(env.MINA_DB);
-   await cleanupExpiredTasks(env.MINA_DB);
-   await cleanupStaleTaskLeases(env.MINA_DB);
-   await runOneBackgroundTask(env);
- } catch(error) { await recordSelfHealingIncident(env,"/scheduled",error); throw error; } },
+ async scheduled(controller,env){
+   const maintenanceJobs=[
+     ["expired stored files",()=>cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/")],
+     ["expired admin security records",()=>cleanupExpiredAdminSecurityRecords(env.MINA_DB)],
+     ["expired daily usage",()=>cleanupExpiredDailyUsage(env.MINA_DB)],
+     ["expired tasks",()=>cleanupExpiredTasks(env.MINA_DB)],
+     ["stale task leases",()=>cleanupStaleTaskLeases(env.MINA_DB)],
+     ["background task execution",()=>runOneBackgroundTask(env)]
+   ];
+   const failures=[];
+   for(const [name,run] of maintenanceJobs){
+     try{await run();}
+     catch(error){failures.push({name,error});}
+   }
+   if(failures.length){
+     const error=new Error("Scheduled maintenance failed: "+failures.map(item=>item.name).join(", "));
+     error.name="ScheduledMaintenanceError";
+     await recordSelfHealingIncident(env,"/scheduled",error);
+     throw error;
+   }
+ },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
   if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
