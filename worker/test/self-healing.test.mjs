@@ -310,10 +310,10 @@ test("self-healing runner failures produce a bounded diagnostic without logs or 
   const end = worker.indexOf("const reviewMatch", start);
   assert.ok(start >= 0 && end > start);
   const route = worker.slice(start, end);
-  assert.match(route, /const failedSteps = \(jobs \|\| \)\.flatMap/);
+  assert.match(route, /const failedSteps = \\(jobs \\|\\| \\[\\]\\)\\.flatMap/);
   assert.match(route, /step\.status === "completed" && step\.conclusion === "failure"/);
   assert.match(route, /\.slice\(0, 20\)/);
-  assert.match(route, /const failedJobs = \(jobs \|\| \)\.filter\(job => job\.conclusion === "failure"\)/);
+  assert.match(route, /const failedJobs = \\(jobs \\|\\| \\[\\]\\)\\.filter\\(job => job.conclusion === "failure"\\)/);
   assert.match(route, /status: "failed"/);
   assert.match(route, /İzole onarım çalışması başarısız oldu/);
   assert.match(route, /detailsAvailable: false/);
