@@ -267,3 +267,21 @@ test("self-healing proposal listing correlates GitHub runner status without hidi
   assert.match(route, /Keep D1 patch state available when GitHub status lookup is temporarily unavailable/);
   assert.match(route, /applied: false/);
 });
+
+
+test("self-healing proposal status exposes bounded GitHub job and step outcomes", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /actions\/runs\/" \+ encodeURIComponent\(String\(run\.id\)\) \+ "\/jobs\?per_page=100/);
+  assert.match(route, /\.slice\(0, 10\)/);
+  assert.match(route, /runnerJobs: run \? runnerJobs\.get\(String\(run\.id\)\) \|\| null : null/);
+  assert.match(route, /steps: \(Array\.isArray\(job\.steps\) \? job\.steps : \[\]\)\.slice\(0, 25\)/);
+  assert.match(route, /conclusion: typeof step\.conclusion === "string" \? step\.conclusion : null/);
+  assert.match(route, /A failed per-run lookup must not hide the workflow-level result or D1 state/);
+  assert.match(route, /testsExecuted: false/);
+  assert.match(route, /applied: false/);
+});
