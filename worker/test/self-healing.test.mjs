@@ -278,7 +278,7 @@ test("self-healing proposal status exposes bounded GitHub job and step outcomes"
   const route = worker.slice(start, end);
   assert.match(route, /actions\/runs\/" \+ encodeURIComponent\(String\(run\.id\)\) \+ "\/jobs\?per_page=100/);
   assert.match(route, /\.slice\(0, 10\)/);
-  assert.match(route, /runnerJobs: run \? runnerJobs\.get\(String\(run\.id\)\) \|\| null : null/);
+  assert.match(route, /runnerJobs: jobs/);
   assert.match(route, /steps: \(Array\.isArray\(job\.steps\) \? job\.steps : \[\]\)\.slice\(0, 25\)/);
   assert.match(route, /conclusion: typeof step\.conclusion === "string" \? step\.conclusion : null/);
   assert.match(route, /A failed per-run lookup must not hide the workflow-level result or D1 state/);
