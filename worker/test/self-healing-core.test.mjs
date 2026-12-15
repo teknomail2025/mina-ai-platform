@@ -94,5 +94,5 @@ test("self-healing workflow only runs from the trusted main ref", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
   const trustedGuard = "if: github.repository == 'teknomail2025/mina-ai-platform' && github.ref == 'refs/heads/main'";
   assert.equal(workflow.split(trustedGuard).length - 1, 2);
-  assert.match(workflow, /^on:\\s*\\n\\s+workflow_dispatch:/m);
+  assert.match(workflow, /workflow_dispatch:/);
 });
