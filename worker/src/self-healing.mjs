@@ -370,7 +370,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
           patchGenerated: !!row.patch_id, runnerDispatched: row.patch_status === "runner_dispatched",
           runnerStatus: run?.status || null, runnerConclusion: run?.conclusion || null,
           runnerUrl: run?.html_url || null, runnerUpdatedAt: run?.updated_at || null,
-          testsExecuted: !!run && run.status === "completed" && ["success", "failure"].includes(run.conclusion),
+          testsExecuted: false,
           applied: false
         };
       });
