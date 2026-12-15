@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath,
   assessPatchRisk, parsePatchOutput, parseDiagnosisOutput,
@@ -86,4 +87,12 @@ test("runner approval signatures are stable HMACs and validate inputs", async ()
   assert.equal(await createRunnerApprovalSignature(input), first);
   assert.match(first, /^[0-9a-f]{64}$/);
   await assert.rejects(() => createRunnerApprovalSignature({ ...input, secret: "short" }));
+});
+
+
+test("self-healing workflow only runs from the trusted main ref", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
+  const trustedGuard = "if: github.repository == 'teknomail2025/mina-ai-platform' && github.ref == 'refs/heads/main'";
+  assert.equal(workflow.split(trustedGuard).length - 1, 2);
+  assert.match(workflow, /^on:\\s*\\n\\s+workflow_dispatch:/m);
 });
