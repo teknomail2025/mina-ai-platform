@@ -28,7 +28,7 @@ test("D1 migration definitions stay compatible with existing runtime-created tab
 test("MinaData memory migration matches the runtime-created single-admin schema", () => {
   const memoryMigration = fs.readFileSync(path.join(__dirname, "../migrations/0002_mina_admin_memory.sql"), "utf8");
   assert.match(memoryMigration, /CREATE TABLE IF NOT EXISTS mina_admin_memory/);
-  assert.match(memoryMigration, /id INTEGER PRIMARY KEY CHECK \\\\(id = 1\\\\)/);
+  assert.ok(memoryMigration.includes("id INTEGER PRIMARY KEY CHECK (id = 1)"));
   assert.match(memoryMigration, /memory_text TEXT NOT NULL DEFAULT ''/);
   assert.match(memoryMigration, /updated_at INTEGER NOT NULL/);
   assert.ok(worker.includes("CREATE TABLE IF NOT EXISTS mina_admin_memory"));
