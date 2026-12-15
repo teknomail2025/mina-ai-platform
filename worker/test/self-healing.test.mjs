@@ -429,9 +429,9 @@ test("patch generation rechecks Worker stack file evidence before fetching or us
 
 
 test("independent patch risk assessment bounds scope and rejects sensitive operations", () => {
-  const safe = "diff --git a/app.js b/app.js\\n--- a/app.js\\n+++ b/app.js\\n@@ -1 +1 @@\\n-old\\n+new\\n";
+  const safe = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n";
   assert.deepEqual(assessPatchRisk(safe, ["app.js"]).allowed, true);
-  assert.equal(assessPatchRisk(safe + "diff --git a/auth.js b/auth.js\\n--- a/auth.js\\n+++ b/auth.js\\n@@ -1 +1 @@\\n-a\\n+b\\n", ["app.js", "auth.js"]).allowed, true);
+  assert.equal(assessPatchRisk(safe + "diff --git a/auth.js b/auth.js\n--- a/auth.js\n+++ b/auth.js\n@@ -1 +1 @@\n-a\n+b\n", ["app.js", "auth.js"]).allowed, true);
   const dangerous = safe.replace("+new", "+process.env.SECRET");
   assert.deepEqual(assessPatchRisk(dangerous, ["app.js"]), { allowed: false, risk: "blocked", reason: "dangerous_content" });
   assert.equal(assessPatchRisk(safe.replace("@@ -1 +1 @@", "@@ malformed @@"), ["app.js"]).allowed, false);
@@ -440,7 +440,7 @@ test("independent patch risk assessment bounds scope and rejects sensitive opera
 });
 
 test("patch parser exposes deterministic risk assessment and rejects unsafe additions", () => {
-  const safe = "diff --git a/app.js b/app.js\\n--- a/app.js\\n+++ b/app.js\\n@@ -1 +1 @@\\n-old\\n+new\\n";
+  const safe = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n";
   const parsed = parsePatchOutput(JSON.stringify({ explanation: "Minimal guarded fix", patch: safe }), ["app.js"]);
   assert.equal(parsed.riskAssessment.risk, "low");
   const unsafe = safe.replace("+new", "+eval(userInput)");
