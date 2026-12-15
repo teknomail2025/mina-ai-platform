@@ -512,7 +512,6 @@ test("patch risk assessment rejects unordered and overlapping hunks", () => {
   const duplicateInsertionPoint = header + "@@ -0,0 +1 @@\\n+first\\n@@ -0,0 +2 @@\\n+second\\n";
   assert.equal(assessPatchRisk(duplicateInsertionPoint, ["worker/src/index.js"]).allowed, false);
 });
-
 test("patch risk assessment rejects misplaced blank lines and no-newline markers", () => {
   const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
   assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n-old\n+new\n", ["worker/src/index.js"]).allowed, true);
