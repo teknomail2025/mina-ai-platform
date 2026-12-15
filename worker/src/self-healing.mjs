@@ -102,6 +102,16 @@ export function parseDiagnosisOutput(raw) {
   return { summary, root_cause: rootCause, risk_level: risk, recommended_steps: steps, suggested_files: files, test_plan: testPlan };
 }
 
+
+async function stableSelfHealingUuid(value) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value))));
+  const bytes = digest.slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+}
+
 async function ensureSelfHealingSchema(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS mina_self_healing_incidents (id TEXT PRIMARY KEY, source TEXT NOT NULL, route TEXT NOT NULL, message TEXT NOT NULL, stack TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_mina_self_healing_incidents_created ON mina_self_healing_incidents(created_at DESC)").run();
@@ -141,7 +151,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
     || path === "/api/admin/self-healing/incidents"
     || path === "/api/admin/self-healing/diagnose"
     || path === "/api/admin/self-healing/proposals"
-    || /^\/api\/admin\/self-healing\/proposals\/[0-9a-f-]{36}\/(?:review|generate-patch)$/i.test(path);
+    || /^\/api\/admin\/self-healing\/proposals\/[0-9a-f-]{36}\/(?:review|generate-patch|runner-failure-incident)$/i.test(path);
   if (!route) return null;
   if (!env.MINA_DB) return json({ error: "Kendi kendini onarma kayıtları için D1 veritabanı gerekli." }, 503, cors);
 
@@ -184,6 +194,53 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       return json({ incidents: (result.results || []).map(safeIncident) }, 200, { ...cors, "Cache-Control": "no-store" });
     }
 
+    const runnerFailureMatch = path.match(/^\/api\/admin\/self-healing\/proposals\/([0-9a-f-]{36})\/runner-failure-incident$/i);
+    if (runnerFailureMatch && request.method === "POST") {
+      if (!env.GITHUB_ACTIONS_TOKEN) return json({ error: "Runner sonucunu doğrulamak için GITHUB_ACTIONS_TOKEN gerekli." }, 503, cors);
+      const proposalId = runnerFailureMatch[1];
+      const parent = await env.MINA_DB.prepare("SELECT p.id, r.status AS patch_status FROM mina_self_healing_proposals p JOIN mina_self_healing_patches r ON r.proposal_id = p.id WHERE p.id = ?").bind(proposalId).first();
+      if (!parent) return json({ error: "Onarım önerisi veya patch kaydı bulunamadı." }, 404, cors);
+      if (parent.patch_status !== "runner_dispatched") return json({ error: "Yalnızca gönderilmiş runner çalışmaları teşhis kaydına dönüştürülebilir." }, 409, cors);
+      let runsResponse;
+      try {
+        runsResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/runs?per_page=100", {
+          headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+          signal: AbortSignal.timeout(10000)
+        });
+      } catch { return json({ error: "GitHub runner sonucu doğrulanamadı." }, 502, cors); }
+      if (!runsResponse.ok) return json({ error: "GitHub runner sonuçları alınamadı.", providerStatus: runsResponse.status }, 502, cors);
+      const runsPayload = await runsResponse.json();
+      const run = (Array.isArray(runsPayload.workflow_runs) ? runsPayload.workflow_runs : []).find(item => {
+        const match = typeof item.display_title === "string" ? item.display_title.match(/^Mina self-healing ([0-9a-f-]{36})$/i) : null;
+        return match && match[1].toLowerCase() === proposalId.toLowerCase();
+      });
+      if (!run) return json({ error: "Bu öneriye ait runner çalışması bulunamadı." }, 404, cors);
+      if (run.status !== "completed" || run.conclusion !== "failure") return json({ error: "Yalnızca tamamlanmış ve başarısız runner çalışmaları yeni teşhis kaydı oluşturabilir." }, 409, cors);
+      let jobsResponse;
+      try {
+        jobsResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/runs/" + encodeURIComponent(String(run.id)) + "/jobs?per_page=100", {
+          headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+          signal: AbortSignal.timeout(7000)
+        });
+      } catch { return json({ error: "Runner iş adımları doğrulanamadı." }, 502, cors); }
+      if (!jobsResponse.ok) return json({ error: "Runner iş adımları alınamadı.", providerStatus: jobsResponse.status }, 502, cors);
+      const jobsPayload = await jobsResponse.json();
+      const jobs = (Array.isArray(jobsPayload.jobs) ? jobsPayload.jobs : []).slice(0, 10);
+      const failedJobs = jobs.filter(job => job.conclusion === "failure").map(job => sanitizeDiagnosticText(job.name || "Unnamed job", 120)).slice(0, 10);
+      const failedSteps = jobs.flatMap(job => (Array.isArray(job.steps) ? job.steps : [])
+        .filter(step => step.status === "completed" && step.conclusion === "failure")
+        .map(step => ({ job: sanitizeDiagnosticText(job.name || "Unnamed job", 120), step: sanitizeDiagnosticText(step.name || "Unnamed step", 160) }))).slice(0, 20);
+      if (!failedJobs.length && !failedSteps.length) return json({ error: "Runner başarısız görünüyor ancak güvenilir başarısız iş/adım ayrıntısı bulunamadı; yeni teşhis kaydı oluşturulmadı." }, 409, cors);
+      const incidentId = await stableSelfHealingUuid("mina-self-healing-runner-failure:" + proposalId.toLowerCase() + ":" + String(run.id) + ":" + String(run.run_attempt || 1));
+      const summary = "İzole self-healing runner başarısız oldu. Başarısız işler: " + (failedJobs.join(", ") || "belirlenemedi") + ". Başarısız adımlar: " + (failedSteps.map(item => item.step).join(", ") || "belirlenemedi") + ".";
+      const stack = failedSteps.map(item => "job=" + item.job + "; step=" + item.step).join("\n").slice(0, 2500);
+      const now = Date.now();
+      const insertIncident = await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_self_healing_incidents (id, source, route, message, stack, status, created_at, updated_at) VALUES (?, 'test', '/api/admin/self-healing/runner', ?, ?, 'new', ?, ?)")
+        .bind(incidentId, sanitizeDiagnosticText(summary, 1000), sanitizeDiagnosticText(stack, 2500), now, now).run();
+      const incident = await env.MINA_DB.prepare("SELECT id, source, route, status, created_at FROM mina_self_healing_incidents WHERE id = ?").bind(incidentId).first();
+      return json({ incidentCreated: Number(insertIncident.meta?.changes ?? insertIncident.changes ?? 0) === 1, alreadyRecorded: Number(insertIncident.meta?.changes ?? insertIncident.changes ?? 0) === 0, incident: incident ? { id: incident.id, source: incident.source, route: incident.route, status: incident.status, createdAt: Number(incident.created_at) || null } : null, diagnosisEndpoint: "/api/admin/self-healing/diagnose", nextStep: "Bu incidentId değerini mevcut teşhis endpoint'ine göndererek ayrı bir onarım önerisi oluştur." }, 201, { ...cors, "Cache-Control": "no-store" });
+    }
+
     if (path === "/api/admin/self-healing/diagnose" && request.method === "POST") {
       if (!env.GEMINI_API_KEY) return json({ error: "AI teşhisi için GEMINI_API_KEY yapılandırılmalı." }, 503, cors);
       const parsed = await readJsonLimited(request, 4096);
@@ -192,6 +249,10 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "Geçerli incidentId gerekli." }, 400, cors);
       const incident = await env.MINA_DB.prepare("SELECT id, source, route, message, stack FROM mina_self_healing_incidents WHERE id = ?").bind(id).first();
       if (!incident) return json({ error: "Hata kaydı bulunamadı." }, 404, cors);
+      const existingProposal = await env.MINA_DB.prepare("SELECT id, incident_id, summary, root_cause, risk_level, steps_json, files_json, test_plan, status, created_at FROM mina_self_healing_proposals WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1").bind(id).first();
+      if (existingProposal) {
+        return json({ diagnosed: true, alreadyDiagnosed: true, proposal: { id: existingProposal.id, incidentId: existingProposal.incident_id, summary: existingProposal.summary, root_cause: existingProposal.root_cause, risk_level: existingProposal.risk_level, recommended_steps: JSON.parse(existingProposal.steps_json || "[]"), suggested_files: JSON.parse(existingProposal.files_json || "[]"), test_plan: existingProposal.test_plan, status: existingProposal.status, createdAt: Number(existingProposal.created_at) || null, patchGenerated: false, testsExecuted: false, applied: false } }, 200, { ...cors, "Cache-Control": "no-store" });
+      }
       const diagnosticInput = {
         source: incident.source,
         route: incident.route,

@@ -321,3 +321,45 @@ test("self-healing runner failures produce a bounded diagnostic without logs or 
   assert.match(route, /diagnostic,/);
   assert.doesNotMatch(route, /logs_url|job\.output|step\.output|Authorization.*diagnostic/);
 });
+
+
+test("failed self-healing runner results can create one bounded follow-up incident without logs", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(worker, /runner-failure-incident/);
+  assert.match(worker, /patch_status !== "runner_dispatched"/);
+  assert.match(worker, /run\.status !== "completed" \|\| run\.conclusion !== "failure"/);
+  assert.match(worker, /step\.status === "completed" && step\.conclusion === "failure"/);
+  assert.match(worker, /slice\(0, 10\)/);
+  assert.match(worker, /slice\(0, 20\)/);
+  assert.match(worker, /stableSelfHealingUuid\("mina-self-healing-runner-failure:"/);
+  assert.match(worker, /INSERT OR IGNORE INTO mina_self_healing_incidents/);
+  assert.match(worker, /alreadyRecorded: Number\(insertIncident\.meta\?\.changes \?\? insertIncident\.changes \?\? 0\) === 0/);
+  assert.match(worker, /diagnosisEndpoint: "\/api\/admin\/self-healing\/diagnose"/);
+  assert.doesNotMatch(worker.slice(worker.indexOf("const runnerFailureMatch"), worker.indexOf('if (path === "/api/admin/self-healing/diagnose"')), /logs_url|fetch_workflow_job_logs|job\.output|step\.output/);
+});
+
+
+test("repeated self-healing diagnosis requests reuse the existing proposal for an incident", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/diagnose" && request.method === "POST")');
+  const end = worker.indexOf("const patchMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const existing = route.indexOf("alreadyDiagnosed: true");
+  const provider = route.indexOf("generativelanguage.googleapis.com");
+  assert.ok(existing >= 0 && provider > existing, "existing proposal lookup must return before another Gemini request");
+  assert.match(route, /WHERE incident_id = \? ORDER BY created_at DESC LIMIT 1/);
+  assert.match(route, /applied: false/);
+});
+
+
+test("runner follow-up incident IDs are deterministic UUIDs scoped to proposal, run and attempt", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(worker, /async function stableSelfHealingUuid\(value\)/);
+  assert.match(worker, /crypto\.subtle\.digest\("SHA-256"/);
+  assert.match(worker, /String\(run\.run_attempt \|\| 1\)/);
+  assert.match(worker, /bytes\[6\] = \(bytes\[6\] & 0x0f\) \| 0x50/);
+});
