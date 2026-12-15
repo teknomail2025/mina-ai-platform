@@ -408,3 +408,21 @@ test("diagnosis route filters AI file suggestions before persisting a repair pro
   assert.ok(filter >= 0 && insert > filter, "file evidence filtering must happen before proposal persistence");
   assert.match(route, /suggested_files may contain only allowlisted paths that appear as exact file:line or file:line:column frames in the Worker stack/);
 });
+
+
+test("patch generation rechecks Worker stack file evidence before fetching or using source", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf("const patchMatch = path.match");
+  const end = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")', start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const incident = route.indexOf("const incident = await env.MINA_DB");
+  const evidence = route.indexOf("const evidenceSupportedFiles = filterEvidenceSupportedFiles");
+  const sourceFetch = route.indexOf("const sourceFiles = []");
+  assert.ok(incident >= 0 && evidence > incident && sourceFetch > evidence);
+  assert.match(route, /if \(!evidenceSupportedFiles\.length\) return json\(\{ error:/);
+  assert.match(route, /for \(const filePath of evidenceSupportedFiles\)/);
+  assert.match(route, /"Allowed file paths: " \+ evidenceSupportedFiles\.join/);
+  assert.match(route, /parsePatchOutput\(raw, evidenceSupportedFiles\)/);
+});
