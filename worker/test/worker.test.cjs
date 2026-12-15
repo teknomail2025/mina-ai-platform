@@ -2014,6 +2014,20 @@ test("preview and development localhost access remains explicitly opt-in", async
   assert.equal(development.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
 });
 
+
+test("production deployment workflow is manual, pinned, and cannot cancel an active release", () => {
+  const workflow = fs.readFileSync(path.join(workerDir, "../.github/workflows/deploy-worker.yml"), "utf8");
+  assert.match(workflow, /^on:\\s*\\n\\s+workflow_dispatch:/m);
+  assert.match(workflow, /cancel-in-progress: false/);
+  assert.match(workflow, /actions\\/checkout@11d5960a326750d5838078e36cf38b85af677262/);
+  assert.match(workflow, /actions\\/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020/);
+  assert.match(workflow, /cloudflare\\/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd/);
+  assert.equal((workflow.match(/wrangler@4\\.167\\.0/g) || []).length, 3);
+  assert.match(workflow, /wranglerVersion: "4\\.167\\.0"/);
+  assert.doesNotMatch(workflow, /^  push:/m);
+  assert.doesNotMatch(workflow, /^  pull_request:/m);
+});
+
 test("Worker configs isolate production resources from preview resources", () => {
   const developmentConfig = fs.readFileSync(path.join(workerDir, "wrangler.toml"), "utf8");
   const productionConfig = fs.readFileSync(path.join(workerDir, "wrangler.production.toml"), "utf8");
