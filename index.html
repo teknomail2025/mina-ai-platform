@@ -10,7 +10,7 @@
   <link rel="manifest" id="minaManifestLink" href="./manifest.webmanifest">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Mina AI">
-  <link rel="stylesheet" href="./styles.css?v=mina-20261117-2">
+  <link rel="stylesheet" href="./styles.css?v=mina-minimal-ui-20261214-4">
 </head>
 <body>
   <section class="mina-login" id="minaLogin" aria-label="Mina AI yönetici girişi">
@@ -32,9 +32,9 @@
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand"><button class="brand-mark mina-profile-settings-trigger" id="minaProfileSettingsBtn" type="button" aria-label="Mina profilini aç: Ayarlar" title="Mina ayarları"><img src="./assets/mina-avatar.webp" alt="Mina"></button><div><strong>Mina AI</strong><span>Türkçe yapay zekâ</span></div></div>
-      <button class="new-chat" id="newChatBtn">＋ Yeni sohbet</button>
+      <button class="new-chat" id="newChatBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Yeni sohbet</span></button>
       <section class="sidebar-section" id="pinnedSection"><div class="sidebar-label">SABİTLENENLER</div><div id="pinnedList" class="mini-item-list"></div></section>
-      <section class="sidebar-section" id="projectsSection"><div class="sidebar-heading"><div class="sidebar-label">PROJELER</div><button class="clear-chats-btn" id="addProjectBtn" type="button" title="Proje oluştur">＋ Ekle</button></div><div id="projectsList" class="mini-item-list"></div></section>
+      <section class="sidebar-section" id="projectsSection"><div class="sidebar-heading"><div class="sidebar-label">PROJELER</div><button class="clear-chats-btn" id="addProjectBtn" type="button" title="Proje oluştur"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Ekle</span></button></div><div id="projectsList" class="mini-item-list"></div></section>
       <div class="sidebar-heading"><div class="sidebar-label">SOHBETLER</div><button class="clear-chats-btn" id="clearChatsBtn" type="button" title="Tüm sohbetleri sil">Tümünü sil</button></div>
       <input class="chat-search" id="chatSearch" type="search" placeholder="Sohbetlerde ara..." aria-label="Sohbetlerde ara">
       <div class="conversation-list" id="conversationList" aria-live="polite"></div>
@@ -80,7 +80,7 @@
         <div class="welcome" id="welcome">
           <div class="welcome-orb"><img class="mina-welcome-avatar" src="./assets/mina-avatar.webp" alt="Mina"></div>
           <p class="eyebrow">MERHABA</p>
-          <h1>Bugün ne yapmak<br>istersin?</h1>
+          <h1 data-i18n-ignore>Merhaba Baba, bugün nasıl yardımcı olabilirim?</h1>
           <p class="welcome-copy">Sorularını sor, fikirlerini geliştir veya bir konuda birlikte çalışalım.</p>
           <div class="suggestions">
             <button class="suggestion" data-prompt="Bana yeni başlayanlar için Python öğrenme planı hazırla."><span>⌘</span><b>Python öğrenme planı</b><small>Adım adım bir yol haritası</small></button>
