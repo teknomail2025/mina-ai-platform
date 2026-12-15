@@ -257,7 +257,11 @@ function createWorker(fetchOverride) {
                 else return { success: true, meta: { changes: 0 } };
                 return { success: true, meta: { changes: 1 } };
               } else if (sql.startsWith("INSERT OR IGNORE INTO mina_admin_memory")) {
-                if (!memoryStore.row) memoryStore.row = sql.includes("VALUES (1, ?, ?)") ? { memory_text: values[0], updated_at: values[1] } : { memory_text: "", updated_at: values[0] };
+                if (!memoryStore.row) {
+                  memoryStore.row = sql.includes("VALUES (1, ?, ?)") ? { memory_text: values[0], updated_at: values[1] } : { memory_text: "", updated_at: values[0] };
+                  return { success: true, meta: { changes: 1 } };
+                }
+                return { success: true, meta: { changes: 0 } };
               } else if (sql.startsWith("UPDATE mina_admin_memory")) {
                 const matches = memoryStore.row && (sql.includes("updated_at = ?") ? memoryStore.row.updated_at === values[2] : memoryStore.row.memory_text === values[2]);
                 if (matches) {
