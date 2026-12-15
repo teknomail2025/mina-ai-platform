@@ -60,8 +60,8 @@ test("README security documentation matches implemented login and revocable sess
   assert.match(readme, /beş başarısız denemeden/);
   assert.match(readme, /D1 oturum kaydıyla doğrulanır/);
   assert.match(readme, /ilgili oturum kaydını silerek tokenı hemen geçersiz kılar/);
-  assert.match(readme, /GET `\/api\/auth\/sessions`/);
-  assert.match(readme, /DELETE `\/api\/auth\/sessions\/\{sessionId\}`/);
+  assert.ok(readme.includes("`GET /api/auth/sessions`"));
+  assert.ok(readme.includes("`DELETE /api/auth/sessions/{sessionId}`"));
   assert.doesNotMatch(readme, /Sunucu tarafında token iptal listesi yoktur/);
   assert.doesNotMatch(readme, /şu an belirlenen değer: `Argion`/);
 });
