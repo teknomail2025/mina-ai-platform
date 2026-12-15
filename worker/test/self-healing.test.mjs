@@ -464,3 +464,20 @@ test("patch risk assessment rejects malformed and unsupported git index metadata
   assert.equal(assessPatchRisk(withIndex.replace("index abcdef0..1234567 100644", "index invalid"), ["app.js"]).allowed, false);
   assert.equal(assessPatchRisk(safe + "unexpected metadata\n", ["app.js"]).allowed, false);
 });
+
+
+test("patch risk assessment validates context lines against both hunk ranges", () => {
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  const valid = header + "@@ -1,3 +1,3 @@\n context one\n-old\n+new\n context two\n";
+  assert.equal(assessPatchRisk(valid, ["worker/src/index.js"]).allowed, true);
+  const underreportedOld = valid.replace("@@ -1,3 +1,3 @@", "@@ -1,2 +1,3 @@");
+  const underreportedNew = valid.replace("@@ -1,3 +1,3 @@", "@@ -1,3 +1,2 @@");
+  assert.equal(assessPatchRisk(underreportedOld, ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(underreportedNew, ["worker/src/index.js"]).allowed, false);
+});
+
+test("patch risk assessment rejects empty and context-only hunks", () => {
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  assert.equal(assessPatchRisk(header + "@@ -0,0 +0,0 @@\n", ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n unchanged\n", ["worker/src/index.js"]).allowed, false);
+});
