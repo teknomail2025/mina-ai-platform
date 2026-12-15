@@ -229,6 +229,9 @@ function createWorker(fetchOverride) {
                 let changes=0;
                 for (const [key] of usageStore) if(key.split("|")[2]<values[0]) { usageStore.delete(key); changes++; }
                 return { success: true, meta: { changes } };
+              } else if (sql.startsWith("DELETE FROM mina_admin_sessions WHERE jti")) {
+                const existed=adminSessions.delete(values[0]);
+                return {success:true,meta:{changes:existed?1:0}};
               } else if (sql.startsWith("DELETE FROM mina_admin_sessions WHERE expires_at")) {
                 for (const [key,row] of adminSessions) if(row.expires_at<=values[0]) adminSessions.delete(key);
               } else if (sql.startsWith("DELETE FROM mina_admin_sessions")) {
