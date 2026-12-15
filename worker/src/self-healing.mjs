@@ -49,7 +49,7 @@ export function assessPatchRisk(patch, files = []) {
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
       if (!finishHunk()) return { allowed: false, risk: "blocked", reason: "malformed_hunk" };
-      const match = line.match(/^diff --git a\\/([^ ]+) b\\/([^ ]+)$/);
+      const match = line.match(/^diff --git a\/([^ ]+) b\/([^ ]+)$/);
       if (!match || match[1] !== match[2] || !isAllowedDiagnosticPath(match[1]) || seen.includes(match[1])) return { allowed: false, risk: "blocked", reason: "path_mismatch" };
       current = match[1]; seen.push(current); fileAdded = 0; fileRemoved = 0; hunk = null;
       continue;
