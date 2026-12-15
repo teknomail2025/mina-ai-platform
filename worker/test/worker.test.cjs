@@ -1496,6 +1496,43 @@ test("chat rejects a conversation that does not end with a user message before q
   assert.equal(requestedModels.length,0,"malformed conversation order must not call a provider");
 });
 
+test("chat rejects aggregate conversation context above 64 KiB before quota reservation", async () => {
+  const { worker, usageStore, requestedModels } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const messages = [
+    { role: "user", content: "a".repeat(16000) },
+    { role: "assistant", content: "b".repeat(16000) },
+    { role: "user", content: "c".repeat(16000) },
+    { role: "assistant", content: "d".repeat(16000) },
+    { role: "user", content: "e".repeat(16000) }
+  ];
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    body: { messages }
+  });
+  assert.equal(result.status, 400);
+  assert.match(result.data.error, /Mesaj biçimi geçersiz/);
+  assert.equal(usageStore.size, 0, "oversized context must not reserve quota");
+  assert.equal(requestedModels.length, 0, "oversized context must not call a provider");
+});
+
+test("chat conversation context limit counts UTF-8 bytes for Turkish and emoji text", async () => {
+  const { worker, usageStore, requestedModels } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
+  });
+  const result = await call(worker, "/api/chat", {
+    token: login.data.token,
+    body: { messages: [{ role: "user", content: "😀".repeat(17000) }] }
+  });
+  assert.equal(result.status, 400);
+  assert.match(result.data.error, /Mesaj biçimi geçersiz/);
+  assert.equal(usageStore.size, 0);
+  assert.equal(requestedModels.length, 0);
+});
+
 test("ordinary Turkish time references do not trigger coding or web research routing", async () => {
   for (const message of ["Bugün nasılsın?", "Şu anda ne yapıyorsun?"]) {
     let capturedUrl = "";
