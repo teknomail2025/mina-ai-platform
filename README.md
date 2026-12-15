@@ -36,9 +36,9 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 ### Hafıza ve sohbet bağlamı
 
 - Kalıcı hafıza D1'de saklanır; sıradan sohbet ve geçici ayrıntılar kendiliğinden kalıcı hafızaya alınmaz. Hassas sırlar hafızaya kaydedilmez.
-- Sohbet yanıtı hazırlanırken hafızanın tamamı modele gönderilmez. Worker, son üç kullanıcı mesajındaki terimlerle ilişkili notları deterministik metin eşleştirmesiyle seçer ve eklenen hafıza bağlamını 1.200 karakterle sınırlar. Bu yöntem anlamsal embedding araması değildir; eşleşmeyen veya ilgisiz notlar bağlama eklenmez.
+- Sohbet yanıtı hazırlanırken hafızanın tamamı modele gönderilmez. Worker, son üç kullanıcı mesajıyla eşleşen notları benzersiz sözcük kökü örtüşme puanına göre sıralar; puan eşitse kayıt sırasını korur ve bağlamı en fazla 1.200 karakterle sınırlar. Bu yöntem anlamsal embedding veya kayıt başına zaman damgası kullanmaz; not sırasından güncellik çıkarılmaz.
 - Hafıza, talimat kaynağı değil olgusal bağlam verisidir. Hafıza, dosya ve konuşma geçmişindeki rol değiştirme veya sistem talimatı gibi görünen metinler uygulanmaz.
-- Açık hafıza ekleme, güncelleme ve silme işlemlerinden sonra sonraki sohbet isteği güncel D1 kaydını kullanmalıdır. Güncelleme ve silmenin bir sonraki sağlayıcı isteğine yansıması regresyon testleriyle kontrol edilir.
+- Açık hafıza ekleme, güncelleme ve silme işlemlerinden sonra sonraki sohbet isteği güncel D1 kaydını kullanmalıdır. Güncelleme ve silmenin bir sonraki sağlayıcı isteğine yansıması regresyon testleriyle kontrol edilir. Konuşmadaki en son açık kullanıcı düzeltmesi, onunla çelişen eski hafıza notundan önceliklidir; bu öncelik kuralı sağlayıcıya gönderilen bağlamda da test edilir.
 
 ### Zamanlanmış bakım dayanıklılığı
 
