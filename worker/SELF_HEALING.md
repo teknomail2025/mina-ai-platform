@@ -39,7 +39,7 @@ The validator rejects malformed or out-of-scope patches before writing the patch
 - The workflow file is present in the repository, but the Worker-side runner flag must remain disabled until repository permissions, workflow protections, and secrets have been reviewed.
 - Patch generation requires an administrator-approved proposal, `GITHUB_ACTIONS_TOKEN`, `SELF_HEALING_APPROVAL_SECRET` (at least 32 characters), and `SELF_HEALING_RUNNER_ENABLED=true`.
 - GitHub Actions must have the matching `MINA_SELF_HEALING_APPROVAL_SECRET` repository secret.
-- The GitHub token is used only by the Worker to dispatch the workflow. It is not passed to the read-only validation job.
+- The GitHub token is used only by the Worker to send the `mina-self-healing-repair` repository event. The workflow listens to `repository_dispatch`, which runs the default-branch workflow definition; it does not accept `workflow_dispatch` from arbitrary refs. The token needs `Contents: write` to send the event and `Actions: read` to inspect run status. It is not passed to the read-only validation job.
 - Dispatch failures with an uncertain result remain locked against automatic retry to prevent duplicate runner executions.
 - A successful runner creates only a review PR. A human must review and separately approve any merge or production release.
 - Automatic patch application, automatic merge, and automatic deployment are disabled.
