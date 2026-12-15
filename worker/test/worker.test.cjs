@@ -1962,7 +1962,7 @@ test("local development origins are denied unless explicitly enabled", async () 
   const denied = await worker.fetch(localRequest, env);
   assert.notEqual(denied.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
 
-  const enabled = await worker.fetch(localRequest, { ...env, ALLOW_LOCAL_ORIGINS: "true" });
+  const enabled = await worker.fetch(localRequest, { ...env, DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true" });
   assert.equal(enabled.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
 });
 
