@@ -105,11 +105,12 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - Üretim R2 `mina-temporary-files` bucket'ındaki nesneleri yedek çalışma alanına kopyalar.
 - D1 SQL dökümünü ve R2 dosyalarını SHA-256 manifestiyle paketler.
 - Paketi `age` ile istemci tarafında şifreler ve yalnızca ayrı S3 uyumlu yedek hedefine yükler. Şifrelenmemiş geçici dosyalar iş sonunda silinir.
-- Yedek hedefi için ayrı bucket/hesap ve sağlayıcı tarafında sürümleme veya en az 90 günlük yaşam döngüsü saklama kuralı yapılandırılmalıdır. İş akışı uzaktaki eski yedekleri otomatik silmez.
+- Yedek hedefi için önceden oluşturulmuş ayrı bucket/hesap ve sağlayıcı tarafında sürümleme veya en az 90 günlük yaşam döngüsü saklama kuralı yapılandırılmalıdır. İş akışı uzaktaki eski yedekleri otomatik silmez.
+- D1 dışa aktarımı sırasında veritabanı istekleri geçici olarak bloklanabilir; ilk etkinleştirmeden önce staging/prova ortamında süre ölçülmeli ve günlük düşük trafik saatine göre zamanlama seçilmelidir.
 
 ### Gerekli GitHub Actions secrets
 
-`CLOUDFLARE_API_TOKEN` (D1 read/export yetkisi), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_BUCKET` ve `AGE_RECIPIENT`.
+`CLOUDFLARE_API_TOKEN` (D1 read/export yetkisi), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_BUCKET` ve `AGE_RECIPIENT`.
 
 Cloudflare R2 anahtarı yalnızca üretim bucket'ını listeleme/okuma yetkisine sahip olmalı; yedek hedefi kimliği yalnızca ayrılmış yedek bucket'ına yazabilmelidir. `AGE_RECIPIENT` açık anahtardır; karşılık gelen özel `age` anahtarı çevrimdışı ve yedek hedefinden ayrı tutulmalıdır. Hiçbir gizli değer Git'e veya sohbet mesajına eklenmez.
 
