@@ -31,9 +31,9 @@ test("63–64: retention planning selects only expired known classes; deletion i
   assert.deepEqual(plan.expired.map(item => item.key), ["old-file"]);
   const store = new Map([["old-file", true]]);
   const bucket = { async delete(key) { store.delete(key); }, async head(key) { return store.has(key) ? { key } : null; } };
-  const denied = await deleteExpiredR2Objects({ bucket, objects: plan.expired });
+  const denied = await deleteExpiredR2Objects({ bucket, objects: plan.expired, consumeApproval: async () => true });
   assert.equal(denied.reason, "explicit_scoped_approval_required");
-  const result = await deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { verified: true, approved: true, action: "delete_r2", approverId: "admin-b", requesterId: "admin-a", expiresAt: 20000, used: false, objectKeys: ["old-file"] }, now: 10000 });
+  const result = await deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { verified: true, approved: true, action: "delete_r2", approverId: "admin-b", requesterId: "admin-a", approvalId: "approval-1", expiresAt: 20000, used: false, objectKeys: ["old-file"] }, now: 10000 });
   assert.deepEqual(result.deleted, ["old-file"]);
   assert.equal(result.verified, true);
 });
@@ -58,7 +58,7 @@ test("66: deletion requires exact confirmation, same owner and independent verif
 
 test("66: deletion is incomplete until each record is verified absent", async () => {
   const plan = { valid: true, ownerId: "owner-001", resourceIds: ["task-1", "task-2"] };
-  const result = await executeVerifiedDeletion({ plan, deleteResource: async () => {}, verifyDeleted: async ({ id }) => id === "task-1" });
+  const result = await executeVerifiedDeletion({ plan: { ...plan, approvalId: "approval-2" }, deleteResource: async () => {}, verifyDeleted: async ({ id }) => id === "task-1", consumeApproval: async () => true });
   assert.equal(result.complete, false);
   assert.deepEqual(result.deleted, ["task-1"]);
   assert.deepEqual(result.failed, [{ id: "task-2", reason: "post_delete_verification_failed" }]);
