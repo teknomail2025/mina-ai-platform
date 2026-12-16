@@ -491,13 +491,13 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       diagnosis.suggested_files = filterEvidenceSupportedFiles(diagnosis.suggested_files, incident);
       const proposalId = crypto.randomUUID();
       const now = Date.now();
-      await env.MINA_DB.prepare("INSERT INTO mina_self_healing_proposals (id, incident_id, summary, root_cause, risk_level, steps_json, files_json, test_plan, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?)")
-        .bind(proposalId, id, diagnosis.summary, diagnosis.root_cause, diagnosis.risk_level, JSON.stringify(diagnosis.recommended_steps), JSON.stringify(diagnosis.suggested_files), diagnosis.test_plan, now).run();
-      for (let optionIndex = 0; optionIndex < diagnosis.solution_options.length; optionIndex++) {
-        const option = diagnosis.solution_options[optionIndex];
-        await env.MINA_DB.prepare("INSERT INTO mina_self_healing_solution_options (id, proposal_id, option_index, title, approach, benefits_json, risks_json, effort, recommended, required_tests_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-          .bind(crypto.randomUUID(), proposalId, optionIndex, option.title, option.approach, JSON.stringify(option.benefits), JSON.stringify(option.risks), option.effort, option.recommended ? 1 : 0, JSON.stringify(option.required_tests), now).run();
-      }
+      const proposalStatements = [
+        env.MINA_DB.prepare("INSERT INTO mina_self_healing_proposals (id, incident_id, summary, root_cause, risk_level, steps_json, files_json, test_plan, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?)")
+          .bind(proposalId, id, diagnosis.summary, diagnosis.root_cause, diagnosis.risk_level, JSON.stringify(diagnosis.recommended_steps), JSON.stringify(diagnosis.suggested_files), diagnosis.test_plan, now),
+        ...diagnosis.solution_options.map((option, optionIndex) => env.MINA_DB.prepare("INSERT INTO mina_self_healing_solution_options (id, proposal_id, option_index, title, approach, benefits_json, risks_json, effort, recommended, required_tests_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(crypto.randomUUID(), proposalId, optionIndex, option.title, option.approach, JSON.stringify(option.benefits), JSON.stringify(option.risks), option.effort, option.recommended ? 1 : 0, JSON.stringify(option.required_tests), now))
+      ];
+      await env.MINA_DB.batch(proposalStatements);
       await env.MINA_DB.prepare("UPDATE mina_self_healing_incidents SET status = 'diagnosed', updated_at = ? WHERE id = ?").bind(now, id).run();
       await env.MINA_DB.prepare("UPDATE mina_self_healing_diagnosis_claims SET status = 'completed', lease_until = 0, updated_at = ? WHERE incident_id = ? AND claim_token = ? AND status = 'running'").bind(now, id, claimToken).run();
       diagnosisCompleted = true;
