@@ -11,7 +11,7 @@ const prioritySourceForTests = fs.readFileSync(path.join(workerDir, "src/instruc
 const priorityPolicyForTests = new Function(prioritySourceForTests + "\nreturn MINA_INSTRUCTION_PRIORITY_POLICY;")();
 const taskSafetySourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-safety.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
 const taskSafetyPolicyForTests = new Function(taskSafetySourceForTests + "\nreturn MINA_TASK_SAFETY_POLICY;")();
-const observabilitySourceForTests = fs.readFileSync(path.join(workerDir, "src/performance-observability.mjs"), "utf8").replace(/^export function /gm, "function ");
+const observabilitySourceForTests = fs.readFileSync(path.join(workerDir, "src/performance-observability.mjs"), "utf8").replace(/^export function /gm, "function ").replace(/^export const /gm, "const ");
 const observabilityForTests = new Function(observabilitySourceForTests + "\nreturn { createCorrelationContext, classifyProviderFailure };")();
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
