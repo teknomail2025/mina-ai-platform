@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { auditD1Consistency, inspectD1Schema, validateSchemaRollbackPlan, planR2Retention, deleteExpiredR2Objects, createUserDataExport, createUserDataDeletionPlan, executeVerifiedDeletion, verifyBackupManifest } from "../src/data-governance.mjs";
+
+test("61: D1 consistency fails closed for missing tables and foreign-key violations", () => {
+  assert.equal(auditD1Consistency({ expectedTables: ["users"], actualTables: [], foreignKeyViolations: [] }).ok, false);
+  assert.equal(auditD1Consistency({ expectedTables: ["users"], actualTables: ["users"], foreignKeyViolations: [{ table: "items" }] }).ok, false);
+  assert.equal(auditD1Consistency({ expectedTables: ["users"], actualTables: ["users"], foreignKeyViolations: [] }).ok, true);
+});
+
+test("61: live D1 inspection fails closed when integrity queries are unavailable", async () => {
+  const result = await inspectD1Schema({ prepare() { throw new Error("unsupported pragma"); } }, ["mina_agent_work_items"]);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "d1_integrity_query_failed");
+});
+
+test("62: schema rollback requires every reverse migration, backup and approval", () => {
+  const valid = validateSchemaRollbackPlan({ currentVersion: 3, targetVersion: 1, migrations: [{ version: 3, downSql: "DROP INDEX idx_three;" }, { version: 2, downSql: "ALTER TABLE t DROP COLUMN c;" }] });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.requiresBackup, true);
+  assert.equal(valid.executeAutomatically, false);
+  assert.equal(validateSchemaRollbackPlan({ currentVersion: 3, targetVersion: 1, migrations: [{ version: 3, downSql: "DROP TABLE t;" }] }).valid, false);
+});
+
+test("63–64: retention planning selects only expired known classes; deletion is approved and verified", async () => {
+  const plan = planR2Retention({ now: 10000, rules: [{ class: "temporary", retentionMs: 5000 }], objects: [
+    { key: "old-file", uploaded: new Date(1000), customMetadata: { retentionClass: "temporary" } },
+    { key: "new-file", uploaded: new Date(9000), customMetadata: { retentionClass: "temporary" } },
+    { key: "unknown-class", uploaded: new Date(1), customMetadata: { retentionClass: "unknown" } }
+  ] });
+  assert.deepEqual(plan.expired.map(item => item.key), ["old-file"]);
+  const store = new Map([["old-file", true]]);
+  const bucket = { async delete(key) { store.delete(key); }, async head(key) { return store.has(key) ? { key } : null; } };
+  const denied = await deleteExpiredR2Objects({ bucket, objects: plan.expired });
+  assert.equal(denied.reason, "explicit_scoped_approval_required");
+  const result = await deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { verified: true, approved: true, action: "delete_r2", expiresAt: 20000, used: false, objectKeys: ["old-file"] }, now: 10000 });
+  assert.deepEqual(result.deleted, ["old-file"]);
+  assert.equal(result.verified, true);
+});
+
+test("65: export is owner-scoped and removes secret-like fields", () => {
+  const result = createUserDataExport({ ownerId: "owner-001", now: 0, sources: { tasks: [
+    { id: "1", owner_id: "owner-001", title: "mine", api_token: "secret" },
+    { id: "2", owner_id: "owner-002", title: "other" }
+  ] } });
+  assert.equal(result.valid, true);
+  assert.equal(result.data.tasks.length, 1);
+  assert.equal(result.data.tasks[0].api_token, undefined);
+});
+
+test("66: deletion requires exact confirmation, same owner and independent verified approval", () => {
+  const resources = [{ id: "task-1", owner_id: "owner-001" }];
+  const approval = { verified: true, approved: true, action: "delete_user_data", ownerId: "owner-001", expiresAt: 5000, used: false, approvalId: "approval-1" };
+  assert.equal(createUserDataDeletionPlan({ ownerId: "owner-001", resources, confirmation: "delete", approval, now: 1000 }).valid, false);
+  assert.equal(createUserDataDeletionPlan({ ownerId: "owner-001", resources: [{ id: "task-2", owner_id: "owner-002" }], confirmation: "DELETE MY DATA", approval, now: 1000 }).valid, false);
+  assert.equal(createUserDataDeletionPlan({ ownerId: "owner-001", resources, confirmation: "DELETE MY DATA", approval, now: 1000 }).valid, true);
+});
+
+test("66: deletion is incomplete until each record is verified absent", async () => {
+  const plan = { valid: true, ownerId: "owner-001", resourceIds: ["task-1", "task-2"] };
+  const result = await executeVerifiedDeletion({ plan, deleteResource: async () => {}, verifyDeleted: async ({ id }) => id === "task-1" });
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.deleted, ["task-1"]);
+  assert.deepEqual(result.failed, [{ id: "task-2", reason: "post_delete_verification_failed" }]);
+});
+
+test("67–69: backup manifest verification detects missing, modified and extra files", () => {
+  const hashA = "a".repeat(64), hashB = "b".repeat(64);
+  assert.equal(verifyBackupManifest({ files: [{ path: "d1.sql", sha256: hashA }], manifest: hashA + "  d1.sql" }).valid, true);
+  const bad = verifyBackupManifest({ files: [{ path: "d1.sql", sha256: hashB }, { path: "extra", sha256: hashA }], manifest: hashA + "  d1.sql" });
+  assert.deepEqual(bad.mismatched, ["d1.sql"]);
+  assert.deepEqual(bad.unexpected, ["extra"]);
+  assert.equal(verifyBackupManifest({ files: [], manifest: "bad" }).valid, false);
+});
