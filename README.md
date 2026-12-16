@@ -96,3 +96,8 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## Kullanım ve API maliyet kontrolü
+
+Mevcut günlük kotalar, sağlayıcı token muhasebesi, Free/Pro ortak mimarisi, bütçe uyarıları ve kabul testleri `docs/USAGE_AND_COST_GOVERNANCE.md` içinde belgelenmiştir. Bu belge maliyet muhasebesi veya ücretli planları etkinleştirmez.
+
