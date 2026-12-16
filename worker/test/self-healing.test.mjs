@@ -663,5 +663,6 @@ test("solution options are persisted and returned when an incident proposal is r
   const source = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
   assert.match(source, /CREATE TABLE IF NOT EXISTS mina_self_healing_solution_options/);
   assert.match(source, /INSERT INTO mina_self_healing_solution_options/);
+  assert.match(source, /await env\.MINA_DB\.batch\(proposalStatements\)/);
   assert.match(source, /SELECT option_index, title, approach, benefits_json, risks_json, effort, recommended, required_tests_json FROM mina_self_healing_solution_options/);
 });
