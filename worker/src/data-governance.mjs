@@ -1,5 +1,6 @@
 const SAFE_OWNER = /^[A-Za-z0-9._:-]{3,128}$/;
-const SAFE_KEY = /^[A-Za-z0-9!_.*'()-]{1,512}$/;
+const SAFE_KEY = /^[A-Za-z0-9!_.*'()\/-]{1,512}$/;
+function safeObjectKey(key) { return typeof key === "string" && SAFE_KEY.test(key) && !key.split("/").some(part => part === "." || part === ".." || part === ""); }
 const SECRET_KEY = /(password|passwd|secret|token|api[_-]?key|authorization|cookie|private[_-]?key)/i;
 
 export function auditD1Consistency({ expectedTables = [], actualTables = [], foreignKeyViolations = null } = {}) {
@@ -40,7 +41,7 @@ export function planR2Retention({ objects, rules, now = Date.now() } = {}) {
     const key = object?.key, retentionClass = object?.customMetadata?.retentionClass || "temporary";
     const retentionMs = ruleMap.get(retentionClass);
     const createdAt = object?.uploaded instanceof Date ? object.uploaded.getTime() : Date.parse(object?.customMetadata?.createdAt || object?.uploaded || "");
-    if (typeof key !== "string" || !SAFE_KEY.test(key) || retentionMs === undefined || !Number.isFinite(createdAt)) continue;
+    if (!safeObjectKey(key) || retentionMs === undefined || !Number.isFinite(createdAt)) continue;
     if (createdAt + retentionMs <= now) expired.push({ key, retentionClass, createdAt, expiresAt: createdAt + retentionMs });
   }
   return { valid: true, expired, count: expired.length, executeAutomatically: false, requiresApproval: true };
@@ -49,7 +50,7 @@ export function planR2Retention({ objects, rules, now = Date.now() } = {}) {
 export async function deleteExpiredR2Objects({ bucket, objects, approval, now = Date.now() } = {}) {
   if (!bucket || typeof bucket.delete !== "function" || typeof bucket.head !== "function" || !Array.isArray(objects) || objects.length > 100) return { deleted: [], failed: [], reason: "invalid_delete_request" };
   const keys = objects.map(item => item?.key);
-  if (keys.some(key => typeof key !== "string" || !SAFE_KEY.test(key)) || !approval || approval.verified !== true || approval.approved !== true || approval.action !== "delete_r2" || approval.expiresAt <= now || approval.used === true || JSON.stringify([...keys].sort()) !== JSON.stringify([...(approval.objectKeys || [])].sort())) return { deleted: [], failed: [], reason: "explicit_scoped_approval_required" };
+  if (keys.some(key => !safeObjectKey(key)) || !approval || approval.verified !== true || approval.approved !== true || approval.action !== "delete_r2" || !Number.isFinite(approval.expiresAt) || approval.expiresAt <= now || approval.used === true || typeof approval.approvalId !== "string" || !approval.approvalId || JSON.stringify([...keys].sort()) !== JSON.stringify([...(approval.objectKeys || [])].sort())) return { deleted: [], failed: [], reason: "explicit_scoped_approval_required" };
   const deleted = [], failed = [];
   for (const key of keys) {
     try { await bucket.delete(key); const remaining = await bucket.head(key); if (remaining === null) deleted.push(key); else failed.push({ key, reason: "object_still_exists_after_delete" }); }
@@ -79,7 +80,7 @@ export function createUserDataExport({ ownerId, sources, now = Date.now() } = {}
 export function createUserDataDeletionPlan({ ownerId, resources, confirmation, approval, now = Date.now() } = {}) {
   if (typeof ownerId !== "string" || !SAFE_OWNER.test(ownerId) || !Array.isArray(resources) || resources.length === 0 || resources.length > 100) return { valid: false, reason: "invalid_deletion_scope" };
   if (confirmation !== "DELETE MY DATA") return { valid: false, reason: "exact_confirmation_required" };
-  if (!approval || approval.verified !== true || approval.approved !== true || approval.action !== "delete_user_data" || approval.ownerId !== ownerId || approval.expiresAt <= now || approval.used === true) return { valid: false, reason: "independent_scoped_approval_required" };
+  if (!approval || approval.verified !== true || approval.approved !== true || approval.action !== "delete_user_data" || approval.ownerId !== ownerId || !Number.isFinite(approval.expiresAt) || approval.expiresAt <= now || approval.used === true || typeof approval.approvalId !== "string" || !approval.approvalId) return { valid: false, reason: "independent_scoped_approval_required" };
   if (resources.some(resource => !resource || resource.owner_id !== ownerId || typeof resource.id !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(resource.id))) return { valid: false, reason: "resource_owner_mismatch" };
   return { valid: true, ownerId, resourceIds: resources.map(resource => resource.id), approvalId: approval.approvalId, requiresPostDeleteVerification: true, irreversible: true };
 }
