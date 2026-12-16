@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-required=(CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_R2_ACCESS_KEY_ID CLOUDFLARE_R2_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_BUCKET AGE_RECIPIENT)
+required=(CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_R2_ACCESS_KEY_ID CLOUDFLARE_R2_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_BUCKET AGE_RECIPIENT)
 for name in "${required[@]}"; do
   if [[ -z "${!name:-}" ]]; then
     echo "::error::Required backup secret/environment variable is missing: ${name}"
@@ -34,7 +34,8 @@ rclone config create mina-source s3 \
   access_key_id "$CLOUDFLARE_R2_ACCESS_KEY_ID" \
   secret_access_key "$CLOUDFLARE_R2_SECRET_ACCESS_KEY" \
   endpoint "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-  region auto
+  region auto \\
+  no_check_bucket true
 rclone copy "mina-source:mina-temporary-files" "$work_dir/snapshot/r2" --checksum --transfers 4 --checkers 8
 
 # Record file-level checksums inside the encrypted archive.
@@ -52,7 +53,8 @@ rclone config create mina-backup s3 \
   access_key_id "$BACKUP_S3_ACCESS_KEY_ID" \
   secret_access_key "$BACKUP_S3_SECRET_ACCESS_KEY" \
   endpoint "$BACKUP_S3_ENDPOINT" \
-  region auto
+  region auto \\
+  no_check_bucket true
 rclone mkdir "mina-backup:$BACKUP_S3_BUCKET/mina-ai"
 rclone copyto "$work_dir/$snapshot_name" "mina-backup:$BACKUP_S3_BUCKET/mina-ai/$snapshot_name" --checksum
 
