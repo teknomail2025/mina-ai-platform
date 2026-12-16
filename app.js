@@ -38,7 +38,7 @@
   const els = {
     list:$("conversationList"), messages:$("messages"), welcome:$("welcome"), form:$("chatForm"),
     input:$("messageInput"), send:$("sendBtn"), model:$("modelSelect"), status:$("connectionLabel"),
-    fileInput:$("fileInput"), imageInput:$("imageInput"), fileChip:$("fileChip"), fileName:$("fileName"), chatScroll:$("chatScroll"),
+    fileInput:$("fileInput"), imageInput:$("imageInput"), cameraInput:$("cameraInput"), cameraBtn:$("cameraBtn"), fileChip:$("fileChip"), fileName:$("fileName"), chatScroll:$("chatScroll"),
     sidebar:$("sidebar"), voiceInput:$("voiceInputBtn"), search:$("chatSearch"), exportChat:$("exportChatBtn"), voiceModeBtn:$("voiceModeBtn"), memoryBtn:$("memoryBtn"), toolsToggle:$("toolsToggle"), toolsPanel:$("toolsPanel"), imageBtn:$("imageBtn"), imageGenerateBtn:$("imageGenerateBtn"), steamBtn:$("steamBtn"), webBtn:$("webBtn"), githubBtn:$("githubBtn"), codeWorkspaceBtn:$("codeWorkspaceBtn"), codeWorkspacePanel:$("codeWorkspacePanel"), codeEditor:$("codeEditor")
   };
   let conversations = loadConversations();
@@ -1242,17 +1242,36 @@
       els.toolsToggle.setAttribute("aria-label", "Araçları aç");
     }
   });
-  els.imageInput.addEventListener("change", async () => {
-    const file = els.imageInput.files?.[0]; if (!file) return;
-    if (file.size > 8 * 1024 * 1024) { alert(uiText("Resim en fazla 8 MB olabilir.")); els.imageInput.value = ""; return; }
+  function handleImageSelection(input) {
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      alert(uiText("Resim en fazla 8 MB olabilir."));
+      input.value = "";
+      return;
+    }
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      alert(uiText("Yalnızca JPG, PNG veya WEBP fotoğraf kullanılabilir."));
+      input.value = "";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
-      attachedFile = {kind:"image",name:file.name,mimeType:file.type,data:reader.result};
-      els.fileName.textContent = "🖼 " + file.name; els.fileChip.hidden = false;
+      attachedFile = {kind:"image",name:file.name || "mina-camera-photo.jpg",mimeType:file.type,data:reader.result};
+      els.fileName.textContent = "🖼 " + (file.name || uiText("Kameradan çekilen fotoğraf"));
+      els.fileChip.hidden = false;
+      input.value = "";
     };
-    reader.onerror = () => alert(uiText("Resim okunamadı."));
+    reader.onerror = () => {
+      alert(uiText("Resim okunamadı."));
+      input.value = "";
+    };
     reader.readAsDataURL(file);
-  });
+  }
+  els.imageInput.addEventListener("change", () => handleImageSelection(els.imageInput));
+  els.cameraInput.addEventListener("change", () => handleImageSelection(els.cameraInput));
+  els.imageBtn.addEventListener("click", () => els.imageInput.click());
+  els.cameraBtn.addEventListener("click", () => els.cameraInput.click());
   els.imageGenerateBtn.addEventListener("click", generateImage);
   els.steamBtn.addEventListener("click", () => {
     els.input.value = uiText("Steam'de oyun ara: ") + els.input.value;
@@ -1283,7 +1302,7 @@
       alert(uiText(d.connected ? "GitHub sunucu anahtarı tanımlı. Güvenli kullanıcı yetkilendirmesi tamamlandığında depo işlemleri açılacak." : "GitHub bağlantı altyapısı hazırlandı. Güvenli GitHub OAuth bağlantısı ve yetki ayarları sonraki bağlantı aşamasında yapılacak."));
     } catch { alert(uiText("GitHub bağlantı durumu alınamadı.")); }
   });
-  $("removeFileBtn").addEventListener("click", () => { attachedFile=null; els.fileChip.hidden=true; els.fileInput.value=""; els.imageInput.value=""; });
+  $("removeFileBtn").addEventListener("click", () => { attachedFile=null; els.fileChip.hidden=true; els.fileInput.value=""; els.imageInput.value=""; els.cameraInput.value=""; });
   els.fileInput.addEventListener("change", async () => {
     const f=els.fileInput.files?.[0]; if(!f) return;
     if(f.size>10*1024*1024){alert(uiText("Dosya başına en fazla 10 MB ekleyebilirsin."));els.fileInput.value="";return;}
