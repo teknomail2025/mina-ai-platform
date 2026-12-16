@@ -3,6 +3,7 @@ import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-heal
 import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";
 import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";
+import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -305,7 +306,7 @@ async function callGemini(env,model,payload){
   }
   throw new Error("Gemini isteği zaman aşımına uğradı.");
 }
-async function callGeminiWithFallback(env, initialModel, payload) {
+async function callGeminiWithFallback(env, initialModel, payload, correlation = null) {
   const candidates = [...new Set([initialModel, FALLBACK_MODEL, SECONDARY_FALLBACK_MODEL])];
   let response = null;
   let responseModel = initialModel;
@@ -318,10 +319,13 @@ async function callGeminiWithFallback(env, initialModel, payload) {
       responseModel = selectedModel;
       if (response.ok) return { response, model: responseModel };
       // Only transient capacity, rate-limit, and upstream failures should trigger model fallback.
-      if (![408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524].includes(response.status)) break;
+      const failure = classifyProviderFailure({ status: response.status });
+      if (correlation) console.log(JSON.stringify(correlation.event("provider_attempt_failed", { provider: "gemini", model: selectedModel, status: response.status, retryable: failure.retryable })));
+      if (!failure.retryable) break;
     } catch (error) {
       // A network failure or exhausted timeout retry should not prevent trying a backup model.
       lastError = error;
+      if (correlation) console.log(JSON.stringify(correlation.event("provider_attempt_error", { provider: "gemini", model: selectedModel, errorName: error?.name || "Error" })));
     }
   }
   if (!response && lastError) throw lastError;
@@ -654,9 +658,13 @@ export default {
    }
  },
  async fetch(request,env){
+  const requestStartedAt = Date.now();
+  const correlation = createCorrelationContext(request, requestStartedAt);
   const cors=corsHeaders(request,env);
+  cors["X-Mina-Request-ID"] = correlation.requestId;
   if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
   const url=new URL(request.url);
+  console.log(JSON.stringify(correlation.event("request_started", { method: request.method, path: url.pathname })));
   try {
 
   if(url.pathname==="/api/auth/login"&&request.method==="POST"){
@@ -1385,7 +1393,7 @@ export default {
     const providerModel=body.model==="advanced"||(body.model!=="fast"&&(routing.task==="coding"||routing.task==="reasoning")&&capabilities.code!==false)?"advanced":"fast";
     const requestedModel=provider==="gemini"?model:provider==="openai"?(providerModel==="advanced"?"gpt-4.1":"gpt-4.1-mini"):(providerModel==="advanced"?"claude-sonnet-4-5":"claude-haiku-4-5");
     if(provider==="gemini") {
-      const result = await callGeminiWithFallback(env, model, payload);
+      const result = await callGeminiWithFallback(env, model, payload, correlation);
       upstream = result.response;
       model = result.model;
     }
@@ -1407,7 +1415,7 @@ export default {
       try{
         let continuationResponse;
         if(provider==="gemini"){
-          const result=await callGeminiWithFallback(env,model,continuationPayload);
+          const result=await callGeminiWithFallback(env,model,continuationPayload,correlation);
           continuationResponse=result.response;model=result.model;
         }else if(provider==="openai")continuationResponse=await callOpenAI(env,providerModel,continuationPayload);
         else continuationResponse=await callAnthropic(env,providerModel,continuationPayload);
@@ -1440,9 +1448,11 @@ export default {
       output_tokens:provider==="gemini"?(usage.candidatesTokenCount??null):provider==="openai"?(usage.completion_tokens??null):(usage.output_tokens??null),
       thinking_tokens:provider==="gemini"?(usage.thoughtsTokenCount??null):null
     };
+    console.log(JSON.stringify(correlation.event("request_completed", { durationMs: Date.now() - requestStartedAt, status: 200, provider })));
     return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":"Anthropic Claude",model:resolvedModel,requested_model:requestedModel,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.image?"vision":routing.task,selection_reason:body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
   }catch(e){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day,usageReservation.reservationId);return json({error:"Yapay zekâ servisine şu anda bağlanılamıyor. Lütfen daha sonra tekrar dene."},502,cors);}
   } catch(error) {
+   console.log(JSON.stringify(correlation.event("request_failed", { durationMs: Date.now() - requestStartedAt, status: 500, errorName: error?.name || "Error" })));
    await recordSelfHealingIncident(env,url.pathname,error);
    return json({error:"Mina Worker beklenmeyen bir hatayla karşılaştı. Hata kaydedildi."},500,cors);
   }
