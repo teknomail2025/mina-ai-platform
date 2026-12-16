@@ -1,0 +1,83 @@
+const PLATFORMS = new Set(["x", "instagram"]);
+const LIMITS = Object.freeze({ x: 280, instagram: 2200 });
+
+export function validateSocialPost(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { valid: false, reason: "invalid_input" };
+  const platform = String(input.platform || "").toLowerCase();
+  if (!PLATFORMS.has(platform)) return { valid: false, reason: "unsupported_platform" };
+  if (typeof input.text !== "string") return { valid: false, reason: "text_required" };
+  const text = input.text.trim();
+  if (!text) return { valid: false, reason: "text_required" };
+  if (text.length > LIMITS[platform]) return { valid: false, reason: "text_too_long", limit: LIMITS[platform] };
+  const media = input.media == null ? [] : input.media;
+  if (!Array.isArray(media) || media.length > 10) return { valid: false, reason: "invalid_media" };
+  if (media.some(item => typeof item !== "string" || !/^https:\/\/[^\s]+$/i.test(item))) {
+    return { valid: false, reason: "media_must_use_https" };
+  }
+  if (platform === "instagram" && media.length === 0) return { valid: false, reason: "instagram_media_required" };
+  return { valid: true, post: Object.freeze({ platform, text, media: [...media] }) };
+}
+
+export async function publishSocialPost({
+  input, account, settings, moderator, provider, store, idempotencyKey, now = Date.now()
+}) {
+  const validated = validateSocialPost(input);
+  if (!validated.valid) return { published: false, reason: validated.reason };
+  if (settings?.enabled !== true) return { published: false, reason: "publishing_disabled" };
+  if (!account || account.connected !== true || account.enabled !== true
+    || account.platform !== validated.post.platform || typeof account.accountId !== "string" || !account.accountId.trim()) {
+    return { published: false, reason: "account_not_ready" };
+  }
+  if (typeof idempotencyKey !== "string" || !/^[a-zA-Z0-9._:-]{12,160}$/.test(idempotencyKey)) {
+    return { published: false, reason: "invalid_idempotency_key" };
+  }
+  if (typeof moderator !== "function" || typeof provider?.publish !== "function"
+    || typeof store?.claim !== "function" || typeof store?.complete !== "function") {
+    return { published: false, reason: "publishing_dependencies_unavailable" };
+  }
+
+  let moderation;
+  try {
+    moderation = await moderator(validated.post);
+  } catch {
+    return { published: false, reason: "moderation_unavailable" };
+  }
+  if (!moderation || moderation.allowed !== true) {
+    return { published: false, reason: "content_rejected" };
+  }
+
+  let claim;
+  try {
+    claim = await store.claim({ idempotencyKey, platform: validated.post.platform, accountId: account.accountId, createdAt: now });
+  } catch {
+    return { published: false, reason: "idempotency_store_unavailable" };
+  }
+  if (!claim || claim.claimed !== true) {
+    return { published: false, reason: "duplicate_or_in_progress" };
+  }
+
+  try {
+    const result = await provider.publish({
+      accountId: account.accountId,
+      platform: validated.post.platform,
+      text: validated.post.text,
+      media: validated.post.media,
+      idempotencyKey
+    });
+    if (!result || typeof result.postId !== "string" || !result.postId.trim()) {
+      await store.complete({ idempotencyKey, status: "failed", completedAt: Date.now(), reason: "invalid_provider_response" });
+      return { published: false, reason: "invalid_provider_response" };
+    }
+    await store.complete({ idempotencyKey, status: "published", providerPostId: result.postId, completedAt: Date.now() });
+    return { published: true, postId: result.postId, platform: validated.post.platform };
+  } catch {
+    try {
+      await store.complete({ idempotencyKey, status: "failed", completedAt: Date.now(), reason: "provider_error" });
+    } catch {
+      // Keep the original provider failure; an unresolved claim remains fail-closed.
+    }
+    return { published: false, reason: "provider_error" };
+  }
+}
+
+export const SOCIAL_POST_LIMITS = LIMITS;
