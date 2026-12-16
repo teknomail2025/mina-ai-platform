@@ -47,12 +47,11 @@ export function planR2Retention({ objects, rules, now = Date.now() } = {}) {
   return { valid: true, expired, count: expired.length, executeAutomatically: false, requiresApproval: true };
 }
 
-export async function deleteExpiredR2Objects({ bucket, objects, approval, now = Date.now() } = {}) {
-  if (!bucket || typeof bucket.delete !== "function" || typeof bucket.head !== "function" || !Array.isArray(objects) || objects.length > 100) return { deleted: [], failed: [], reason: "invalid_delete_request" };
+export async function deleteExpiredR2Objects({ bucket, objects, approval, consumeApproval, now = Date.now() } = {}) {
+  if (!bucket || typeof bucket.delete !== "function" || typeof bucket.head !== "function" || typeof consumeApproval !== "function" || !Array.isArray(objects) || objects.length > 100) return { deleted: [], failed: [], reason: "invalid_delete_request" };
   const keys = objects.map(item => item?.key);
   if (keys.some(key => !safeObjectKey(key)) || !approval || approval.verified !== true || approval.approved !== true || approval.action !== "delete_r2" || typeof approval.approverId !== "string" || !approval.approverId || approval.approverId === approval.requesterId || !Number.isFinite(approval.expiresAt) || approval.expiresAt <= now || approval.used === true || typeof approval.approvalId !== "string" || !approval.approvalId || JSON.stringify([...keys].sort()) !== JSON.stringify([...(approval.objectKeys || [])].sort())) return { deleted: [], failed: [], reason: "explicit_scoped_approval_required" };
-  const deleted = [], failed = [];
-  for (const key of keys) {
+  let consumed = false;\n  try { consumed = await consumeApproval({ approvalId: approval.approvalId, action: "delete_r2", objectKeys: keys }); } catch { consumed = false; }\n  if (consumed !== true) return { deleted: [], failed: [], reason: "approval_consumption_failed" };\n  const deleted = [], failed = [];\n  for (const key of keys) {
     try { await bucket.delete(key); const remaining = await bucket.head(key); if (remaining === null) deleted.push(key); else failed.push({ key, reason: "object_still_exists_after_delete" }); }
     catch { failed.push({ key, reason: "delete_or_verification_failed" }); }
   }
@@ -85,10 +84,9 @@ export function createUserDataDeletionPlan({ ownerId, resources, confirmation, a
   return { valid: true, ownerId, resourceIds: resources.map(resource => resource.id), approvalId: approval.approvalId, requiresPostDeleteVerification: true, irreversible: true };
 }
 
-export async function executeVerifiedDeletion({ plan, deleteResource, verifyDeleted } = {}) {
-  if (!plan?.valid || typeof deleteResource !== "function" || typeof verifyDeleted !== "function") return { deleted: [], failed: [], reason: "verified_deletion_plan_and_adapters_required" };
-  const deleted = [], failed = [];
-  for (const id of plan.resourceIds) {
+export async function executeVerifiedDeletion({ plan, deleteResource, verifyDeleted, consumeApproval } = {}) {
+  if (!plan?.valid || typeof deleteResource !== "function" || typeof verifyDeleted !== "function" || typeof consumeApproval !== "function") return { deleted: [], failed: [], reason: "verified_deletion_plan_and_adapters_required" };
+  let consumed = false;\n  try { consumed = await consumeApproval({ approvalId: plan.approvalId, action: "delete_user_data", ownerId: plan.ownerId, resourceIds: plan.resourceIds }); } catch { consumed = false; }\n  if (consumed !== true) return { deleted: [], failed: [], reason: "approval_consumption_failed" };\n  const deleted = [], failed = [];\n  for (const id of plan.resourceIds) {
     try { await deleteResource({ ownerId: plan.ownerId, id }); if (await verifyDeleted({ ownerId: plan.ownerId, id })) deleted.push(id); else failed.push({ id, reason: "post_delete_verification_failed" }); }
     catch { failed.push({ id, reason: "deletion_failed" }); }
   }
