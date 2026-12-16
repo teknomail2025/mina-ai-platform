@@ -541,3 +541,42 @@ test("self-healing diagnosis uses an atomic expiring lease to prevent concurrent
   assert.ok(route.includes("WHERE incident_id = ? AND claim_token = ? AND status = 'running'"));
   assert.ok(worker.includes("DELETE FROM mina_self_healing_diagnosis_claims WHERE incident_id IN"));
 });
+
+
+test("runtime error classifier identifies infrastructure and request failure classes", () => {
+  assert.deepEqual(classifyRuntimeError(new Error("D1 database transaction failed")), {
+    category: "database", severity: "high", retryable: true
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("R2 object storage upload failed")), {
+    category: "storage", severity: "high", retryable: true
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("fetch failed: ECONNRESET")), {
+    category: "network", severity: "medium", retryable: true
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("Request timed out")), {
+    category: "timeout", severity: "medium", retryable: true
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("Invalid credentials: 401")), {
+    category: "authentication", severity: "high", retryable: false
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("429 too many requests")), {
+    category: "quota", severity: "medium", retryable: false
+  });
+});
+
+test("runtime error classifier safely marks unknown errors without guessing a category", () => {
+  assert.deepEqual(classifyRuntimeError(new Error("Something unusual happened")), {
+    category: "unknown", severity: "medium", retryable: false
+  });
+  assert.deepEqual(classifyRuntimeError(""), {
+    category: "unknown", severity: "medium", retryable: false
+  });
+});
+
+test("incident serialization includes a deterministic classification without changing database schema", () => {
+  const fs = await import("node:fs");
+  const source = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(source, /classification:\s*classifyRuntimeError\(row\.message\)/);
+  assert.match(source, /classification:\s*classifyRuntimeError\(incident\.message\)/);
+  assert.doesNotMatch(source, /ALTER TABLE mina_self_healing_incidents/);
+});
