@@ -1538,7 +1538,7 @@ test("image analysis has its own five-request daily quota", async () => {
 
 test("Live voice minute endpoint is idempotent within each 60-second interval", async () => {
   const { worker }=createWorker();
-  const realNow=Date.now;let fakeNow=realNow();
+  const realNow=Date.now;let fakeNow=new Date("2026-12-15T12:00:00+03:00").getTime();
   Date.now=()=>fakeNow;
   try {
     const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
@@ -1951,67 +1951,53 @@ test("CORS does not authorize an unlisted website origin", async () => {
     headers: { Origin: "https://example.invalid" }
   });
   const response = await worker.fetch(request, env);
+  assert.equal(response.status, 403);
   assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "https://example.invalid");
 });
 
-test("local development origins are denied unless explicitly enabled", async () => {
+test("localhost and loopback origins are denied in every environment and on every port", async () => {
   const { worker } = createWorker();
-  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
-    headers: { Origin: "http://localhost:8000" }
-  });
-  const denied = await worker.fetch(localRequest, env);
-  assert.notEqual(denied.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
-
-  const enabled = await worker.fetch(localRequest, { ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true" });
-  assert.equal(enabled.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
-});
-
-
-test("production environment can never enable localhost CORS, even if the local flag is misconfigured", async () => {
-  const { worker } = createWorker();
-  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
-    headers: { Origin: "http://localhost:8000" }
-  });
-  const response = await worker.fetch(localRequest, {
-    ...env,
-    DEPLOYMENT_ENV: "production",
-    ALLOW_LOCAL_ORIGINS: "true",
-    ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000"
-  });
-  assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
-});
-
-test("unknown or missing deployment environment fails closed for localhost CORS", async () => {
-  const { worker } = createWorker();
-  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
-    headers: { Origin: "http://localhost:8000" }
-  });
-  for (const deploymentEnv of [undefined, "staging", "Production"]) {
-    const vars = {
-      ...env,
-      ALLOW_LOCAL_ORIGINS: "true",
-      ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000"
-    };
-    if (deploymentEnv === undefined) delete vars.DEPLOYMENT_ENV;
-    else vars.DEPLOYMENT_ENV = deploymentEnv;
-    const response = await worker.fetch(localRequest, vars);
-    assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+  const localOrigins = [
+    "http://localhost:8000",
+    "http://localhost:3000",
+    "http://dev.localhost:5173",
+    "http://127.0.0.1:8000",
+    "http://127.0.0.2:5173",
+    "http://[::1]:3000"
+  ];
+  for (const deploymentEnv of ["development", "preview", "production", undefined]) {
+    for (const origin of localOrigins) {
+      const request = new Request("https://mina-test.workers.dev/api/health", { headers: { Origin: origin } });
+      const vars = {
+        ...env,
+        DEPLOYMENT_ENV: deploymentEnv,
+        ALLOW_LOCAL_ORIGINS: "true",
+        ALLOWED_ORIGINS: "https://teknomail2025.github.io," + localOrigins.join(",")
+      };
+      if (deploymentEnv === undefined) delete vars.DEPLOYMENT_ENV;
+      const response = await worker.fetch(request, vars);
+      assert.equal(response.status, 403, deploymentEnv + ": " + origin);
+      assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), origin, deploymentEnv + ": " + origin);
+    }
   }
 });
 
-test("preview and development localhost access remains explicitly opt-in", async () => {
+test("only the exact configured HTTPS frontend origin receives CORS authorization", async () => {
   const { worker } = createWorker();
-  const localRequest = new Request("https://mina-test.workers.dev/api/health", {
-    headers: { Origin: "http://localhost:8000" }
-  });
-  const preview = await worker.fetch(localRequest, {
-    ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "preview", ALLOW_LOCAL_ORIGINS: "true"
-  });
-  assert.equal(preview.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
-  const development = await worker.fetch(localRequest, {
-    ...env, ALLOWED_ORIGINS: "https://teknomail2025.github.io,http://localhost:8000", DEPLOYMENT_ENV: "development", ALLOW_LOCAL_ORIGINS: "true"
-  });
-  assert.equal(development.headers.get("Access-Control-Allow-Origin"), "http://localhost:8000");
+  const allowed = await worker.fetch(new Request("https://mina-test.workers.dev/api/health", {
+    headers: { Origin: "https://teknomail2025.github.io" }
+  }), env);
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), "https://teknomail2025.github.io");
+
+  const noOrigin = await worker.fetch(new Request("https://mina-test.workers.dev/api/health"), env);
+  assert.equal(noOrigin.status, 200, "non-browser/API clients without an Origin header remain subject to endpoint authentication");
+
+  for (const origin of ["https://sub.teknomail2025.github.io", "http://teknomail2025.github.io", "https://example.invalid", "null"]) {
+    const response = await worker.fetch(new Request("https://mina-test.workers.dev/api/health", { headers: { Origin: origin } }), env);
+    assert.equal(response.status, 403, origin);
+    assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), origin);
+  }
 });
 
 test("Worker configs isolate production resources from preview resources", () => {
@@ -2029,8 +2015,8 @@ test("Worker configs isolate production resources from preview resources", () =>
   assert.match(productionConfig, /^bucket_name = "mina-temporary-files-preview"$/m);
   const productionVars = productionConfig.split("[[d1_databases]]")[0];
   assert.match(productionVars, /^ALLOWED_ORIGINS = "https:\/\/teknomail2025\.github\.io"$/m);
-  assert.match(productionVars, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
-  assert.doesNotMatch(productionVars, /localhost|127[.]0[.]0[.]1/);
+  assert.match(productionVars, /^ALLOWED_ORIGINS = "https:\/\/teknomail2025\.github\.io"$/m);
+  assert.doesNotMatch(productionVars, /localhost|127[.]0[.]0[.]1|ALLOW_LOCAL_ORIGINS/);
 });
 
 

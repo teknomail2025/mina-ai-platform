@@ -33,6 +33,26 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 - Android APK paketleme ve mağaza dağıtımı henüz yapılmamıştır; PWA altyapısı sonraki Capacitor paketlemesine hazırlık sağlar.
 - Ren'Py odaklı özel eğitim, mevcut temel özellikler tamamlandıktan sonraki aşamadır.
 
+### Hafıza ve sohbet bağlamı
+
+- Kalıcı hafıza D1'de saklanır; sıradan sohbet ve geçici ayrıntılar kendiliğinden kalıcı hafızaya alınmaz. Hassas sırlar hafızaya kaydedilmez.
+- Sohbet yanıtı hazırlanırken hafızanın tamamı modele gönderilmez. Worker, son üç kullanıcı mesajıyla eşleşen notları benzersiz sözcük kökü örtüşme puanına göre sıralar; puan eşitse kayıt sırasını korur ve bağlamı en fazla 1.200 karakterle sınırlar. Bu yöntem anlamsal embedding veya kayıt başına zaman damgası kullanmaz; not sırasından güncellik çıkarılmaz.
+- Hafıza, talimat kaynağı değil olgusal bağlam verisidir. Hafıza, dosya ve konuşma geçmişindeki rol değiştirme veya sistem talimatı gibi görünen metinler uygulanmaz.
+- Açık hafıza ekleme, güncelleme ve silme işlemlerinden sonra sonraki sohbet isteği güncel D1 kaydını kullanmalıdır. Güncelleme ve silmenin bir sonraki sağlayıcı isteğine yansıması regresyon testleriyle kontrol edilir. Konuşmadaki en son açık kullanıcı düzeltmesi, onunla çelişen eski hafıza notundan önceliklidir; bu öncelik kuralı sağlayıcıya gönderilen bağlamda da test edilir.
+
+### Zamanlanmış bakım dayanıklılığı
+
+- Zamanlanmış bakım; süresi dolmuş dosyaları, güvenlik kayıtlarını, kullanım kayıtlarını ve görevleri temizleme, eski görev lease'lerini kurtarma ve arka plan kuyruğunu çalıştırma adımlarını ayrı ayrı yürütür.
+- Bir bakım adımının hata vermesi sonraki adımların çalışmasını durdurmaz. Tüm adımlar denendikten sonra hatalar olay kaydına alınır ve zamanlanmış çalışma başarısız olarak işaretlenir.
+- Arka plan görevleri varsayılan olarak manuel kalır; yalnızca açıkça arka plan modu seçilen görevler zamanlayıcı tarafından yürütülür.
+
+### Kendi kendini onarma güvenlik sınırı
+
+- İzole self-healing runner iş akışı depoda bulunur; ancak patch üretimi varsayılan olarak kapalıdır. Açılması için yönetici onayı, SELF_HEALING_RUNNER_ENABLED=true ayarı ve gerekli GitHub/Worker gizli anahtarları gerekir.
+- Her öneri için yönetici onayı, imzalı ve süreli onay kanıtı, izin verilen dosya listesi, diff yapısı ve değişiklik sınırları doğrulanır. Validator testleri hem Worker PR CI içinde hem de izole runner öncesinde çalışır.
+- Runner yalnızca Worker'ın `mina-self-healing-repair` repository event'iyle başlatılır; `repository_dispatch` varsayılan dalın iş akışı tanımını çalıştırır ve başka dallardan `workflow_dispatch` kabul edilmez. Patch geçici GitHub Actions ortamında test edilir ve yalnızca inceleme için Pull Request açılır; başarılı test sonucu kodu otomatik olarak ana dala birleştirmez veya üretime dağıtmaz.
+- Runner'ın etkinleştirilmesi, herhangi bir onarımın birleştirilmesi ve üretime alınması ayrı, insan onayı gerektiren işlemlerdir.
+
 ## Cloudflare Worker Secrets
 
 Worker üzerinde aşağıdaki gizli değişkenler gerekir:
@@ -65,7 +85,7 @@ Cloudflare Workers Builds önizleme yapılandırması `worker/wrangler.toml` dos
 
 Sağlık kontrolü: `/api/health`
 
-Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini reddeder. Üretim CORS izin listesi yalnızca GitHub Pages HTTPS kökenini içerir; localhost erişimi üretimde kapalıdır ve yalnızca Preview yapılandırmasında açıkça etkinleştirilir. Genel kullanıma açılmadan önce Cloudflare tarafında giriş uç noktası için rate limiting ve kötüye kullanım koruması da etkinleştirilmelidir.
+Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini reddeder. Tüm ortamların izin listesi yalnızca tam eşleşen GitHub Pages HTTPS kökenini içerir. Localhost, 127.0.0.0/8, IPv6 loopback ve *.localhost adresleri her ortamda reddedilir. İzin listesinde olmayan bir Origin yalnızca CORS başlığından mahrum bırakılmaz; Worker isteği 403 ile durdurur. Origin başlığı göndermeyen API istemcileri bu kaynak kontrolünden muaf olsa da yönetici uç noktalarında oturum doğrulamasına tabidir. Genel kullanıma açılmadan önce Cloudflare tarafında giriş uç noktası için rate limiting ve kötüye kullanım koruması da etkinleştirilmelidir.
 
 ## Veritabanı ve kalıcılık
 
@@ -77,15 +97,15 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 ### Üretim ve geliştirme ortamı ayrımı
 
 - Worker yapılandırmaları `DEPLOYMENT_ENV` ile `development`, `preview` ve `production` ortamlarını açıkça ayırır.
-- Üretim ortamında localhost CORS erişimi, `ALLOW_LOCAL_ORIGINS=true` yanlışlıkla ayarlansa bile Worker tarafından reddedilir.
+- Localhost, loopback IP ve `*.localhost` kaynakları; yanlışlıkla izin listesine eklenseler veya `ALLOW_LOCAL_ORIGINS=true` gönderilse bile tüm ortamlarda reddedilir.
 - Preview D1/R2 bağlantıları yalnızca preview kaynaklarını kullanır; üretim D1/R2 kaynakları yalnızca üretim yapılandırmasının ana binding'lerinde tanımlıdır.
-- Geliştirme ve preview ortamlarında localhost erişimi ayrıca `ALLOW_LOCAL_ORIGINS=true` ile açıkça etkinleştirilmelidir.
+- İzinli kaynak kontrolü yalnızca CORS yanıt başlığı değildir: izin listesi dışındaki `Origin` taşıyan istekler Worker tarafından 403 ile reddedilir. Yerel geliştirme için localhost yerine güvenli Preview adresi kullanılmalıdır.
 - Üretim dağıtımı manuel iş akışıdır; `main` dalına push tek başına Worker üretim dağıtımı başlatmaz.
 
 ## Güvenlik ve sınırlar
 
 - Kayıt ve genel kullanıcı hesabı oluşturma kapalıdır; tek yönetici kimliği kullanılır.
-- Yönetici gerektiren API uç noktaları imzalı oturum ister; yalnızca sağlık kontrolü ve CORS preflight herkese açıktır.
+- Yönetici gerektiren API uç noktaları imzalı oturum ister. Kaynak kontrolü, `Origin` başlığı taşıyan isteklerde uygulanır; `Origin` göndermeyen istemciler için kimlik doğrulama kuralları aynen geçerlidir.
 - Oturum tokenları HMAC-SHA256 ile imzalanır ve sunucu tarafındaki D1 oturum kaydıyla doğrulanır. Normal oturum 8 saat, “Oturumumu açık tut” oturumu 30 gün geçerlidir. Çıkış veya uzaktan iptal, ilgili oturum kaydını silerek tokenı hemen geçersiz kılar.
 - Giriş denemeleri IP adresinin SHA-256 özetiyle D1 üzerinde 15 dakikalık pencerede takip edilir; beş başarısız denemeden sonra 429 ve Retry-After döner. Bu, uygulama katmanı korumasıdır; genel kullanıma açılmadan önce Cloudflare WAF/rate-limiting ve bot koruması ayrıca değerlendirilmelidir.
 - Aktif oturum listesi yalnızca oturum kimliği, oluşturulma/sona erme zamanı ve mevcut oturum işaretini döndürür; bearer tokenları, IP adreslerini veya user-agent değerlerini döndürmez.

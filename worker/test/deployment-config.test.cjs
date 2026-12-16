@@ -37,9 +37,10 @@ test("Cloudflare Worker Preview and migration configs use isolated D1/R2 resourc
 test("production deployment and frontend target mina-ai-api with production storage", () => {
   assert.match(productionConfig, /^name = "mina-ai-api"$/m);
   assert.match(productionConfig, /^ALLOWED_ORIGINS = "https:\/\/teknomail2025\.github\.io"$/m);
-  assert.match(productionConfig, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
   const productionPreviewVars = productionConfig.split("[previews.vars]")[1]?.split("[[previews.")[0] || "";
-  assert.match(productionPreviewVars, /^ALLOW_LOCAL_ORIGINS = "true"$/m);
+  assert.match(productionPreviewVars, /^ALLOWED_ORIGINS = "https:\/\/teknomail2025\.github\.io"$/m);
+  assert.doesNotMatch(productionPreviewVars, /localhost|127[.]0[.]0[.]1|ALLOW_LOCAL_ORIGINS/);
+  assert.doesNotMatch(previewConfig, /localhost|127[.]0[.]0[.]1|ALLOW_LOCAL_ORIGINS/);
   assert.match(productionConfig, /^database_name = "mina-ai-db"$/m);
   assert.match(productionConfig, /^database_id = "bdf7737f-b4b2-4158-982b-b7c7483ca702"$/m);
   assert.match(productionConfig, /^bucket_name = "mina-temporary-files"$/m);
@@ -81,4 +82,36 @@ test("GitHub Pages production deployment is manual-only", () => {
   const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);
   assert.doesNotMatch(trigger, /^\s+push:/m);
+});
+
+test("GitHub Actions use immutable action SHAs and secret-bearing Preview runs only from trusted main", () => {
+  const workflowDir = path.join(root, ".github/workflows");
+  const pinnedFiles = [
+    "mina-worker-tests.yml",
+    "mina-self-healing-runner.yml",
+    "test-pr.yml",
+    "pages.yml",
+    "preview-smoke.yml",
+    "validate-pr.yml",
+    "validate-worker-pr.yml"
+  ];
+  for (const file of pinnedFiles) {
+    const workflow = fs.readFileSync(path.join(workflowDir, file), "utf8");
+    for (const [, actionRef] of workflow.matchAll(/^\s*uses:\s*([^\s#]+)/gm)) {
+      assert.match(actionRef, /@[0-9a-f]{40}$/, file + " must pin " + actionRef + " to an immutable commit SHA");
+    }
+  }
+  const preview = fs.readFileSync(path.join(workflowDir, "preview-smoke.yml"), "utf8");
+  assert.match(preview, /^on:\s*\n\s+workflow_dispatch:/m);
+  assert.doesNotMatch(preview, /^\s+pull_request:/m);
+  assert.match(preview, /if: github.ref == 'refs\/heads\/main'/);
+  assert.match(preview, /head.repo.full_name == \$repo/);
+  assert.match(preview, /persist-credentials: false/);
+  assert.match(preview, /wrangler@4\.167\.0/);
+  assert.match(preview, /pull-requests: read/);
+  assert.match(preview, /deployments: write/);
+  const pages = fs.readFileSync(path.join(workflowDir, "pages.yml"), "utf8");
+  assert.match(pages, /cancel-in-progress: false/);
+  const workerTests = fs.readFileSync(path.join(workflowDir, "mina-worker-tests.yml"), "utf8");
+  assert.match(workerTests, /permissions:\n  contents: read/);
 });

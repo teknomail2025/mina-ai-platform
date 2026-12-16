@@ -85,7 +85,9 @@ test("patch parser accepts only bounded unified diffs for approved allowlisted f
 test("isolated repair workflow tests without secrets and creates only a review pull request", async () => {
   const fs = await import("node:fs");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
-  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /repository_dispatch:/);
+  assert.match(workflow, /types: \[mina-self-healing-repair\]/);
+  assert.doesNotMatch(workflow, /workflow_dispatch:/);
   assert.match(workflow, /validate-and-test:[\s\S]*?permissions:\s*contents: read/);
   assert.match(workflow, /create-review-pull-request:[\s\S]*?permissions:\s*contents: write\s*pull-requests: write/);
   assert.ok(workflow.includes("node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)"));
@@ -97,7 +99,11 @@ test("isolated repair workflow tests without secrets and creates only a review p
   assert.match(workflow, /--base main/);
   assert.doesNotMatch(workflow, /wrangler@4 deploy --config/);
   assert.ok(workflow.includes("APPROVAL_SECRET: " + "$" + "{{ secrets.MINA_SELF_HEALING_APPROVAL_SECRET }}"));
-  assert.match(workflow, /hmac\.compare_digest/);
+  const validator = fs.readFileSync(new URL("../scripts/validate_self_healing_patch.py", import.meta.url), "utf8");
+  assert.match(validator, /hmac\.compare_digest/);
+  assert.match(workflow, /python worker\/scripts\/validate_self_healing_patch\.py/);
+  assert.match(workflow, /python -m unittest worker\/scripts\/test_validate_self_healing_patch\.py/);
+  assert.ok(workflow.includes("run-name: Mina self-healing ${{ github.event.client_payload.proposal_id }}"));
   assert.match(workflow, /APPROVAL_SIGNATURE/);
   const writeJob = workflow.split("create-review-pull-request:")[1] || "";
   assert.doesNotMatch(writeJob, /APPROVAL_SECRET|secrets\.MINA_SELF_HEALING_APPROVAL_SECRET/);
@@ -148,10 +154,10 @@ test("patch parser rejects redaction placeholders instead of turning them into s
 test("repair workflow pins tests to the exact source commit and checks branch ancestry", async () => {
   const fs = await import("node:fs");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
-  assert.ok(workflow.includes("base_sha:"));
+  assert.ok(workflow.includes("BASE_SHA: ${{ github.event.client_payload.base_sha }}"));
   assert.ok(workflow.includes('git merge-base --is-ancestor "$BASE_SHA" origin/main'));
   assert.ok(workflow.includes('git switch --detach "$BASE_SHA"'));
-  assert.ok(workflow.includes("ref: ${{ inputs.base_sha }}"));
+  assert.ok(workflow.includes("ref: ${{ github.event.client_payload.base_sha }}"));
   assert.ok(workflow.includes('test "$(git rev-parse HEAD)" = "$BASE_SHA"'));
   assert.ok(workflow.includes('git merge-base --is-ancestor "$BASE_SHA" origin/main'));
 });
@@ -197,10 +203,12 @@ test("self-healing patch dispatch claims an approved proposal atomically before 
   const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
   const claim = worker.indexOf("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'");
   const save = worker.indexOf("INSERT INTO mina_self_healing_patches", claim);
-  const dispatch = worker.indexOf("/actions/workflows/mina-self-healing-runner.yml/dispatches", save);
+  const dispatch = worker.indexOf("/repos/teknomail2025/mina-ai-platform/dispatches", save);
   assert.ok(claim >= 0, "patch dispatch must claim the approved proposal with compare-and-set");
   assert.ok(save > claim, "patch data must not be persisted before the proposal claim");
   assert.ok(dispatch > save, "runner dispatch must happen only after the claim and patch save");
+  assert.match(worker, /event_type: "mina-self-healing-repair"/);
+  assert.match(worker, /client_payload: \{ proposal_id: proposalId, base_sha: baseSha, patch: generated\.patch/);
   assert.match(worker, /claim\.meta\?\.changes \?\? claim\.changes \?\? 0/);
   assert.match(worker, /UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = \? AND status = 'patch_queued'/);
   assert.match(worker, /Bu önerinin patch süreci başka bir istek tarafından başlatıldı/);
@@ -248,7 +256,7 @@ test("self-healing proposal listing reports persisted patch and runner dispatch 
 test("self-healing workflow run names carry the proposal ID for status correlation", async () => {
   const fs = await import("node:fs");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
-  assert.match(workflow, /^run-name: Mina self-healing \$\{\{ inputs\.proposal_id \}\}$/m);
+  assert.ok(workflow.includes("run-name: Mina self-healing ${{ github.event.client_payload.proposal_id }}"));
 });
 
 test("self-healing proposal listing correlates GitHub runner status without hiding D1 results on API failure", async () => {

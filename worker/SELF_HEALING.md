@@ -1,58 +1,49 @@
 # Mina Self-Healing
 
-Mina's self-healing workflow is an administrator-controlled pipeline: detect an error, diagnose it, request a proposed patch, test that patch in an isolated runner, and create a review-only pull request. It never merges or deploys automatically.
+Mina's self-healing pipeline is administrator-controlled. It can record incidents, prepare diagnoses, generate a constrained patch after explicit approval, and test that patch in an isolated GitHub Actions runner. It does not apply code changes to the running Worker, merge pull requests, or deploy.
 
 ## Administrator API
 
-All routes below require the existing signed Mina administrator session in the `Authorization: Bearer <session>` header.
+Every endpoint below requires the existing signed administrator session in the `Authorization: Bearer <session>` header.
 
-- `GET /api/admin/self-healing/status` — reports enabled capabilities.
-- `POST /api/admin/self-healing/report` — records a bounded incident. Example:
-  `{"source":"manual","route":"/api/chat","message":"Example failure","stack":"Optional stack"}`
-  Accepted sources: `worker`, `browser`, `test`, `manual`.
-- `GET /api/admin/self-healing/incidents` — lists recent incidents.
-- `POST /api/admin/self-healing/diagnose` — body `{"incidentId":"<uuid>"}`; asks Gemini for a structured diagnosis.
-- `GET /api/admin/self-healing/proposals` — lists diagnosis proposals.
-- `POST /api/admin/self-healing/proposals/<uuid>/review` — body `{"decision":"approve"}` or `{"decision":"reject"}`.
-- `POST /api/admin/self-healing/proposals/<uuid>/generate-patch` — generates a constrained diff and dispatches the isolated test workflow. Requires an approved, non-critical proposal.
+- `GET /api/admin/self-healing/status`: reports available self-healing capabilities.
+- `POST /api/admin/self-healing/report`: records a bounded incident. Accepted sources are `worker`, `browser`, `test`, and `manual`.
+- `GET /api/admin/self-healing/incidents`: lists recent incidents.
+- `POST /api/admin/self-healing/diagnose`: accepts an `incidentId` and requests a structured diagnosis.
+- `GET /api/admin/self-healing/proposals`: lists diagnosis proposals and their review/runner status.
+- `POST /api/admin/self-healing/proposals/<uuid>/review`: accepts an explicit `approve` or `reject` decision.
+- `POST /api/admin/self-healing/proposals/<uuid>/generate-patch`: requests a constrained patch for an approved, non-critical proposal.
 
-## Detection and data handling
+## Data and privacy boundaries
 
-- Unhandled Worker request failures and scheduled cleanup failures are recorded when D1 is available.
-- Authenticated browser sessions report uncaught JavaScript errors and unhandled promise rejections. Voice startup and WebSocket failures are also reported.
-- Browser reports contain error metadata only; chat messages, conversation history, microphone audio, and transcripts are not attached.
-- Reports are throttled client-side. Diagnostic fields are size-limited and common bearer tokens, API keys, JWTs, GitHub tokens, and private-key blocks are redacted.
-- Source files sent to Gemini for patch generation are also passed through secret redaction. If a proposed diff contains a redaction placeholder, it is rejected rather than risking placeholder text being written into source.
-- Incident and proposal history is pruned to 30 days and at most 500 recent records per category to control D1 use.
-- AI output is treated as untrusted data. Suggested paths and every patch path are checked against a fixed application-source allowlist.
+- Diagnostic text and stack traces are length-limited and common credentials, bearer tokens, JWTs, GitHub tokens, and private-key blocks are redacted.
+- Browser incident reports contain error metadata only. Chat messages, conversation history, microphone audio, and transcripts are not attached.
+- Source files are redacted before being sent for patch generation. If redaction changes the source in a way that appears in a proposed diff, that patch is rejected.
+- AI-generated diagnoses and patches are untrusted data. File paths must match the fixed application-source allowlist exactly.
+- Incident and proposal retention is bounded to control D1 storage use.
 
-## Isolated patch runner
+## Isolated patch validation
 
-1. An administrator reviews a diagnosis proposal and explicitly approves it for manual testing.
-2. Mina fetches the exact current commit SHA of `main`, fetches only allowlisted source files at that immutable SHA, redacts secrets, and asks Gemini for a minimal unified diff.
-3. The Worker validates the diff and dispatches GitHub Actions with the patch, proposal ID, and pinned source SHA.
-4. A read-only, secret-free job checks that the pinned SHA belongs to the trusted repair branch, validates patch paths and headers, applies the patch in an ephemeral runner, runs regression tests, checks JavaScript syntax, and performs Wrangler `--dry-run`.
-5. Only if every check succeeds does a separate write-enabled job create a review-only pull request. That job does not execute the generated source code.
+1. An administrator explicitly approves a diagnosis proposal for manual testing. Critical-risk proposals cannot generate patches.
+2. Mina reads the current `main` commit SHA and only the allowlisted source files at that immutable commit.
+3. The proposed unified diff is checked for exact paths, duplicate files, hunk counts and ordering, metadata/rename/binary operations, changed-line limits, and dangerous added content.
+4. The Worker signs the proposal ID, immutable base SHA, exact patch digest, and issue time with an HMAC approval proof.
+5. GitHub Actions independently validates the signature, expiry, source commit, and patch structure before applying the patch in a disposable runner.
+6. The validation job has read-only repository permissions and no application/runtime credentials or repository write permission. It receives only `MINA_SELF_HEALING_APPROVAL_SECRET` to verify the short-lived HMAC proof; the Worker GitHub token is not passed to this job. It runs regression tests, syntax checks, and Wrangler dry-run validation.
+7. Only after all checks pass can a separate write-enabled job create a review-only pull request. That job does not execute the generated source code.
 
-The generated patch cannot change regression tests, workflow files, package manifests, deployment configuration, or files outside the allowlist. The workflow does not merge, modify the live Worker, or deploy. Tests run without repository write credentials or application secrets.
+The validator rejects malformed or out-of-scope patches before writing the patch artifact. Its Python unit tests run both in the isolated repair workflow and in Worker PR validation.
 
-## Activation requirements
+## Activation and operational controls
 
-- GitHub permits `workflow_dispatch` only after the workflow file exists on the repository's default branch. A separate workflow-only PR (#12) adds this file directly to `main`; it must be reviewed and merged before GitHub can dispatch it. The Worker implementation remains in PR #11 and its parent branch chain.
-- The Worker code itself must also reach the deployed default branch through the existing PR dependency chain (#8 → #9 → #11); no PRs are merged automatically.
-- Configure the Cloudflare Worker Secret `GITHUB_ACTIONS_TOKEN` with a fine-grained GitHub token limited to Actions: write on this repository. The Worker uses it only to dispatch the workflow; it is never passed to the runner.
-- After the workflow exists on the default branch, set the Cloudflare Worker variable `SELF_HEALING_RUNNER_ENABLED=true`. This explicit feature flag prevents dispatch attempts before the trusted workflow is available.
-- Until all three conditions are met, the settings UI keeps patch generation disabled.
+- The workflow file is present in the repository, but the Worker-side runner flag must remain disabled until repository permissions, workflow protections, and secrets have been reviewed.
+- Patch generation requires an administrator-approved proposal, `GITHUB_ACTIONS_TOKEN`, `SELF_HEALING_APPROVAL_SECRET` (at least 32 characters), and `SELF_HEALING_RUNNER_ENABLED=true`.
+- GitHub Actions must have the matching `MINA_SELF_HEALING_APPROVAL_SECRET` repository secret.
+- The GitHub token is used only by the Worker to send the `mina-self-healing-repair` repository event. The workflow listens to `repository_dispatch`, which runs the default-branch workflow definition; it does not accept `workflow_dispatch` from arbitrary refs. The token needs `Contents: write` to send the event and `Actions: read` to inspect run status. It is not passed to the read-only validation job.
+- Dispatch failures with an uncertain result remain locked against automatic retry to prevent duplicate runner executions.
+- A successful runner creates only a review PR. A human must review and separately approve any merge or production release.
+- Automatic patch application, automatic merge, and automatic deployment are disabled.
 
-## Validation
+## Production and development isolation
 
-The latest successful GitHub Actions run for the repair pipeline changes passed 89 tests, with zero failures. Worker and frontend syntax checks passed, and Wrangler `--dry-run` completed. These checks did not deploy or write to production D1/R2.
-
-
-## Deployment isolation
-
-Cloudflare Workers Builds uses the repository-root `wrangler.toml` and `worker/wrangler.toml` for the `mina-ai-platform` Preview Worker. Both use only Preview D1/R2 resources. The production API remains `mina-ai-api` and is deployed only through `worker/wrangler.production.toml` after regression tests and Wrangler dry-runs pass. The self-healing runner validates patches in an isolated GitHub Actions job and creates a review-only pull request; it never merges or deploys a repair automatically.
-
-
-Self-healing repairs also require the same random SELF_HEALING_APPROVAL_SECRET value as a Cloudflare Worker secret and a GitHub Actions repository secret named MINA_SELF_HEALING_APPROVAL_SECRET. It must contain at least 32 characters. The Worker signs the approved proposal id, exact main commit, patch digest, and a timestamp valid for ten minutes; the read-only validation job rejects missing, expired, or mismatched signatures. Keep the repair button disabled until both copies are configured.
-
+Preview and production use separate Wrangler configurations and separate D1/R2 resources. Production deployment remains a manual, separately reviewed operation. CI Preview deployments are not production deployments. No self-healing test workflow is permitted to publish a Worker to production.

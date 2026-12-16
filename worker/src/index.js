@@ -236,13 +236,23 @@ function chooseTask(messages) {
   return {task:"chat",model:DEFAULT_MODEL,reason:"Günlük sohbet ve hızlı yanıt",research:false};
 }
 const JSON_HEADERS = {"Content-Type":"application/json; charset=utf-8"};
+function isAllowedOrigin(origin, env) {
+  if (!origin) return false;
+  const configured = (env.ALLOWED_ORIGINS || "").split(",").map(v=>v.trim()).filter(Boolean);
+  let isLocalOrigin = false;
+  try {
+    const hostname = new URL(origin).hostname.toLowerCase().replace("[", "").replace("]", "");
+    isLocalOrigin = hostname === "localhost"
+      || hostname.endsWith(".localhost")
+      || hostname === "::1"
+      || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+  } catch {}
+  return configured.includes(origin) && !isLocalOrigin;
+}
 function corsHeaders(request, env) {
   const origin = request.headers.get("Origin") || "";
   const configured = (env.ALLOWED_ORIGINS || "").split(",").map(v=>v.trim()).filter(Boolean);
-  const isLocalOrigin = origin === "http://localhost:8000" || origin === "http://127.0.0.1:8000";
-  const isNonProductionEnvironment = env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview";
-  const allowLocalOrigins = isNonProductionEnvironment && env.ALLOW_LOCAL_ORIGINS === "true";
-  const allowed = configured.includes(origin) && (!isLocalOrigin || allowLocalOrigins);
+  const allowed = isAllowedOrigin(origin, env);
   return {"Access-Control-Allow-Origin":allowed ? origin : (configured[0] || "null"),"Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization","Access-Control-Max-Age":"86400","Vary":"Origin"};
 }
 function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...cors}});}
@@ -653,6 +663,8 @@ export default {
  },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
+  const requestOrigin=request.headers.get("Origin")||"";
+  if(requestOrigin&&!isAllowedOrigin(requestOrigin,env)) return json({error:"Bu kaynağa izin verilmiyor."},403,cors);
   if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
   const url=new URL(request.url);
   try {
