@@ -37,9 +37,12 @@ test("unsupported claims, privacy flags, impersonation and missing disclosure bl
   const d = deps({ reviewer: async () => review }); assert.notEqual((await run(d)).status, "published"); assert.equal(d.calls.publish, 0);
  }
 });
-test("scheduled content enters queue only after review", async () => {
+test("scheduled content enters queue only after review and auto-publish is enabled", async () => {
  const d = deps(); const result = await run(d, { request: { ...request, publishAt: 1800000060000 } });
  assert.equal(result.status, "queued"); assert.equal(d.calls.queue, 1); assert.equal(d.calls.publish, 0);
+ const disabled = deps();
+ const draft = await generateReviewAndPublishSocialContent({ request: { ...request, publishAt: 1800000060000 }, ...disabled, autoPublish: false, now: 1800000000000 });
+ assert.equal(draft.status, "draft"); assert.equal(disabled.calls.queue, 0); assert.equal(disabled.calls.publish, 0);
 });
 test("invalid schedule and missing scheduler fail closed", async () => {
  const d = deps(); assert.equal((await run(d, { request: { ...request, publishAt: "not-a-date" } })).reason, "invalid_schedule");
