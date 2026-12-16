@@ -58,3 +58,61 @@ test("59: idempotency key and payload fingerprint are both required", () => {
   assert.equal(validateAgentTaskIdempotency({ idempotencyKey: "short", requestFingerprint: "a".repeat(64) }).valid, false);
   assert.equal(validateAgentTaskIdempotency({ idempotencyKey: "task-idempotency-01", requestFingerprint: "not-a-hash" }).valid, false);
 });
+
+
+test("57 and 59: D1 repository scopes rows by owner and uses unique idempotency storage", async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return {
+        async run() { calls.push({ sql, values }); return { meta: { changes: 1 } }; },
+        async first() { calls.push({ sql, values }); return null; },
+        async all() { calls.push({ sql, values }); return { results: [] }; }
+      }; } };
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.create({
+    task: { id: "task-store-001", title: "Persist task", description: "Save durable state", priority: "normal" },
+    ownerId: "admin-001",
+    idempotencyKey: "idempotency-key-001",
+    requestFingerprint: "b".repeat(64),
+    now: 100
+  });
+  assert.equal(result.created, true);
+  assert.match(calls[0].sql, /mina_agent_work_items/);
+  assert.match(calls[0].sql, /idempotency_key/);
+  assert.ok(calls[0].values.includes("admin-001"));
+});
+
+test("57: checkpoint writes require matching owner, lease, version and active state", async () => {
+  let statement = "";
+  const db = { prepare(sql) { statement = sql; return { bind() { return { async run() { return { meta: { changes: 0 } }; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.saveCheckpoint({ taskId: "task-store-001", ownerId: "admin-001", leaseToken: "lease-token-000001", expectedVersion: 2, checkpoint: { step: 3 }, now: 100 });
+  assert.equal(result.saved, false);
+  assert.match(statement, /lease_token = \\?/);
+  assert.match(statement, /version = \\?/);
+  assert.match(statement, /status = 'in_progress'/);
+});
+
+test("59: concurrent claim is a single conditional update with lease and approval gates", async () => {
+  let statement = "";
+  const db = { prepare(sql) { statement = sql; return { bind() { return { async run() { return { meta: { changes: 0 } }; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.claim({ taskId: "task-store-001", ownerId: "admin-001", leaseToken: "lease-token-000001", now: 100 });
+  assert.equal(result.claimed, false);
+  assert.match(statement, /status = 'planned'/);
+  assert.match(statement, /lease_until IS NULL OR lease_until <=/);
+  assert.match(statement, /approved_at IS NOT NULL/);
+});
+
+test("the live Worker system prompt includes the task safety policy", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const workerSource = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.ok(workerSource.includes('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";'));
+  assert.ok(workerSource.includes("$" + "{MINA_TASK_SAFETY_POLICY}"));
+});
