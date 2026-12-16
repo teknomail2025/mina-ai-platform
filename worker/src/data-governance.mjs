@@ -89,8 +89,10 @@ export function createUserDataDeletionPlan({ ownerId, resources, confirmation, a
 export async function executeVerifiedDeletion({ plan, deleteResource, verifyDeleted, consumeApproval } = {}) {
   if (!plan?.valid || typeof deleteResource !== "function" || typeof verifyDeleted !== "function" || typeof consumeApproval !== "function") return { deleted: [], failed: [], reason: "verified_deletion_plan_and_adapters_required" };
   let consumed = false;
-  try { consumed = await consumeApproval({ approvalId: plan.approvalId, action: "delete_user_data", ownerId: plan.ownerId, resourceIds: plan.resourceIds }); } catch { consumed = false; }\n  if (consumed !== true) return { deleted: [], failed: [], reason: "approval_consumption_failed" };
-  const deleted = [], failed = [];\n  for (const id of plan.resourceIds) {
+  try { consumed = await consumeApproval({ approvalId: plan.approvalId, action: "delete_user_data", ownerId: plan.ownerId, resourceIds: plan.resourceIds }); } catch { consumed = false; }
+  if (consumed !== true) return { deleted: [], failed: [], reason: "approval_consumption_failed" };
+  const deleted = [], failed = [];
+  for (const id of plan.resourceIds) {
     try { await deleteResource({ ownerId: plan.ownerId, id }); if (await verifyDeleted({ ownerId: plan.ownerId, id })) deleted.push(id); else failed.push({ id, reason: "post_delete_verification_failed" }); }
     catch { failed.push({ id, reason: "deletion_failed" }); }
   }
