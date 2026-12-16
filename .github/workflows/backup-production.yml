@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 22
       - name: Install pinned Wrangler
-        run: npm install --global wrangler@4.167.0
+        run: npm install --global wrangler@4.175.0
       - name: Install rclone and age
         run: |
           sudo apt-get update
