@@ -96,3 +96,7 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## VPS Node.js runtime mimarisi
+
+Cloudflare Worker'dan VPS'ye geçişte Node.js runtime, PostgreSQL, S3 uyumlu depolama ve scheduler adaptörlerinin sınırları ile aşamalı ayrıştırma planı için [VPS Node.js runtime adapter mimarisini](docs/VPS_NODE_ADAPTER_ARCHITECTURE.md) izleyin. Bu belge mimari hazırlıktır; çalışan VPS servisi veya canlı geçiş değildir.
