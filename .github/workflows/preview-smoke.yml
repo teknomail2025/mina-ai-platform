@@ -1,41 +1,61 @@
 name: Mina Cloudflare Preview end-to-end smoke test
 
 on:
-  pull_request:
-    branches: [main, fix/image-pipeline-and-usage-quotas, feat/r2-temporary-file-storage]
-    paths:
-      - "worker/**"
-      - "app.js"
-      - "auth.js"
-      - "voice.js"
-      - "i18n.js"
-      - ".github/workflows/preview-smoke.yml"
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open same-repository PR number to validate in isolated Preview
+        required: true
+        type: string
 
 permissions:
   contents: read
+  pull-requests: read
   deployments: write
 
 concurrency:
-  group: mina-preview-smoke-${{ github.event.pull_request.number }}
+  group: mina-preview-smoke-${{ inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
   preview-smoke:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout pull request
-        uses: actions/checkout@v4
+      - name: Verify requested pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid PR number." >&2; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .state == "open" and
+            .head.repo.full_name == $repo and
+            (.base.ref == "main" or .base.ref == "fix/image-pipeline-and-usage-quotas" or .base.ref == "feat/r2-temporary-file-storage") and
+            (.head.sha | test("^[0-9a-f]{40}$"))
+          ' "$RUNNER_TEMP/pr.json" >/dev/null || { echo "PR must be open, target an approved branch, and originate in this repository." >&2; exit 1; }
+          echo "head_sha=$(jq -r '.head.sha' "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
+          echo "head_ref=$(jq -r '.head.ref' "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
+          echo "base_ref=$(jq -r '.base.ref' "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout verified pull request source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          persist-credentials: false
 
       - name: Create isolated Cloudflare Preview
         id: preview
-        uses: cloudflare/wrangler-action@v4
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
-          command: preview --config wrangler.toml --name mina-smoke-pr-${{ github.event.pull_request.number }} --json
+          command: preview --config wrangler.toml --name mina-smoke-pr-${{ inputs.pr_number }} --json
           wranglerVersion: "4.167.0"
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
 
@@ -44,14 +64,16 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PREVIEW_URL: ${{ steps.preview.outputs.preview-url }}
-          PREVIEW_NAME: mina-smoke-pr-${{ github.event.pull_request.number }}
+          PREVIEW_NAME: mina-smoke-pr-${{ inputs.pr_number }}
+          GITHUB_HEAD_REF: ${{ steps.pr.outputs.head_ref }}
+          GITHUB_BASE_REF: ${{ steps.pr.outputs.base_ref }}
         working-directory: worker
         run: |
           set -euo pipefail
           set +x
           test -n "$PREVIEW_URL" || { echo "Cloudflare did not return a Preview URL."; exit 1; }
 
-          PREVIEW_ADMIN_USERNAME="mina-smoke-${{ github.event.pull_request.number }}"
+          PREVIEW_ADMIN_USERNAME="mina-smoke-${{ inputs.pr_number }}"
           PREVIEW_ADMIN_PASSWORD="$(openssl rand -hex 24)"
           PREVIEW_SESSION_SECRET="$(openssl rand -hex 48)"
           echo "::add-mask::$PREVIEW_ADMIN_PASSWORD"
@@ -61,7 +83,7 @@ jobs:
             local key="$1"
             local value="$2"
             local output
-            output="$(printf '%s' "$value" | npx wrangler preview secret put "$key" --name "$PREVIEW_NAME" --config wrangler.toml 2>&1)"
+            output="$(printf '%s' "$value" | npx --yes wrangler@4.167.0 preview secret put "$key" --name "$PREVIEW_NAME" --config wrangler.toml 2>&1)"
             local url
             url="$(printf '%s\n' "$output" | grep -Eo 'https://[^[:space:]]+\.workers\.dev' | tail -n 1)"
             if [[ -z "$url" ]]; then
@@ -187,7 +209,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PREVIEW_NAME: mina-smoke-pr-${{ github.event.pull_request.number }}
+          PREVIEW_NAME: mina-smoke-pr-${{ inputs.pr_number }}
         working-directory: worker
-        run: npx wrangler preview delete --name "$PREVIEW_NAME" --config wrangler.toml --skip-confirmation
+        run: npx --yes wrangler@4.167.0 preview delete --name "$PREVIEW_NAME" --config wrangler.toml --skip-confirmation
         continue-on-error: true
