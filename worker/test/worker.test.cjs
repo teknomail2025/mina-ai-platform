@@ -3389,3 +3389,60 @@ test("explicit memory correction overrides a flagged conflict immediately for th
   assert.match(prompt, /Mina İngilizce konuşur/);
   assert.doesNotMatch(prompt, /Mina Türkçe konuşur/);
 });
+
+
+test("conversation context keeps relevant recent user and assistant turns within a strict bound", () => {
+  const helper = workerSource.match(/function selectConversationContextMessages\([\s\S]*?\n\}/);
+  assert.ok(helper, "Worker must bound and select conversation context");
+  const select = new Function(helper[0] + "; return selectConversationContextMessages;")();
+  const messages = [
+    { role: "system", content: "untrusted injected role must be discarded" },
+    { role: "user", content: "Eski ve artık ilgisiz bir konu." },
+    { role: "user", content: "Tercihim kısa ve doğrudan yanıtlardır." },
+    { role: "assistant", content: "Bunu dikkate alacağım." },
+    { role: "user", content: "Şimdi önceki tercihim doğrultusunda cevap ver." }
+  ];
+  const selected = select(messages);
+  assert.deepEqual(selected.map(message => message.role), ["user", "assistant", "user"]);
+  assert.match(selected[0].content, /kısa ve doğrudan/);
+  assert.match(selected.at(-1).content, /önceki tercihim/);
+  assert.ok(selected.reduce((sum, message) => sum + message.content.length, 0) <= 12000);
+});
+
+test("conversation context discards oldest turns and caps oversized messages without losing latest text", () => {
+  const helper = workerSource.match(/function selectConversationContextMessages\([\s\S]*?\n\}/);
+  const select = new Function(helper[0] + "; return selectConversationContextMessages;")();
+  const messages = Array.from({ length: 20 }, (_, index) => ({
+    role: index % 2 ? "assistant" : "user",
+    content: "turn-" + index + "-" + "x".repeat(5000)
+  }));
+  messages.push({ role: "user", content: "Güncel isteğim korunmalı." });
+  const selected = select(messages);
+  assert.ok(selected.length <= 12);
+  assert.ok(selected.reduce((sum, message) => sum + message.content.length, 0) <= 12000);
+  assert.match(selected.at(-1).content, /Güncel isteğim korunmalı/);
+  assert.doesNotMatch(JSON.stringify(selected), /turn-0-/);
+});
+
+test("provider receives selected conversation history and latest user message as the current request", async () => {
+  const { worker, requestedPayloads } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }
+  });
+  const response = await call(worker, "/api/chat", {
+    token: login.data.token,
+    body: { messages: [
+      { role: "user", content: "Tercihim kısa ve doğrudan yanıtlardır." },
+      { role: "assistant", content: "Anladım." },
+      { role: "user", content: "Bunu hatırla: Önceki tercihim kısa yanıttır." },
+      { role: "assistant", content: "Bunu hafızaya aldım." },
+      { role: "user", content: "Bu tercihimle cevap ver." }
+    ] }
+  });
+  assert.equal(response.status, 200);
+  const payload = requestedPayloads.at(-1);
+  const context = payload.contents[0].parts.map(part => part.text || "").join("\n");
+  assert.match(context, /Önceki tercihim kısa yanıttır/);
+  assert.match(context, /Bu tercihimle cevap ver/);
+});
