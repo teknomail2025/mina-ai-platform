@@ -319,7 +319,7 @@ function createWorker(fetchOverride) {
   };
   const personalitySource = fs.readFileSync(path.join(workerDir, "src/mina-personality.mjs"), "utf8").replace(/^export const /, "const ");
   const minaCharacterPrompt = new Function(personalitySource + "\nreturn MINA_CHARACTER_PROMPT;")();
-  const prioritySource = fs.readFileSync(path.join(workerDir, "src/instruction-priority.mjs"), "utf8").replace(/^export const /, "const ").replace(/^export function /gm, "function ");
+  const prioritySource = fs.readFileSync(path.join(workerDir, "src/instruction-priority.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
   const minaInstructionPriorityPolicy = new Function(prioritySource + "\nreturn MINA_INSTRUCTION_PRIORITY_POLICY;")();
   const worker = new Function("minaTraining", "fetch", "MINA_CHARACTER_PROMPT", "MINA_INSTRUCTION_PRIORITY_POLICY", workerSource)(training, mockFetch, minaCharacterPrompt, minaInstructionPriorityPolicy);
   const originalFetch = worker.fetch.bind(worker);
