@@ -96,3 +96,7 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## Baba / Anne konuşmacı tanıma
+
+- Açık rıza, cihaz üzerinde ses profili, belirsiz durumda `unknown`, profil silme ve FAR/FRR kabul testleri için [Konuşmacı Tanıma Tasarımı](docs/CONSENTED_SPEAKER_RECOGNITION.md) belgesine bakın.
