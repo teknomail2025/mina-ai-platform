@@ -96,3 +96,7 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## Türkçe sesli iletişim
+
+- Türkçe öncelikli ses deneyimi, güvenli Live oturum mimarisi, söz kesme, moderasyon, web/mobil eşitliği ve gerçek cihaz kabul testleri için [Mina Türkçe Sesli İletişim Planı](docs/MINA_TURKISH_VOICE_EXPERIENCE.md) belgesine bakın.
