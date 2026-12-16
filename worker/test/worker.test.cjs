@@ -2483,6 +2483,10 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.match(setup.systemInstruction.parts[0].text, /İstanbul Türkçesine yakın/);
   assert.match(setup.systemInstruction.parts[0].text, /ç, ğ, ı, İ, ö, ş, ü/);
   assert.match(setup.systemInstruction.parts[0].text, /robotik, aşırı resmî/);
+  assert.match(setup.systemInstruction.parts[0].text, /1-3 cümle ve yaklaşık 20-60 kelime/);
+  assert.match(setup.systemInstruction.parts[0].text, /80 kelimeyi veya yaklaşık 40 saniyeyi aşan kesintisiz konuşmadan kaçın/);
+  assert.match(setup.systemInstruction.parts[0].text, /sessizliği gereksiz dolgu sözleriyle doldurma/);
+  assert.match(setup.systemInstruction.parts[0].text, /anlamlı kısa bölümlere ayır/);
   assert.match(setup.systemInstruction.parts[0].text, /Baba sözünü kestiğinde hemen konuşmayı bırakıp dinle/);
   assert.equal(liveTokenRequests[0].payload.authToken, undefined);
   assert.equal(liveTokenRequests[0].payload.liveConnectConstraints, undefined);
