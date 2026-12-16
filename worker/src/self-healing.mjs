@@ -17,6 +17,28 @@ const SECRET_PATTERNS = [
   /\b[A-Z0-9_]*(?:SECRET|TOKEN|API_KEY|PASSWORD|PASSWD|PRIVATE_KEY|ACCESS_KEY|DATABASE_URL|SERVICE_ROLE_KEY)\b\s*[:=]\s*[^\s,;]+/gi
 ];
 
+export function classifyRuntimeError(value) {
+  const error = value && typeof value === "object" ? value : { message: value };
+  const name = String(error.name || "").toLowerCase();
+  const message = String(error.message || value || "").toLowerCase();
+  const code = String(error.code || "").toLowerCase();
+  const input = name + " " + message + " " + code;
+  const rules = [
+    { category: "database", severity: "high", retryable: true, pattern: /database|sqlite|d1|postgres|sql|constraint|transaction|prepared statement|no such table|foreign key/ },
+    { category: "storage", severity: "high", retryable: true, pattern: /r2|s3|bucket|object storage|storage|upload|download|putobject|getobject/ },
+    { category: "network", severity: "medium", retryable: true, pattern: /fetch failed|network|econnreset|econnrefused|enotfound|socket|connection reset|connection refused|dns/ },
+    { category: "timeout", severity: "medium", retryable: true, pattern: /timeout|timed out|aborterror|aborted|deadline exceeded/ },
+    { category: "authentication", severity: "high", retryable: false, pattern: /unauthorized|forbidden|invalid token|invalid credentials|authentication|authorization|401|403/ },
+    { category: "quota", severity: "medium", retryable: false, pattern: /quota|rate limit|too many requests|resource exhausted|429/ },
+    { category: "validation", severity: "low", retryable: false, pattern: /validation|invalid input|malformed|syntaxerror|json parse|unexpected token/ },
+    { category: "provider", severity: "medium", retryable: true, pattern: /gemini|openai|anthropic|provider|upstream|502|503|504/ }
+  ];
+  const matched = rules.find(rule => rule.pattern.test(input));
+  return matched
+    ? { category: matched.category, severity: matched.severity, retryable: matched.retryable }
+    : { category: "unknown", severity: "medium", retryable: false };
+}
+
 export function sanitizeDiagnosticText(value, maxLength = 3000) {
   let text = String(value ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ");
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, "[REDACTED]");
@@ -248,6 +270,7 @@ function safeIncident(row) {
     source: row.source,
     route: row.route,
     message: row.message,
+    classification: classifyRuntimeError(row.message),
     stack: row.stack,
     status: row.status,
     createdAt: Number(row.created_at) || null,
@@ -378,6 +401,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         source: incident.source,
         route: incident.route,
         message: sanitizeDiagnosticText(incident.message, 1000),
+        classification: classifyRuntimeError(incident.message),
         stack: sanitizeDiagnosticText(incident.stack, 2500)
       };
       const prompt = [

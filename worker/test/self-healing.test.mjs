@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature, classifyRuntimeError } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -540,4 +540,43 @@ test("self-healing diagnosis uses an atomic expiring lease to prevent concurrent
   assert.ok(route.includes("lease_until < ?"));
   assert.ok(route.includes("WHERE incident_id = ? AND claim_token = ? AND status = 'running'"));
   assert.ok(worker.includes("DELETE FROM mina_self_healing_diagnosis_claims WHERE incident_id IN"));
+});
+
+
+test("runtime error classifier identifies infrastructure and request failure classes", () => {
+  assert.deepEqual(classifyRuntimeError(new Error("D1 database transaction failed")), {
+    category: "database", severity: "high", retryable: true
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("R2 object storage upload failed")), {
+    category: "storage", severity: "high", retryable: true
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("fetch failed: ECONNRESET")), {
+    category: "network", severity: "medium", retryable: true
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("Request timed out")), {
+    category: "timeout", severity: "medium", retryable: true
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("Invalid credentials: 401")), {
+    category: "authentication", severity: "high", retryable: false
+  });
+  assert.deepEqual(classifyRuntimeError(new Error("429 too many requests")), {
+    category: "quota", severity: "medium", retryable: false
+  });
+});
+
+test("runtime error classifier safely marks unknown errors without guessing a category", () => {
+  assert.deepEqual(classifyRuntimeError(new Error("Something unusual happened")), {
+    category: "unknown", severity: "medium", retryable: false
+  });
+  assert.deepEqual(classifyRuntimeError(""), {
+    category: "unknown", severity: "medium", retryable: false
+  });
+});
+
+test("incident serialization includes a deterministic classification without changing database schema", async () => {
+  const fs = await import("node:fs");
+  const source = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(source, /classification:\s*classifyRuntimeError\(row\.message\)/);
+  assert.match(source, /classification:\s*classifyRuntimeError\(incident\.message\)/);
+  assert.doesNotMatch(source, /ALTER TABLE mina_self_healing_incidents/);
 });
