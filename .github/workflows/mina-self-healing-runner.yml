@@ -13,7 +13,7 @@ jobs:
   validate-and-test:
     if: github.repository == 'teknomail2025/mina-ai-platform' && github.ref == 'refs/heads/main'
     name: Validate patch in isolated runner
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -65,7 +65,7 @@ jobs:
     if: github.repository == 'teknomail2025/mina-ai-platform' && github.ref == 'refs/heads/main'
     name: Create review-only repair PR
     needs: validate-and-test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
