@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createTotpCode,generateRecoveryCodes,generateTotpSecret,hashRecoveryCode,verifyTotp} from "../src/admin-mfa.mjs";
+const SECRET="GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+test("RFC 6238 SHA-1 vector",async()=>assert.equal(await createTotpCode(SECRET,1),"287082"));
+test("creates 160-bit Base32 secret",()=>assert.match(generateTotpSecret(),/^[A-Z2-7]{32}$/));
+test("accepts valid TOTP and returns step",async()=>assert.deepEqual(await verifyTotp(SECRET,"287082",{now:59000}),{valid:true,matchedStep:1}));
+test("rejects replayed time step",async()=>assert.equal((await verifyTotp(SECRET,"287082",{now:59000,lastAcceptedStep:1})).valid,false));
+test("rejects malformed codes and broad clock windows",async()=>{assert.equal((await verifyTotp(SECRET,"12AB56",{now:59000})).valid,false);assert.equal((await verifyTotp(SECRET,"287082",{now:59000,window:2})).valid,false);});
+test("recovery codes are random-shaped and hashable",async()=>{const codes=generateRecoveryCodes();assert.equal(codes.length,10);assert.equal(new Set(codes).size,10);assert.ok(codes.every(x=>/^[A-F0-9]{16}$/.test(x)));assert.match(await hashRecoveryCode(codes[0]),/^[a-f0-9]{64}$/);await assert.rejects(()=>hashRecoveryCode("invalid"));});
+test("recovery-code count is bounded",()=>assert.throws(()=>generateRecoveryCodes(globalThis.crypto,100)));
