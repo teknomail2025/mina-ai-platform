@@ -140,18 +140,24 @@ The following routes were observed in the audited Worker router. Authentication 
 | DELETE | `/api/auth/sessions/{sessionId}` | Revoke a session |
 | GET | `/api/health` | Service health/configuration status |
 | POST | `/api/tasks/plan` | Propose a task plan |
-| POST | `/api/tasks` | Create task |\n| GET | `/api/tasks` | List tasks |
+| POST | `/api/tasks` | Create task |
+| GET | `/api/tasks` | List tasks |
 | GET | `/api/tasks/{taskId}` | Read task |
 | POST | `/api/tasks/{taskId}/reopen` | Reopen eligible task |
 | POST | `/api/tasks/{taskId}/advance` | Advance task |
 | POST | `/api/tasks/{taskId}/run` | Run eligible task |
 | PUT | `/api/tasks/{taskId}/checkpoint` | Update task checkpoint |
-| POST | `/api/files` | Upload temporary file |\n| GET | `/api/files` | List temporary files |
-| GET | `/api/files/{fileId}` | Download temporary file |\n| DELETE | `/api/files/{fileId}` | Delete temporary file |
+| POST | `/api/files` | Upload temporary file |
+| GET | `/api/files` | List temporary files |
+| GET | `/api/files/{fileId}` | Download temporary file |
+| DELETE | `/api/files/{fileId}` | Delete temporary file |
 | GET | `/api/usage` | Read usage quota |
-| GET | `/api/preferences` | Read preferences |\n| PUT | `/api/preferences` | Update preferences |
-| GET | `/api/memory` | Read durable memory |\n| PUT | `/api/memory` | Update durable memory |
-| GET | `/api/workspace` | Read cloud workspace |\n| PUT | `/api/workspace` | Update cloud workspace |
+| GET | `/api/preferences` | Read preferences |
+| PUT | `/api/preferences` | Update preferences |
+| GET | `/api/memory` | Read durable memory |
+| PUT | `/api/memory` | Update durable memory |
+| GET | `/api/workspace` | Read cloud workspace |
+| PUT | `/api/workspace` | Update cloud workspace |
 | POST | `/api/discipline/appeal` | Submit discipline appeal |
 | GET | `/api/admin/discipline` | Read discipline state |
 | POST | `/api/admin/discipline/review` | Review an appeal |
