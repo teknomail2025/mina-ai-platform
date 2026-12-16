@@ -57,13 +57,20 @@ function selectRelevantMemoryNotes(memoryText,messages,maxCharacters=1200){
   const queryRoots=memoryTokenRoots(recentUserText);
   if(queryRoots.size===0)return "";
   const notes=memoryText.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const noteRoots=notes.map(note=>memoryTokenRoots(note));
   const frequency=new Map();
-  for(const note of notes)for(const root of memoryTokenRoots(note))frequency.set(root,(frequency.get(root)||0)+1);
+  for(const roots of noteRoots)for(const root of roots)frequency.set(root,(frequency.get(root)||0)+1);
   const ranked=notes.map((note,index)=>{
-    const noteRoots=memoryTokenRoots(note);let overlap=0;
-    for(const root of noteRoots)if(queryRoots.has(root)&&frequency.get(root)===1)overlap++;
-    return {note,index,overlap};
-  }).filter(item=>item.overlap>0).sort((a,b)=>b.overlap-a.overlap||a.index-b.index);
+    let overlap=0,score=0;
+    for(const root of noteRoots[index]){
+      if(!queryRoots.has(root))continue;
+      overlap++;
+      score+=1/(frequency.get(root)||1);
+    }
+    const coverage=overlap/queryRoots.size;
+    return {note,index,overlap,score:score+coverage};
+  }).filter(item=>item.overlap>0)
+    .sort((a,b)=>b.score-a.score||b.overlap-a.overlap||a.index-b.index);
   const selected=[];let used=0;
   for(const item of ranked){
     const separator=selected.length?1:0;
