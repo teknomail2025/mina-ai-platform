@@ -52,8 +52,10 @@ export async function deleteExpiredR2Objects({ bucket, objects, approval, consum
   const keys = objects.map(item => item?.key);
   if (keys.some(key => !safeObjectKey(key)) || !approval || approval.verified !== true || approval.approved !== true || approval.action !== "delete_r2" || typeof approval.approverId !== "string" || !approval.approverId || approval.approverId === approval.requesterId || !Number.isFinite(approval.expiresAt) || approval.expiresAt <= now || approval.used === true || typeof approval.approvalId !== "string" || !approval.approvalId || JSON.stringify([...keys].sort()) !== JSON.stringify([...(approval.objectKeys || [])].sort())) return { deleted: [], failed: [], reason: "explicit_scoped_approval_required" };
   let consumed = false;
-  try { consumed = await consumeApproval({ approvalId: approval.approvalId, action: "delete_r2", objectKeys: keys }); } catch { consumed = false; }\n  if (consumed !== true) return { deleted: [], failed: [], reason: "approval_consumption_failed" };
-  const deleted = [], failed = [];\n  for (const key of keys) {
+  try { consumed = await consumeApproval({ approvalId: approval.approvalId, action: "delete_r2", objectKeys: keys }); } catch { consumed = false; }
+  if (consumed !== true) return { deleted: [], failed: [], reason: "approval_consumption_failed" };
+  const deleted = [], failed = [];
+  for (const key of keys) {
     try { await bucket.delete(key); const remaining = await bucket.head(key); if (remaining === null) deleted.push(key); else failed.push({ key, reason: "object_still_exists_after_delete" }); }
     catch { failed.push({ key, reason: "delete_or_verification_failed" }); }
   }
