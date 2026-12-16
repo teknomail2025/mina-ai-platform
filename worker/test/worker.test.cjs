@@ -8,6 +8,7 @@ const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.j
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
+  .replace('import { buildTurkishVoiceInstructions } from "./turkish-voice-profile.mjs";', 'const buildTurkishVoiceInstructions = () => "Türkiye Türkçesi; sıcak, doğal, sakin ve güvenli konuşma profili.";')
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");
 
 const env = {
