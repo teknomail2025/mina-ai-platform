@@ -332,7 +332,7 @@ function createWorker(fetchOverride) {
       return [];
     }
   };
-  const worker = new Function("minaTraining", "fetch", workerSource)(training, mockFetch);
+  const worker = new Function("minaTraining", "fetch", "observabilityForTests", workerSource)(training, mockFetch, observabilityForTests);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
