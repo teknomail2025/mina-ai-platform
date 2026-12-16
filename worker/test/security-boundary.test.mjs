@@ -57,7 +57,7 @@ test("Worker applies origin and JSON content-type checks before routing", () => 
   const boundary = workerSource.slice(fetchStart, firstRoute);
   assert.match(boundary, /isAllowedRequestOrigin/);
   assert.match(boundary, /isJsonContentType/);
-  assert.match(boundary, /status:originAllowed\?204:403/);
+  assert.ok(boundary.includes("status:originAllowed?204:403"));
 });
 
 test("all non-public API routes are behind the admin session check", () => {
