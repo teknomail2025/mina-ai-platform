@@ -7,9 +7,20 @@ const workerDir = path.resolve(__dirname, "..");
 const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.json"), "utf8"));
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
+  .replace(/^import \{ isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders \} from "\.\/security-boundary\.mjs";\s*/, "")
+  .replace(/^import \{ verifyTotp \} from "\.\/admin-mfa\.mjs";\s*/, "")
+  .replace(/^import \{ recordAdminSecurityEvent \} from "\.\/admin-security-monitor\.mjs";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace('import { buildTurkishVoiceInstructions } from "./turkish-voice-profile.mjs";', 'const buildTurkishVoiceInstructions = () => "Türkiye Türkçesi; sıcak, doğal, sakin ve güvenli konuşma profili.";')
-  .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");
+  .replace("export default {", `
+    const isAllowedRequestOrigin = (origin, env) => !origin || String(env.ALLOWED_ORIGINS || "").split(",").map(v => v.trim()).includes(origin) && (!(origin === "http://localhost:8000" || origin === "http://127.0.0.1:8000") || (env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview") && env.ALLOW_LOCAL_ORIGINS === "true");
+    const isJsonContentType = value => typeof value === "string" && (value.split(";", 1)[0].trim().toLowerCase() === "application/json" || /^application\\/[a-z0-9!#  .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");^_.+-]+\\+json$/.test(value.split(";", 1)[0].trim().toLowerCase()));
+    const isAdminSessionPrincipal = (payload, admin) => !!payload && payload.sub === admin && (payload.role === undefined || payload.role === "admin");
+    const isTextFilePayload = bytes => bytes instanceof Uint8Array && bytes.length > 0 && !bytes.includes(0) && (() => { try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; } })();
+    const apiSecurityHeaders = () => ({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });
+    const verifyTotp = async () => ({ valid: false, matchedStep: null });
+    const recordAdminSecurityEvent = async () => ({ id: "test-event", severity: "info" });
+    const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {`);
 
 const env = {
   ALLOWED_ORIGINS: "https://teknomail2025.github.io",
