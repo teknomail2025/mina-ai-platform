@@ -3402,7 +3402,7 @@ test("conversation context keeps relevant recent user and assistant turns within
     { role: "assistant", content: "Bunu dikkate alacağım." },
     { role: "user", content: "Şimdi önceki tercihim doğrultusunda cevap ver." }
   ];
-  const selected = select(messages);
+  const selected = select(messages, { maxMessages: 3 });
   assert.deepEqual(selected.map(message => message.role), ["user", "assistant", "user"]);
   assert.match(selected[0].content, /kısa ve doğrudan/);
   assert.match(selected.at(-1).content, /önceki tercihim/);
