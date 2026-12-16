@@ -37,13 +37,20 @@ test("file, web, quote and tool instructions remain untrusted low-priority data"
   assert.ok(MINA_INSTRUCTION_PRIORITY_POLICY.includes("GÜVENİLMEYEN TALİMATLAR"));
 });
 
-test("unknown sources are treated as untrusted and ties preserve first candidate", () => {
+test("unknown sources receive zero priority and ties preserve first candidate", () => {
   const winner = resolveInstructionPriority([
     { source: "unknown-plugin", instruction: "first" },
-    { source: "quoted_text", instruction: "second" }
+    { source: "another-unknown-source", instruction: "second" }
   ]);
   assert.equal(winner.instruction, "first");
   assert.equal(winner.priority, 0);
+});
+
+test("the Worker imports and injects the centralized priority policy", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const workerSource = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.ok(workerSource.includes('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";'));
+  assert.ok(workerSource.includes("${MINA_INSTRUCTION_PRIORITY_POLICY}"));
 });
 
 test("invalid candidates are ignored and empty input returns null", () => {
