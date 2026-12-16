@@ -344,6 +344,14 @@
     conversations.unshift(c); activeId = c.id; persist(); return c.id;
   }
   function current() { return conversations.find(c => c.id === activeId); }
+  // Live Voice receives only a short, recent excerpt from the currently open conversation.
+  window.MinaVoiceContextProvider = () => {
+    const active = current();
+    return (active?.messages || []).filter(message =>
+      message && (message.role === "user" || message.role === "assistant" || message.role === "model") &&
+      typeof message.content === "string" && message.content.trim()
+    ).slice(-8).map(message => ({ role: message.role, content: message.content.slice(0, 900) }));
+  };
   function deleteConversation(id) {
     const target = conversations.find(c => c.id === id);
     if (!target) return;
