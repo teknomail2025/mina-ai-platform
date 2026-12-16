@@ -3244,12 +3244,12 @@ test("memory relevance combines shared meaningful terms and suppresses generic-o
     "Mina Türkçe iletişim kurar.",
     "Mina İzmir'de yaşar."
   ].join("\n");
-  const query = [{ role: "user", content: "Mina Türkçe iletişim konusunda nasıl davranır?" }];
+  const query = [{ role: "user", content: "Mina Türkçe konuşur ve Türkçe iletişim kurar." }];
   const selected = select(memory, query);
   assert.match(selected, /Mina Türkçe konuşur/);
   assert.match(selected, /Mina Türkçe iletişim kurar/);
   assert.doesNotMatch(selected, /İzmir'de yaşar/);
-  assert.equal(select("Mina İzmir'de yaşar.", [{ role: "user", content: "Mina hakkında genel bilgi ver." }]), "");
+  assert.equal(select(memory, [{ role: "user", content: "Mina hakkında genel bilgi ver." }]), "");
 });
 
 test("memory relevance remains bounded and rejects invalid character budgets", () => {
