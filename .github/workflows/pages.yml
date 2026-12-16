@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   validate-and-deploy:
@@ -21,9 +21,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Validate JavaScript syntax
@@ -43,8 +43,8 @@ jobs:
       - name: Worker runtime smoke test (startup, auth, shutdown)
         run: |
           cd worker
-          npx --yes wrangler@4 d1 migrations apply mina-ai-db --local --config wrangler.production.toml
-          npx --yes wrangler@4 dev --config wrangler.production.toml --local --ip 127.0.0.1 --port 8786 \
+          npx --yes wrangler@4.167.0 d1 migrations apply mina-ai-db --local --config wrangler.production.toml
+          npx --yes wrangler@4.167.0 dev --config wrangler.production.toml --local --ip 127.0.0.1 --port 8786 \
             --var ADMIN_USERNAME:Argion \
             --var ADMIN_PASSWORD:ci-test-password-at-least-12 \
             --var SESSION_SECRET:ci-session-secret-at-least-32-characters-long \
@@ -110,8 +110,8 @@ jobs:
         timeout-minutes: 5
         run: |
           cd worker
-          npx --yes wrangler@4 d1 migrations apply mina-ai-db --local --config wrangler.production.toml
-          setsid npx --yes wrangler@4 dev --config wrangler.production.toml --local --ip 127.0.0.1 --port 8787 \
+          npx --yes wrangler@4.167.0 d1 migrations apply mina-ai-db --local --config wrangler.production.toml
+          setsid npx --yes wrangler@4.167.0 dev --config wrangler.production.toml --local --ip 127.0.0.1 --port 8787 \
             --var ADMIN_USERNAME:Argion \
             --var ADMIN_PASSWORD:ci-test-password-at-least-12 \
             --var SESSION_SECRET:ci-session-secret-at-least-32-characters-long \
@@ -163,11 +163,11 @@ jobs:
           test -s worker/migrations/0001_auth_and_user_data.sql
           test -s worker/migrations/0002_mina_admin_memory.sql
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Upload site artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: .
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
