@@ -96,3 +96,37 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## Otomatik üretim yedekleri
+
+`.github/workflows/backup-production.yml` günlük UTC 03:17 zamanlamasıyla ve elle başlatmayla çalışacak şekilde hazırlanmıştır. İş akışı:
+
+- Üretim D1 veritabanını Wrangler ile dışa aktarır. Mina'nın kalıcı hafızası ve yönetici kayıtları D1 içindedir; bu nedenle D1 dışa aktarımına dahildir.
+- Üretim R2 `mina-temporary-files` bucket'ındaki nesneleri yedek çalışma alanına kopyalar.
+- D1 SQL dökümünü ve R2 dosyalarını SHA-256 manifestiyle paketler.
+- Paketi `age` ile istemci tarafında şifreler ve yalnızca ayrı S3 uyumlu yedek hedefine yükler. Şifrelenmemiş geçici dosyalar iş sonunda silinir.
+- Yedek hedefi için önceden oluşturulmuş ayrı bucket/hesap ve sağlayıcı tarafında sürümleme veya en az 90 günlük yaşam döngüsü saklama kuralı yapılandırılmalıdır. İş akışı uzaktaki eski yedekleri otomatik silmez.
+- D1 dışa aktarımı sırasında veritabanı istekleri geçici olarak bloklanabilir; ilk etkinleştirmeden önce staging/prova ortamında süre ölçülmeli ve günlük düşük trafik saatine göre zamanlama seçilmelidir.
+
+### Gerekli GitHub Actions secrets
+
+`CLOUDFLARE_API_TOKEN` (D1 read/export yetkisi), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_BUCKET` ve `AGE_RECIPIENT`.
+
+Cloudflare R2 anahtarı yalnızca üretim bucket'ını listeleme/okuma yetkisine sahip olmalı; yedek hedefi kimliği yalnızca ayrılmış yedek bucket'ına yazabilmelidir. `AGE_RECIPIENT` açık anahtardır; karşılık gelen özel `age` anahtarı çevrimdışı ve yedek hedefinden ayrı tutulmalıdır. Hiçbir gizli değer Git'e veya sohbet mesajına eklenmez.
+
+### Kapsam sınırı
+
+Sohbet geçmişi, projeler, zamanlayıcılar ve kitaplık mevcut sürümde tarayıcı `localStorage` alanında tutulur; sunucuya gönderilmez ve bu sunucu yedek akışına dahil değildir. Bunlar için uygulama içi dışa aktarma ayrıca saklanmalıdır. İlk başarılı yedek ve geri yükleme provası yapılana kadar bu iş akışı tamamlanmış/üretimde etkin kabul edilmez.
+
+## Yedek geri yükleme provası
+
+`.github/workflows/restore-backup-drill.yml` yalnızca elle başlatılır ve seçilen şifreli yedeği ayrı bir GitHub Actions runner'ında geçici dizine indirir. `AGE_IDENTITY` özel anahtarıyla paketi açar, SHA-256 manifestini doğrular ve D1 SQL dökümünü yalnızca geçici yerel SQLite veritabanına yükleyerek `PRAGMA integrity_check` çalıştırır. R2 nesneleri geçici dizinde tutulur ve dosya sayısı raporlanır.
+
+Bu prova Cloudflare üretim D1/R2 kaynaklarına hiçbir yazma/geri yükleme isteği göndermez; dolayısıyla tam bir canlı hizmet geri dönüş provası değildir. Gerçek Cloudflare D1/R2 geri yüklemesi için ayrı, boş ve izole staging kaynakları, açıkça sınırlandırılmış kimlik bilgileri ve ayrı bir onaylı çalışma gerekir.
+
+### Gerekli ek secret
+
+`AGE_IDENTITY`: yedeği açan özel age anahtarı. Bu anahtar GitHub Actions secret olarak saklanmalı, yedek deposunda tutulmamalı ve çevrimdışı güvenli bir kopyası bulunmalıdır. Prova için `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` ve `BACKUP_S3_BUCKET` secrets'ları da gerekir.
+
+İş akışı elle başlatılırken `archive_name` alanına tam yedek dosya adı girilir. İlk başarılı üretim yedeği alınmadan prova başarılı sayılamaz.
+
