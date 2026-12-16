@@ -96,3 +96,7 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## VPS cutover ve rollback tatbikatı
+
+Cloudflare Worker/D1/R2 sisteminden VPS/Node.js/PostgreSQL/S3'e geçişin GO/NO-GO kapıları, son senkronizasyonu ve veri kaybını önleyen geri dönüş adımları için [VPS cutover ve rollback tatbikatı belgesini](docs/VPS_CUTOVER_ROLLBACK_DRILL.md) izleyin. Bu plan gerçek cutover veya rollback testi yapıldığı anlamına gelmez.
