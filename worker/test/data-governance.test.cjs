@@ -33,12 +33,12 @@ test("Mina data lifecycle controls: roadmap 61–69", async (t) => {
     assert.deepEqual(plan.expired.map(item => item.key), ["folder/old-file"]);
     const store = new Map([["folder/old-file", true]]);
     const bucket = { async delete(key) { store.delete(key); }, async head(key) { return store.has(key) ? { key } : null; } };
-    assert.equal((await g.deleteExpiredR2Objects({ bucket, objects: plan.expired })).reason, "explicit_scoped_approval_required");
+    assert.equal((await g.deleteExpiredR2Objects({ bucket, objects: plan.expired, consumeApproval: async () => true })).reason, "explicit_scoped_approval_required");
     const approval = { verified: true, approved: true, action: "delete_r2", approverId: "admin-b", requesterId: "admin-a", approvalId: "approval-1", expiresAt: 20000, used: false, objectKeys: ["folder/old-file"] };
-    const result = await g.deleteExpiredR2Objects({ bucket, objects: plan.expired, approval, now: 10000 });
+    const result = await g.deleteExpiredR2Objects({ bucket, objects: plan.expired, approval, consumeApproval: async () => true, now: 10000 });
     assert.deepEqual(result.deleted, ["folder/old-file"]);
     assert.equal(result.verified, true);
-    assert.equal((await g.deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { ...approval, expiresAt: undefined }, now: 10000 })).reason, "explicit_scoped_approval_required");
+    assert.equal((await g.deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { ...approval, expiresAt: undefined }, consumeApproval: async () => true, now: 10000 })).reason, "explicit_scoped_approval_required");
   });
 
   await t.test("65: export is owner-scoped and redacts secret-like fields", () => {
@@ -60,7 +60,7 @@ test("Mina data lifecycle controls: roadmap 61–69", async (t) => {
   });
 
   await t.test("66: deletion completes only after every resource is verified absent", async () => {
-    const result = await g.executeVerifiedDeletion({ plan: { valid: true, ownerId: "owner-001", resourceIds: ["task-1", "task-2"] }, deleteResource: async () => {}, verifyDeleted: async ({ id }) => id === "task-1" });
+    const result = await g.executeVerifiedDeletion({ plan: { valid: true, ownerId: "owner-001", resourceIds: ["task-1", "task-2"] }, deleteResource: async () => {}, verifyDeleted: async ({ id }) => id === "task-1", consumeApproval: async () => true });
     assert.equal(result.complete, false);
     assert.deepEqual(result.deleted, ["task-1"]);
   });
