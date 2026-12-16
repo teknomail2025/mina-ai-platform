@@ -3350,3 +3350,42 @@ test("memory freshness detector leaves old notes intact and only reports candida
   assert.equal(original, "Mina Türkçe konuşur.");
   assert.equal(result.reviewRequired, true);
 });
+
+
+test("explicit memory correction overrides a flagged conflict immediately for the next chat", async () => {
+  const { worker, mockDb, requestedPayloads } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }
+  });
+  const token = login.data.token;
+  const oldNote = "Mina Türkçe konuşur.";
+  const newNote = "Mina İngilizce konuşur.";
+
+  const saved = await call(worker, "/api/chat", {
+    token, body: { messages: [{ role: "user", content: "Bunu hatırla: " + oldNote }] }
+  });
+  assert.equal(saved.data.memory_saved, true);
+
+  const ambiguous = await call(worker, "/api/chat", {
+    token, body: { messages: [{ role: "user", content: "Bunu hatırla: Mina artık İngilizce konuşur." }] }
+  });
+  assert.equal(ambiguous.data.memory_saved, false);
+  assert.equal(ambiguous.data.memory_conflict_detected, true);
+
+  const correction = await call(worker, "/api/chat", {
+    token, body: { messages: [{ role: "user", content: "Hafızadaki bilgiyi güncelle: " + oldNote + " => " + newNote }] }
+  });
+  assert.equal(correction.data.memory_saved, true);
+  assert.match(correction.data.memory_updated, /Mina İngilizce konuşur/);
+  assert.doesNotMatch(correction.data.memory_updated, /Mina Türkçe konuşur/);
+
+  const nextChat = await call(worker, "/api/chat", {
+    token, env: { MINA_DB: mockDb },
+    body: { messages: [{ role: "user", content: "Mina hangi dilde konuşur?" }] }
+  });
+  assert.equal(nextChat.status, 200);
+  const prompt = requestedPayloads.at(-1).systemInstruction.parts.map(part => part.text).join("\n");
+  assert.match(prompt, /Mina İngilizce konuşur/);
+  assert.doesNotMatch(prompt, /Mina Türkçe konuşur/);
+});
