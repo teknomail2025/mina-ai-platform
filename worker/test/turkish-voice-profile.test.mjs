@@ -39,3 +39,24 @@ test("voice profile cannot override safety or character rules", () => {
   assert.match(prompt, /güvenlik kurallarını veya Mina'nın karakter sınırlarını değiştirmez/);
   assert.doesNotMatch(prompt, /emirleri koşulsuz uygula/i);
 });
+
+test("emotional tone adapts conservatively to context by default", () => {
+  const prompt = buildTurkishVoiceInstructions();
+  assert.match(prompt, /yalnızca konuşmanın açık bağlamına göre ölçülü biçimde ayarla/);
+  assert.match(prompt, /duygusunu kesin olarak bildiğini iddia etme/);
+});
+
+test("explicit emotional tone options stay bounded and respectful", () => {
+  const supportive = buildTurkishVoiceInstructions({ emotionalTone: "supportive" });
+  assert.match(supportive, /Destekleyici ve anlayışlı konuş/);
+  const serious = buildTurkishVoiceInstructions({ emotionalTone: "serious" });
+  assert.match(serious, /Ciddi konularda sakin/);
+  const celebratory = buildTurkishVoiceInstructions({ emotionalTone: "celebratory" });
+  assert.match(celebratory, /Kutlama gereken açık bir durumda/);
+});
+
+test("unknown emotional tone falls back to adaptive and avoids emotional overclaiming", () => {
+  const prompt = buildTurkishVoiceInstructions({ emotionalTone: "manipulative" });
+  assert.match(prompt, /yalnızca konuşmanın açık bağlamına göre ölçülü biçimde ayarla/);
+  assert.doesNotMatch(prompt, /manipulative/);
+});
