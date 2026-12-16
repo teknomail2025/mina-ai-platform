@@ -21,7 +21,7 @@ test("window summary detects rate limiting and multi-IP failure bursts",()=>{
  const events=[
   ...Array.from({length:5},(_,i)=>({event_type:"login_failed",ip_hash:String(i).padStart(64,"0"),created_at:950})),
   {event_type:"login_rate_limited",ip_hash:"a".repeat(64),created_at:960},
-  {event_type:"login_failed",ip_hash:"b".repeat(64),created_at:800}
+  {event_type:"login_failed",ip_hash:"b".repeat(64),created_at:600}
  ];
  assert.deepEqual(summarizeAdminSecurityWindow(events,{now:1000,windowSeconds:300}),{
   windowSeconds:300,failedLogins:5,rateLimitedLogins:1,invalidSessions:0,distinctIpCount:6,risk:"high"
