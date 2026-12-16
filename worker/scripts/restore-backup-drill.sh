@@ -16,7 +16,7 @@ if [[ -z "$archive_name" || "$archive_name" != mina-production-*.tar.gz.age || "
   exit 2
 fi
 
-for command_name in rclone age tar sha256sum sqlite3; do
+for command_name in rclone age tar sha256sum sqlite3 python3; do
   command -v "$command_name" >/dev/null
 done
 
@@ -39,14 +39,26 @@ encrypted_archive="$work_dir/$archive_name"
 rclone copyto "mina-backup:$BACKUP_S3_BUCKET/mina-ai/$archive_name" "$encrypted_archive" --checksum
 age --decrypt --identity "$identity_file" --output "$work_dir/backup.tar.gz" "$encrypted_archive"
 
-# Reject unexpected paths before extraction; this archive is untrusted input.
-while IFS= read -r entry; do
-  [[ "$entry" == snapshot/* ]] || { echo "::error::Unexpected archive path: $entry"; exit 1; }
-  [[ "$entry" != /* && "$entry" != *"/../"* && "$entry" != ../* ]] || { echo "::error::Unsafe archive path: $entry"; exit 1; }
-done < <(tar -tzf "$work_dir/backup.tar.gz")
-
+# Validate every tar member before extraction; reject traversal and link/device entries.
 mkdir "$work_dir/extracted"
-tar --no-same-owner --no-same-permissions -xzf "$work_dir/backup.tar.gz" -C "$work_dir/extracted"
+python3 - "$work_dir/backup.tar.gz" "$work_dir/extracted" <<'PY'
+import pathlib
+import sys
+import tarfile
+
+archive_path, destination = sys.argv[1], pathlib.Path(sys.argv[2])
+with tarfile.open(archive_path, "r:gz") as archive:
+    members = archive.getmembers()
+    if not members:
+        raise SystemExit("Backup archive is empty.")
+    for member in members:
+        path = pathlib.PurePosixPath(member.name)
+        if path.is_absolute() or ".." in path.parts or not path.parts or path.parts[0] != "snapshot":
+            raise SystemExit(f"Unsafe archive path: {member.name}")
+        if not (member.isdir() or member.isreg()):
+            raise SystemExit(f"Unsupported archive entry type: {member.name}")
+    archive.extractall(destination, members=members)
+PY
 snapshot_dir="$work_dir/extracted/snapshot"
 [[ -s "$snapshot_dir/production-d1.sql" ]] || { echo "::error::D1 SQL export is missing or empty."; exit 1; }
 [[ -f "$snapshot_dir/SHA256SUMS" ]] || { echo "::error::SHA256 manifest is missing."; exit 1; }
