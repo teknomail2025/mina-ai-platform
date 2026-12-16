@@ -22,7 +22,7 @@ test("71: operation measurement records success and failure duration", async () 
 });
 
 test("72–73: load and concurrent request simulations enforce p95, errors and queue bounds", async () => {
-  const samples = await Promise.all(Array.from({ length: 40 }, async (_, index) => ({ durationMs: index < 38 ? 50 : 200, ok: index !== 39, queueDepth: index % 5 })));
+  const samples = await Promise.all(Array.from({ length: 40 }, async (_, index) => ({ durationMs: index < 37 ? 50 : 200, ok: index !== 39, queueDepth: index % 5 })));
   const report = evaluateLoadTest({ samples, maxP95Ms: 200, maxErrorRate: 0.03, maxQueueDepth: 4 });
   assert.equal(report.valid, true);
   assert.equal(report.passed, true);
