@@ -33,7 +33,7 @@ test("63–64: retention planning selects only expired known classes; deletion i
   const bucket = { async delete(key) { store.delete(key); }, async head(key) { return store.has(key) ? { key } : null; } };
   const denied = await deleteExpiredR2Objects({ bucket, objects: plan.expired, consumeApproval: async () => true });
   assert.equal(denied.reason, "explicit_scoped_approval_required");
-  const result = await deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { verified: true, approved: true, action: "delete_r2", approverId: "admin-b", requesterId: "admin-a", approvalId: "approval-1", expiresAt: 20000, used: false, objectKeys: ["old-file"] }, now: 10000 });
+  const result = await deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { verified: true, approved: true, action: "delete_r2", approverId: "admin-b", requesterId: "admin-a", approvalId: "approval-1", expiresAt: 20000, used: false, objectKeys: ["old-file"] }, consumeApproval: async () => true, now: 10000 });
   assert.deepEqual(result.deleted, ["old-file"]);
   assert.equal(result.verified, true);
 });
