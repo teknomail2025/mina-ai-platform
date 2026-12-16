@@ -1,0 +1,122 @@
+name: Mina self-healing approved rollback
+run-name: Mina rollback ${{ inputs.target_commit_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_commit_sha:
+        description: Exact merged Mina self-healing repair commit to revert
+        required: true
+        type: string
+      reason:
+        description: Short reason for requesting rollback
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate-rollback-target:
+    name: Validate rollback target (read only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      target_sha: ${{ steps.validate.outputs.target_sha }}
+    steps:
+      - name: Checkout trusted main history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate exact repair commit
+        id: validate
+        env:
+          TARGET_SHA: ${{ inputs.target_commit_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Target must be a full lowercase commit SHA." >&2
+            exit 1
+          fi
+          git cat-file -e "${TARGET_SHA}^{commit}"
+          git merge-base --is-ancestor "$TARGET_SHA" origin/main || {
+            echo "Target is not part of current main history." >&2
+            exit 1
+          }
+          read -r -a PARENTS <<< "$(git rev-list --parents -n 1 "$TARGET_SHA")"
+          if [[ "${#PARENTS[@]}" -ne 2 ]]; then
+            echo "Only a single-parent repair commit can be rolled back." >&2
+            exit 1
+          fi
+          AUTHOR_EMAIL="$(git show -s --format=%ae "$TARGET_SHA")"
+          SUBJECT="$(git show -s --format=%s "$TARGET_SHA")"
+          if [[ "$AUTHOR_EMAIL" != "mina-self-healing[bot]@users.noreply.github.com"             || "$SUBJECT" != "Mina self-healing: validated repair "* ]]; then
+            echo "Target is not a recognized Mina self-healing repair commit." >&2
+            exit 1
+          fi
+          ALLOWED=$'worker/src/index.js\napp.js\nauth.js\nvoice.js\ni18n.js'
+          while IFS= read -r path; do
+            [[ -n "$path" ]] || continue
+            if ! grep -Fxq -- "$path" <<< "$ALLOWED"; then
+              echo "Target changes a path outside the repair allowlist: $path" >&2
+              exit 1
+            fi
+          done < <(git diff-tree --no-commit-id --name-only -r "$TARGET_SHA")
+          if git log origin/main --format=%B | grep -Fq "Mina rollback of $TARGET_SHA"; then
+            echo "A rollback for this commit already exists in main." >&2
+            exit 1
+          fi
+          echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+
+  create-review-rollback-pr:
+    name: Create review-only revert pull request
+    needs: validate-rollback-target
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout current main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Revalidate and create revert commit
+        env:
+          TARGET_SHA: ${{ needs.validate-rollback-target.outputs.target_sha }}
+          REASON: ${{ inputs.reason }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$TARGET_SHA" origin/main
+          BRANCH="mina/self-healing-rollback-${TARGET_SHA:0:12}"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "Rollback branch already exists; inspect it instead of overwriting." >&2
+            exit 1
+          fi
+          git config user.name "mina-self-healing[bot]"
+          git config user.email "mina-self-healing[bot]@users.noreply.github.com"
+          git revert --no-edit "$TARGET_SHA"
+          git commit --amend -m "Mina rollback of $TARGET_SHA" -m "Reason: ${REASON:0:500}"
+          git switch -c "$BRANCH"
+          git push origin "$BRANCH"
+          cat > "$RUNNER_TEMP/rollback-pr.md" <<'BODY'
+          ## Mina self-healing rollback proposal
+
+          This pull request reverts one exact, previously merged Mina self-healing repair commit.
+
+          - The target commit was checked against current main history.
+          - Only single-parent commits authored by the Mina self-healing bot are eligible.
+          - The target change must be limited to the existing repair path allowlist.
+          - This workflow creates a review pull request only.
+
+          **No merge, production deployment, database rollback, or storage rollback was performed.**
+          Review the complete revert diff and run the normal test suite before merging.
+          BODY
+          gh pr create --base main --head "$BRANCH"             --title "Mina self-healing: rollback ${TARGET_SHA:0:12}"             --body-file "$RUNNER_TEMP/rollback-pr.md"
