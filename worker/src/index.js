@@ -246,7 +246,7 @@ function corsHeaders(request, env) {
   const isNonProductionEnvironment = env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview";
   const allowLocalOrigins = isNonProductionEnvironment && env.ALLOW_LOCAL_ORIGINS === "true";
   const allowed = configured.includes(origin) && (!isLocalOrigin || allowLocalOrigins);
-  return {"Access-Control-Allow-Origin":allowed ? origin : (configured[0] || "null"),"Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization","Access-Control-Max-Age":"86400","Vary":"Origin"};
+  return {"Access-Control-Allow-Origin":allowed ? origin : (configured[0] || "null"),"Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-Request-ID","Access-Control-Expose-Headers":"X-Mina-Request-ID","Access-Control-Max-Age":"86400","Vary":"Origin"};
 }
 function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...cors}});}
 async function readJsonLimited(request,maxBytes){
@@ -1450,7 +1450,7 @@ export default {
     };
     console.log(JSON.stringify(correlation.event("request_completed", { durationMs: Date.now() - requestStartedAt, status: 200, provider })));
     return json({choices:[{message:{role:"assistant",content:answer}}],provider:provider==="gemini"?"Google Gemini":provider==="openai"?"OpenAI":"Anthropic Claude",model:resolvedModel,requested_model:requestedModel,fallback_used:provider==="gemini"&&model!==requestedModel,task:body.image?"vision":routing.task,selection_reason:body.image?"Görsel anlama":routing.reason,generation,sources},200,cors);
-  }catch(e){await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day,usageReservation.reservationId);return json({error:"Yapay zekâ servisine şu anda bağlanılamıyor. Lütfen daha sonra tekrar dene."},502,cors);}
+  }catch(e){console.log(JSON.stringify(correlation.event("provider_request_failed", { durationMs: Date.now() - requestStartedAt, status: 502, errorName: e?.name || "Error" })));await refundDailyUsage(env.MINA_DB,usageUserId,usageType,usageReservation.day,usageReservation.reservationId);return json({error:"Yapay zekâ servisine şu anda bağlanılamıyor. Lütfen daha sonra tekrar dene."},502,cors);}
   } catch(error) {
    console.log(JSON.stringify(correlation.event("request_failed", { durationMs: Date.now() - requestStartedAt, status: 500, errorName: error?.name || "Error" })));
    await recordSelfHealingIncident(env,url.pathname,error);
