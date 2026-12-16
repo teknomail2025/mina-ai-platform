@@ -8,14 +8,14 @@ export async function hashAdminClientIp(ip, cryptoImpl = globalThis.crypto) {
 
 export async function ensureAdminSecurityEventSchema(db) {
   if (!db) throw new Error("Admin security database unavailable");
-  await db.prepare(\`CREATE TABLE IF NOT EXISTS mina_admin_security_events (
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mina_admin_security_events (
     id TEXT PRIMARY KEY,
     ip_hash TEXT NOT NULL,
     event_type TEXT NOT NULL CHECK(event_type IN ('login_failed','login_succeeded','login_rate_limited','invalid_session')),
     severity TEXT NOT NULL CHECK(severity IN ('info','warning','high')),
     details_json TEXT NOT NULL DEFAULT '{}',
     created_at INTEGER NOT NULL
-  )\`).run();
+  )`).run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_admin_security_events_created ON mina_admin_security_events(created_at)").run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_admin_security_events_ip_created ON mina_admin_security_events(ip_hash, created_at)").run();
 }
