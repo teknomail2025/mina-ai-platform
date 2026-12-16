@@ -3250,6 +3250,13 @@ test("memory relevance combines shared meaningful terms and suppresses generic-o
   assert.match(selected, /Mina Türkçe iletişim kurar/);
   assert.doesNotMatch(selected, /İzmir'de yaşar/);
   assert.equal(select(memory, [{ role: "user", content: "Mina hakkında genel bilgi ver." }]), "");
+  const projectMemory = [
+    "Mina değişiklikleri yayımlamadan önce test etmelidir.",
+    "Kullanıcı ileride fiziksel robot gövdesi geliştirmek istiyor."
+  ].join("\n");
+  const projectNotes = select(projectMemory, [{ role: "user", content: "Mina projesinde nelere dikkat edelim?" }]);
+  assert.match(projectNotes, /değişiklikleri yayımlamadan önce test etmelidir/);
+  assert.doesNotMatch(projectNotes, /fiziksel robot gövdesi/);
 });
 
 test("memory relevance remains bounded and rejects invalid character budgets", () => {
