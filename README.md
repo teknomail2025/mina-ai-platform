@@ -96,3 +96,39 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## VPS geçişi: kontrollü taşıma ve geri dönüş planı
+
+Bu bölüm bir hazırlık/runbook belgesidir. VPS kurulumu veya üretim geçişi yapıldığı anlamına gelmez. Mevcut Cloudflare Worker, D1 ve R2 altyapısı VPS sürümü doğrulanana kadar aktif kalır.
+
+### Hedef mimari ve uyumluluk
+
+- VPS uygulaması, mevcut Cloudflare Worker API sözleşmesini koruyan ayrı bir Node.js servis katmanı olarak hazırlanmalıdır. Worker kodu, D1/R2 ve Cron API'lerine bağlı olduğu için doğrudan kopyalanıp VPS üzerinde çalıştırılacağı varsayılmamalıdır.
+- Kalıcı veri için PostgreSQL (D1 karşılığı), S3 uyumlu nesne depolama (R2 karşılığı) ve bağımsız zamanlanmış işler kullanılabilir. Kesin ürün seçimi kurulum öncesi kapasite, maliyet, yedekleme ve erişim testleriyle kararlaştırılır.
+- Frontend/API sözleşmesi, kimlik doğrulama, oturum geçerliliği, kullanım kotaları, dosya erişimi ve bakım görevleri geçiş öncesi uyumluluk testlerinden geçmelidir.
+- API anahtarları, yönetici parolaları ve imza sırları Git'e veya imaja yazılmaz; VPS gizli değişken/secret deposundan sağlanır.
+
+### Kontrollü geçiş sırası
+
+1. VPS işletim sistemi, disk, RAM, ağ, DNS, TLS, güvenlik duvarı ve SSH anahtarlı erişim doğrulanır.
+2. Üretimden ayrı staging ortamı kurulur; Docker imajları sabit sürümlerle oluşturulur.
+3. Uygulama, test verisiyle ayağa kaldırılır. Health, login/session, hafıza okuma-yazma, dosya yükleme/indirme, kota, zamanlanmış görev ve hata senaryoları doğrulanır.
+4. D1 ve R2 için tutarlı dışa aktarma alınır; şema dönüşümü ve dosya kopyalama staging üzerinde prova edilir. Kayıt sayıları, örnek içerikler, dosya boyutları ve mümkünse checksum'lar karşılaştırılır.
+5. Gerçek geçiş penceresinde yazma işlemleri kısa süreli bakım moduna alınır. Son D1 dışa aktarımı ve R2 artımlı/final kopyası alınır; VPS veri deposuna aktarılır ve tutarlılık kontrolleri tekrarlanır.
+6. VPS son smoke testlerini geçtikten sonra DNS/proxy yönlendirmesi kontrollü biçimde VPS'ye çevrilir. Cloudflare Worker, D1 ve R2 hemen silinmez veya kapatılmaz.
+7. Geçiş sonrası hata oranı, gecikme, login, hafıza ve dosya işlemleri yakından izlenir. Önceden belirlenen kabul eşiği aşılırsa geri dönüş başlatılır.
+
+### Geri dönüş (rollback)
+
+- Eski Cloudflare Worker ve eski veri kaynakları geçiş boyunca korunur; geçiş başarılı ve kararlı olduğu doğrulanmadan kaynak temizliği yapılmaz.
+- VPS'ye trafik yönlendirildikten sonra VPS üzerinde yeni yazmalar oluşmuşsa, eski sisteme dönmeden önce bu yazmaların nasıl korunacağı belirlenir. Veri kaybını önlemek için ya yazmalar durdurulup ters yönlü son eşitleme yapılır ya da açıkça onaylanmış bir veri kaybı penceresi uygulanır; sessiz veri kaybı kabul edilmez.
+- Rollback kararı verildiğinde VPS yazmaları durdurulur, son veri durumu kaydedilir, gerekliyse Cloudflare veri kaynaklarına geri eşitlenir ve DNS/proxy eski Worker'a döndürülür.
+- Eski Worker'ın sağlık kontrolü, giriş, hafıza ve dosya işlemleri doğrulanmadan rollback tamamlandı sayılmaz.
+- DNS TTL ve önbellek etkileri nedeniyle yönlendirme dönüşü anlık olmayabilir; iki uç da geçiş süresince güvenli ve çalışır tutulur.
+
+### Geçiş onay kapıları
+
+- Baba'nın açık onayı olmadan üretim DNS'i değiştirilmez, veri kaynağı kesilmez, Cloudflare kaynakları silinmez ve üretim dağıtımı başlatılmaz.
+- Staging testleri, veri tutarlılığı raporu, yedek geri yükleme testi, rollback provası ve izleme kontrolleri tamamlanmadan canlı geçiş yapılmaz.
+- Geçişin tamamlandığı ancak kullanıcı trafiği, veri yazma/okuma ve geri dönüş kabiliyeti doğrulandığında ilan edilir.
+
