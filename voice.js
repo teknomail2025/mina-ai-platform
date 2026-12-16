@@ -118,7 +118,9 @@
     panel.hidden=false;openBtn.disabled=true;intentionalClose=false;pendingInputText="";moderationQueue.length=0;setStatus("Güvenli ses bağlantısı kuruluyor…");
     try{
       if(!navigator.mediaDevices?.getUserMedia||!(window.AudioContext||window.webkitAudioContext)||!window.WebSocket) throw new Error("Bu tarayıcı canlı ses veya mikrofon erişimini desteklemiyor. Güncel Chrome ya da Edge kullan.");
-      const tokenResponse=await fetch(API_BASE+"/api/live-token",{method:"POST"});
+      let conversationContext=[];
+      try{conversationContext=window.MinaVoiceContextProvider?.()||[];}catch{}
+      const tokenResponse=await fetch(API_BASE+"/api/live-token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({conversationContext})});
       const tokenData=await tokenResponse.json().catch(()=>({}));
       if(!tokenResponse.ok||!tokenData.token){
         const detail=tokenData.provider_detail?(" ("+(tokenData.provider_status||"Google")+": "+tokenData.provider_detail+")"):"";
