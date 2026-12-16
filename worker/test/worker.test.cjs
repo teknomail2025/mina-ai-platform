@@ -3235,6 +3235,42 @@ test("memory relevance considers only the latest three user messages", () => {
   ]), "");
 });
 
+test("memory relevance combines shared meaningful terms and suppresses generic-only matches", () => {
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
+  assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
+  const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
+  const memory = [
+    "Mina Türkçe konuşur.",
+    "Mina Türkçe iletişim kurar.",
+    "Mina İzmir'de yaşar."
+  ].join("\n");
+  const query = [{ role: "user", content: "Mina Türkçe konuşur ve Türkçe iletişim kurar." }];
+  const selected = select(memory, query);
+  assert.match(selected, /Mina Türkçe konuşur/);
+  assert.match(selected, /Mina Türkçe iletişim kurar/);
+  assert.doesNotMatch(selected, /İzmir'de yaşar/);
+  assert.equal(select(memory, [{ role: "user", content: "Mina hakkında genel bilgi ver." }]), "");
+  const projectMemory = [
+    "Mina değişiklikleri yayımlamadan önce test etmelidir.",
+    "Kullanıcı ileride fiziksel robot gövdesi geliştirmek istiyor."
+  ].join("\n");
+  const projectNotes = select(projectMemory, [{ role: "user", content: "Mina projesinde nelere dikkat edelim?" }]);
+  assert.match(projectNotes, /değişiklikleri yayımlamadan önce test etmelidir/);
+  assert.doesNotMatch(projectNotes, /fiziksel robot gövdesi/);
+});
+
+test("memory relevance remains bounded and rejects invalid character budgets", () => {
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
+  assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
+  const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
+  const memory = "Mina Türkçe konuşur.\nMina Türkçe iletişim kurar.";
+  const query = [{ role: "user", content: "Mina Türkçe iletişim kurar mı?" }];
+  assert.ok(select(memory, query, 20).length <= 20);
+  assert.equal(select(memory, query, 0), "");
+  assert.equal(select(memory, query, -1), "");
+  assert.equal(select(memory, query, 1.5), "");
+});
+
 test("durable memory character limit includes newline separators exactly", () => {
   const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   assert.ok(helpers, "Worker must define deterministic memory relevance filtering");

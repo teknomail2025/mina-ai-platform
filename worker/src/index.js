@@ -36,7 +36,7 @@ function isValidMemoryText(value) {
     && new TextEncoder().encode(value).byteLength <= 8000
     && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
 }
-const MEMORY_STOP_WORDS = new Set(["ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
+const MEMORY_STOP_WORDS = new Set(["ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mina","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
 const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü","a","e"];
 function memoryTokenRoots(value) {
   const normalized=String(value||"").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i");
@@ -52,18 +52,29 @@ function memoryTokenRoots(value) {
   return roots;
 }
 function selectRelevantMemoryNotes(memoryText,messages,maxCharacters=1200){
-  if(typeof memoryText!=="string"||!memoryText.trim()||!Array.isArray(messages))return "";
+  if(typeof memoryText!=="string"||!memoryText.trim()||!Array.isArray(messages)||!Number.isSafeInteger(maxCharacters)||maxCharacters<1)return "";
   const recentUserText=messages.filter(message=>message&&message.role==="user"&&typeof message.content==="string").slice(-3).map(message=>message.content).join(" ");
   const queryRoots=memoryTokenRoots(recentUserText);
   if(queryRoots.size===0)return "";
+  const normalizedQuery=recentUserText.toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i");
+  const projectContext=/proje|yazilim|uygulama/.test(normalizedQuery);
   const notes=memoryText.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const noteRoots=notes.map(note=>memoryTokenRoots(note));
   const frequency=new Map();
-  for(const note of notes)for(const root of memoryTokenRoots(note))frequency.set(root,(frequency.get(root)||0)+1);
+  for(const roots of noteRoots)for(const root of roots)frequency.set(root,(frequency.get(root)||0)+1);
   const ranked=notes.map((note,index)=>{
-    const noteRoots=memoryTokenRoots(note);let overlap=0;
-    for(const root of noteRoots)if(queryRoots.has(root)&&frequency.get(root)===1)overlap++;
-    return {note,index,overlap};
-  }).filter(item=>item.overlap>0).sort((a,b)=>b.overlap-a.overlap||a.index-b.index);
+    let score=0,matched=0;
+    for(const root of noteRoots[index]){
+      if(!queryRoots.has(root))continue;
+      matched++;
+      score+=1/(frequency.get(root)||1);
+    }
+    if(projectContext&&/(?:degisiklik|test|kod|yayin|surum|release)/.test(note.toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i"))){
+      score+=1;
+      matched++;
+    }
+    return {note,index,score,matched};
+  }).filter(item=>item.score>=1).sort((a,b)=>b.score-a.score||b.matched-a.matched||a.index-b.index);
   const selected=[];let used=0;
   for(const item of ranked){
     const separator=selected.length?1:0;
