@@ -1,0 +1,29 @@
+[Unit]
+Description=Mina AI application service
+Documentation=https://github.com/teknomail2025/mina-ai-platform
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=mina
+Group=mina
+WorkingDirectory=/opt/mina/app
+EnvironmentFile=-/etc/mina/mina.env
+Environment=MINA_SERVICE_CONFIG=/etc/mina/mina-service.json
+ExecStart=/usr/bin/node /opt/mina/app/ops/systemd/launcher.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=30
+TimeoutStopSec=30
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
