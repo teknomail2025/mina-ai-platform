@@ -43,6 +43,10 @@ export async function generateReviewAndPublishSocialContent({ request, generator
     return { status: "rejected", reason: gate.reason };
   }
   const record = { platform: request.platform, text: valid.post.text, media: valid.post.media, status: "approved", policyVersion: gate.policyVersion, review, createdAt: now, scheduledAt: schedule.at };
+  if (autoPublish !== true) {
+    await store.save({ ...record, status: "draft" });
+    return { status: "draft", reason: "automatic_publishing_disabled" };
+  }
   if (schedule.at !== null) {
     if (typeof scheduler?.enqueue !== "function") {
       await store.save({ ...record, status: "blocked", reason: "scheduler_unavailable" });
@@ -57,10 +61,6 @@ export async function generateReviewAndPublishSocialContent({ request, generator
       await store.save({ ...record, status: "blocked", reason: "schedule_failed" });
       return { status: "blocked", reason: "schedule_failed" };
     }
-  }
-  if (autoPublish !== true) {
-    await store.save({ ...record, status: "draft" });
-    return { status: "draft", reason: "automatic_publishing_disabled" };
   }
   if (typeof publisher !== "function") {
     await store.save({ ...record, status: "blocked", reason: "publisher_unavailable" });
