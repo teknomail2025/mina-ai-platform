@@ -21,7 +21,7 @@ function normalizeLabel(value) {
 /** Validates structured provider detections; it does not inspect image pixels. */
 export function normalizeObjectDetections(input, options = {}) {
   if (!Array.isArray(input)) return [];
-  const limit = Number.isInteger(options.limit)
+  const limit = Number.isInteger(options?.limit)
     ? Math.max(0, Math.min(MAX_DETECTIONS, options.limit))
     : MAX_DETECTIONS;
   if (limit === 0) return Object.freeze([]);
