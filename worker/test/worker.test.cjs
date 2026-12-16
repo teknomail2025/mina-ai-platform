@@ -3155,7 +3155,11 @@ test("latest explicit user correction outranks conflicting durable memory contex
   const response = await call(worker, "/api/chat", {
     token,
     env: { MINA_DB: mockDb },
-    body: { messages: [{ role: "user", content: correction }] }
+    body: { messages: [
+      { role: "user", content: "Mina'nın ana dili İngilizcedir." },
+      { role: "assistant", content: "Önceki konuşmada ana dilin İngilizce olarak geçmişti." },
+      { role: "user", content: correction }
+    ] }
   });
   assert.equal(response.status, 200);
   const payload = requestedPayloads.at(-1);
@@ -3165,6 +3169,7 @@ test("latest explicit user correction outranks conflicting durable memory contex
   assert.match(system, /Bu konuşmadaki en son açık kullanıcı beyanı ve düzeltmesi önceliklidir/);
   assert.match(currentRequest, /Mina'nın ana dili Türkçedir/);
   assert.match(currentRequest, /önceki İngilizce bilgisi artık geçerli değil/);
+  assert.match(currentRequest, /Önceki konuşmada ana dilin İngilizce olarak geçmişti/);
 });
 
 test("memory edits and deletions are reflected in the very next provider request", async () => {
