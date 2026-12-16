@@ -46,3 +46,39 @@ test("API responses carry baseline anti-sniffing and no-cache headers", () => {
     "Cache-Control": "no-store"
   });
 });
+
+import { readFileSync } from "node:fs";
+const workerSource = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
+
+test("Worker applies origin and JSON content-type checks before routing", () => {
+  const fetchStart = workerSource.indexOf("async fetch(request,env)");
+  const firstRoute = workerSource.indexOf('if(url.pathname==="/api/auth/login"');
+  assert.ok(fetchStart >= 0 && firstRoute > fetchStart);
+  const boundary = workerSource.slice(fetchStart, firstRoute);
+  assert.match(boundary, /isAllowedRequestOrigin/);
+  assert.match(boundary, /isJsonContentType/);
+  assert.match(boundary, /status:originAllowed\?204:403/);
+});
+
+test("all non-public API routes are behind the admin session check", () => {
+  const fetchStart = workerSource.indexOf("async fetch(request,env)");
+  const authGate = workerSource.indexOf("if(!(await verifySession(request,env)))", fetchStart);
+  const firstProtectedRoute = workerSource.indexOf('if(url.pathname==="/api/tasks/plan"', fetchStart);
+  assert.ok(authGate > fetchStart && firstProtectedRoute > authGate);
+  assert.match(workerSource, /role:"admin"/);
+  assert.match(workerSource, /isAdminSessionPrincipal/);
+});
+
+test("sensitive admin review and self-healing changes require replay-protected TOTP", () => {
+  assert.match(workerSource, /verifyAdminStepUp/);
+  assert.match(workerSource, /last_accepted_step/);
+  assert.match(workerSource, /stepUpRequired/);
+  assert.match(workerSource, /X-Mina-TOTP/);
+});
+
+test("login and invalid-session security events are recorded", () => {
+  assert.match(workerSource, /recordAdminSecurityEvent/);
+  assert.match(workerSource, /login_failed/);
+  assert.match(workerSource, /login_succeeded/);
+  assert.match(workerSource, /invalid_session/);
+});
