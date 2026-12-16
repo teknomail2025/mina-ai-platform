@@ -1,5 +1,5 @@
-import { buildTurkishVoiceInstructions } from "./turkish-voice-profile.mjs";
 import minaTraining from "./training.json";
+import { buildTurkishVoiceInstructions } from "./turkish-voice-profile.mjs";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
