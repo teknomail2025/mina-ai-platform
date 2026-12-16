@@ -669,8 +669,26 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const proposals = rows.map(row => {
         const run = runnerRuns.get(String(row.id).toLowerCase()) || null;
         const jobs = run ? runnerJobs.get(String(run.id)) || null : null;
-        const testStep = jobs?.flatMap(job => job.steps || []).find(step => step.name === "Run regression and self-healing tests") || null;
+        const allSteps = jobs?.flatMap(job => job.steps || []) || [];
+        const testStep = allSteps.find(step => step.name === "Run regression and self-healing tests") || null;
         const testsExecuted = !!testStep && testStep.status === "completed" && ["success", "failure"].includes(testStep.conclusion);
+        const requiredValidationNames = [
+          "Check JavaScript syntax",
+          "Run regression and self-healing tests",
+          "Validate Worker bundle without deployment"
+        ];
+        const validationSteps = requiredValidationNames.map(name => {
+          const step = allSteps.find(item => item.name === name) || null;
+          return {
+            name,
+            status: step?.status || "missing",
+            conclusion: step?.conclusion || null,
+            passed: !!step && step.status === "completed" && step.conclusion === "success"
+          };
+        });
+        const validationExecuted = validationSteps.every(step => step.status === "completed");
+        const validationPassed = validationExecuted && validationSteps.every(step => step.passed)
+          && run?.status === "completed" && run?.conclusion === "success";
         const failedSteps = (jobs || []).flatMap(job => (job.steps || [])
           .filter(step => step.status === "completed" && step.conclusion === "failure")
           .map(step => ({ job: job.name, step: step.name }))).slice(0, 20);
@@ -705,6 +723,9 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
           testsExecuted,
           testsConclusion: testsExecuted ? testStep.conclusion : null,
           testsPassed: testsExecuted ? testStep.conclusion === "success" : null,
+          validationSteps,
+          validationExecuted,
+          validationPassed,
           applied: false
         };
       });

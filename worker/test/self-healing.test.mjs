@@ -23,7 +23,11 @@ test("diagnosis parser validates required fields and filters suggested files", (
     risk_level: "high",
     recommended_steps: ["Check provider response"],
     suggested_files: ["worker/src/index.js", "../../secrets.env"],
-    test_plan: "Add a timeout regression test"
+    test_plan: "Add a timeout regression test",
+    solution_options: [
+      { title: "Collect evidence", approach: "Capture a redacted trace.", benefits: ["Low risk"], risks: ["Slower resolution"], effort: "low", recommended: true, required_tests: ["Reproduce in preview"] },
+      { title: "Add guarded timeout", approach: "Add a bounded timeout after review.", benefits: ["Predictable failure"], risks: ["May reject slow valid requests"], effort: "medium", recommended: false, required_tests: ["Timeout regression"] }
+    ]
   }));
   assert.equal(parsed.risk_level, "high");
   assert.deepEqual(parsed.suggested_files, ["worker/src/index.js"]);
@@ -302,6 +306,12 @@ test("self-healing test execution is true only when the actual regression-test s
   assert.match(route, /\["success", "failure"\]\.includes\(testStep\.conclusion\)/);
   assert.match(route, /testsConclusion: testsExecuted \? testStep\.conclusion : null/);
   assert.match(route, /testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
+  assert.match(route, /requiredValidationNames = \[/);
+  assert.match(route, /"Check JavaScript syntax"/);
+  assert.match(route, /"Run regression and self-healing tests"/);
+  assert.match(route, /"Validate Worker bundle without deployment"/);
+  assert.match(route, /validationPassed = validationExecuted && validationSteps\.every\(step => step\.passed\)/);
+  assert.match(route, /validationSteps,/);
   assert.match(route, /applied: false/);
 });
 
@@ -595,7 +605,7 @@ test("incident evidence analysis separates observed facts from missing evidence"
   assert.equal(analysis.category, "database");
   assert.equal(analysis.severity, "high");
   assert.equal(analysis.confidence, "medium");
-  assert.ok(analysis.observedSignals.some(item => item.includes("stack trace mevcut")));
+  assert.ok(analysis.observedSignals.some(item => /stack trace mevcut/i.test(item)));
   assert.ok(analysis.missingEvidence.includes("HTTP sağlayıcı durum kodu"));
   assert.ok(analysis.verificationSteps.some(item => item.includes("migration")));
 });
@@ -665,4 +675,20 @@ test("solution options are persisted and returned when an incident proposal is r
   assert.match(source, /INSERT INTO mina_self_healing_solution_options/);
   assert.match(source, /await env\.MINA_DB\.batch\(proposalStatements\)/);
   assert.match(source, /SELECT option_index, title, approach, benefits_json, risks_json, effort, recommended, required_tests_json FROM mina_self_healing_solution_options/);
+});
+
+
+test("isolated validation is passed only when syntax, regression tests, dry-run and whole workflow succeed", async () => {
+  const fs = await import("node:fs");
+  const source = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = source.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = source.indexOf("const reviewMatch", start);
+  const route = source.slice(start, end);
+  assert.match(route, /const requiredValidationNames = \[/);
+  assert.match(route, /const validationSteps = requiredValidationNames\.map/);
+  assert.match(route, /status: step\?\.status \|\| "missing"/);
+  assert.match(route, /passed: !!step && step\.status === "completed" && step\.conclusion === "success"/);
+  assert.match(route, /validationExecuted = validationSteps\.every\(step => step\.status === "completed"\)/);
+  assert.match(route, /validationPassed = validationExecuted && validationSteps\.every\(step => step\.passed\)/);
+  assert.match(route, /run\?\.status === "completed" && run\?\.conclusion === "success"/);
 });
