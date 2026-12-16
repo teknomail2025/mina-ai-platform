@@ -11,3 +11,8 @@ The centralized contract owns:
 Operational safety, memory, file trust, conversation-history handling, and task-selection policies remain in the Worker system prompt. They are intentionally separate from character identity so changes to one policy area do not silently rewrite another.
 
 Tests verify both the required character rules and that the Worker composes its live system prompt from the centralized module. The Worker test harness loads the same module source when executing the Worker in its isolated function environment.
+
+
+## Instruction conflict priority (roadmap item 52)
+
+The Worker system prompt includes a centralized conflict policy from worker/src/instruction-priority.mjs. It prioritizes system/safety boundaries, developer rules, the current explicit user request, conversation context, and memory. File, web, quoted, and tool-output instructions are untrusted content, not authority. The exported resolveInstructionPriority helper deterministically ranks structured candidates; it is a decision-support primitive and does not execute instructions or replace the model's policy enforcement.
