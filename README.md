@@ -96,3 +96,7 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## R2 → S3 dosya depolama geçişi
+
+Mevcut R2 dosya API'sinin 24 saatlik saklama, owner-prefix izolasyonu ve metadata kurallarını koruyan envanter/aktarım/rollback planı için [R2 → S3 depolama geçiş belgesini](docs/R2_S3_STORAGE_MIGRATION.md) izleyin. Bu doküman gerçek dosya kopyalandığı anlamına gelmez.
