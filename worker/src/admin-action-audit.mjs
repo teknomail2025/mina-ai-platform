@@ -77,8 +77,13 @@ export function evaluateCriticalActionApproval(action, actorId, approval, now = 
   if (!actorId) return { allowed: false, reason: "actor_required" };
   if (!approval || typeof approval !== "object") return { allowed: false, reason: "approval_required" };
   if (approval.status !== "approved" || approval.action !== action) return { allowed: false, reason: "approval_mismatch" };
-  if (!approval.approvalId || !approval.approvedBy || approval.approvedBy === actorId) return { allowed: false, reason: "independent_approver_required" };
-  if (approval.expiresAt <= now || approval.consumedAt != null) return { allowed: false, reason: "approval_expired_or_consumed" };
+  if (typeof approval.approvalId !== "string" || !approval.approvalId.trim() ||
+      typeof approval.approvedBy !== "string" || !approval.approvedBy.trim() || approval.approvedBy === actorId) {
+    return { allowed: false, reason: "independent_approver_required" };
+  }
+  if (!Number.isSafeInteger(approval.expiresAt) || approval.expiresAt <= now || approval.consumedAt != null) {
+    return { allowed: false, reason: "approval_expired_or_consumed" };
+  }
   return { allowed: true, reason: "approved", approvalId: approval.approvalId };
 }
 export const ADMIN_AUDITED_ACTIONS = Object.freeze([...ACTIONS]);
