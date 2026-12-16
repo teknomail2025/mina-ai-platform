@@ -23,7 +23,11 @@ test("diagnosis parser validates required fields and filters suggested files", (
     risk_level: "high",
     recommended_steps: ["Check provider response"],
     suggested_files: ["worker/src/index.js", "../../secrets.env"],
-    test_plan: "Add a timeout regression test"
+    test_plan: "Add a timeout regression test",
+    solution_options: [
+      { title: "Verify provider", approach: "Collect status metadata.", benefits: ["Low risk"], risks: ["May not reproduce"], effort: "low", recommended: true, required_tests: ["Timeout simulation"] },
+      { title: "Bound timeout", approach: "Add a bounded timeout after review.", benefits: ["Predictable latency"], risks: ["May abort slow requests"], effort: "medium", recommended: false, required_tests: ["Timeout boundary test"] }
+    ]
   }));
   assert.equal(parsed.risk_level, "high");
   assert.deepEqual(parsed.suggested_files, ["worker/src/index.js"]);
@@ -595,7 +599,7 @@ test("incident evidence analysis separates observed facts from missing evidence"
   assert.equal(analysis.category, "database");
   assert.equal(analysis.severity, "high");
   assert.equal(analysis.confidence, "medium");
-  assert.ok(analysis.observedSignals.some(item => item.includes("stack trace mevcut")));
+  assert.ok(analysis.observedSignals.some(item => item.includes("Stack trace mevcut")));
   assert.ok(analysis.missingEvidence.includes("HTTP sağlayıcı durum kodu"));
   assert.ok(analysis.verificationSteps.some(item => item.includes("migration")));
 });
@@ -665,4 +669,33 @@ test("solution options are persisted and returned when an incident proposal is r
   assert.match(source, /INSERT INTO mina_self_healing_solution_options/);
   assert.match(source, /await env\.MINA_DB\.batch\(proposalStatements\)/);
   assert.match(source, /SELECT option_index, title, approach, benefits_json, risks_json, effort, recommended, required_tests_json FROM mina_self_healing_solution_options/);
+});
+
+
+test("isolated self-healing runner keeps untrusted patch tests separate from write permissions", async () => {
+  const fs = await import("node:fs");
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /permissions:\\s*contents: read/);
+  assert.match(workflow, /Validate patch in isolated runner/);
+  assert.match(workflow, /git apply --check/);
+  assert.match(workflow, /node --test worker\\/test/);
+  assert.match(workflow, /wrangler@4\\.167\\.0 deploy --dry-run/);
+  assert.match(workflow, /create-review-pull-request:[\\s\\S]*needs: validate-and-test/);
+  assert.match(workflow, /No merge or deployment was performed/);
+  const validationJob = workflow.slice(workflow.indexOf("validate-and-test:"), workflow.indexOf("create-review-pull-request:"));
+  assert.doesNotMatch(validationJob, /GITHUB_TOKEN|GH_TOKEN|contents: write|pull-requests: write/);
+  assert.match(validationJob, /APPROVAL_SECRET/);
+  assert.match(validationJob, /APPROVAL_SECRET:.*secrets\\.MINA_SELF_HEALING_APPROVAL_SECRET/);
+  assert.doesNotMatch(validationJob.slice(validationJob.indexOf("Run regression and self-healing tests")), /APPROVAL_SECRET|GITHUB_TOKEN|GH_TOKEN/);
+});
+
+test("isolated repair runner rejects test-suite, workflow, migration, and configuration patch targets", async () => {
+  const fs = await import("node:fs");
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
+  const allowlist = workflow.slice(workflow.indexOf("allowed = {"), workflow.indexOf("paths = []"));
+  assert.match(allowlist, /worker\\/src\\/index\\.js/);
+  assert.doesNotMatch(allowlist, /worker\\/test|\\.github\\/workflows|migrations|wrangler\\.toml|package\\.json/);
+  assert.match(workflow, /git merge-base --is-ancestor/);
+  assert.match(workflow, /persist-credentials: false/);
 });
