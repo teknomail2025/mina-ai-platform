@@ -86,8 +86,10 @@ export function createAgentTaskRepository(db) {
 
     async recoverExpired({ now = Date.now(), limit = 50 } = {}) {
       const boundedLimit = Math.min(100, Math.max(1, Number.isInteger(limit) ? limit : 50));
-      const result = await db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN checkpoint_json IS NULL THEN 'blocked' ELSE 'planned' END, lease_token = NULL, lease_until = NULL, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ?, last_error = 'lease_expired_recovered' WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit).run();
-      return { recovered: changes(result) };
+      const audit = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT id, owner_id, 'lease_recovered', '{\"checkpointRequired\":true,\"freshApprovalRequired\":true}', ? FROM mina_agent_work_items WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit);
+      const update = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN checkpoint_json IS NULL THEN 'blocked' ELSE 'planned' END, lease_token = NULL, lease_until = NULL, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ?, last_error = 'lease_expired_recovered' WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit);
+      const results = typeof db.batch === "function" ? await db.batch([audit, update]) : [await update.run()];
+      return { recovered: changes(results[1] || results[0]) };
     },
 
     async recordFailure({ taskId, ownerId, leaseToken, failureCode, expectedVersion, now = Date.now() }) {
