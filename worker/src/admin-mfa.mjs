@@ -30,7 +30,7 @@ export async function createTotpCode(secret,step,{cryptoImpl=globalThis.crypto,d
   return String(binary%(10**digits)).padStart(digits,"0");
 }
 export async function verifyTotp(secret,code,{now=Date.now(),lastAcceptedStep=-1,window=1,periodSeconds=30,cryptoImpl=globalThis.crypto,digits=6}={}){
-  if(!new RegExp("^\\\\d{"+digits+"}$").test(String(code||""))||![6,8].includes(digits)||!Number.isFinite(now)||!Number.isInteger(window)||window<0||window>1||!Number.isInteger(periodSeconds)||periodSeconds<15||periodSeconds>120)return {valid:false,matchedStep:null};
+  if(String(code||"").length!==digits||!/^[0-9]+$/.test(String(code||""))||![6,8].includes(digits)||!Number.isFinite(now)||!Number.isInteger(window)||window<0||window>1||!Number.isInteger(periodSeconds)||periodSeconds<15||periodSeconds>120)return {valid:false,matchedStep:null};
   const current=Math.floor(now/1000/periodSeconds);
   for(let delta=-window;delta<=window;delta++){const step=current+delta;if(step<0||step<=lastAcceptedStep)continue;const expected=await createTotpCode(secret,step,{cryptoImpl,digits});if(constantTimeEqual(new TextEncoder().encode(expected),new TextEncoder().encode(String(code))))return {valid:true,matchedStep:step};}
   return {valid:false,matchedStep:null};
