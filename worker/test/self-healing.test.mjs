@@ -694,8 +694,12 @@ test("isolated repair runner rejects test-suite, workflow, migration, and config
   const fs = await import("node:fs");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
   const allowlist = workflow.slice(workflow.indexOf("allowed = {"), workflow.indexOf("paths = []"));
-  assert.match(allowlist, /worker\\/src\\/index\\.js/);
-  assert.doesNotMatch(allowlist, /worker\\/test|\\.github\\/workflows|migrations|wrangler\\.toml|package\\.json/);
-  assert.match(workflow, /git merge-base --is-ancestor/);
-  assert.match(workflow, /persist-credentials: false/);
+  assert.ok(allowlist.includes("worker/src/index.js"));
+  assert.ok(!allowlist.includes("worker/test"));
+  assert.ok(!allowlist.includes(".github/workflows"));
+  assert.ok(!allowlist.includes("migrations"));
+  assert.ok(!allowlist.includes("wrangler.toml"));
+  assert.ok(!allowlist.includes("package.json"));
+  assert.ok(workflow.includes("git merge-base --is-ancestor"));
+  assert.ok(workflow.includes("persist-credentials: false"));
 });
