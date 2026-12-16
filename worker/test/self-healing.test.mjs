@@ -28,11 +28,14 @@ test("diagnosis parser validates required fields and filters suggested files", (
   assert.equal(parsed.risk_level, "high");
   assert.deepEqual(parsed.suggested_files, ["worker/src/index.js"]);
   assert.equal(parsed.recommended_steps.length, 1);
+  assert.equal(parsed.solution_options.length, 2);
+  assert.equal(parsed.solution_options[0].recommended, true);
 });
 
 test("diagnosis parser rejects malformed or incomplete model output", () => {
   assert.equal(parseDiagnosisOutput("not json"), null);
   assert.equal(parseDiagnosisOutput(JSON.stringify({ summary: "Only a summary" })), null);
+  assert.equal(parseDiagnosisOutput(JSON.stringify({ summary: "x", root_cause: "y", risk_level: "low", recommended_steps: [], suggested_files: [], test_plan: "z", solution_options: [] })), null);
 });
 
 
@@ -616,4 +619,49 @@ test("diagnosis prompt consumes evidence analysis and requires hypotheses to be 
   assert.match(source, /evidenceAnalysis:\s*buildIncidentEvidenceAnalysis\(incident\)/);
   assert.match(source, /Separate observed signals from hypotheses/);
   assert.match(source, /root_cause must distinguish confirmed evidence from plausible hypotheses/);
+});
+
+
+test("solution option parser bounds and sanitizes distinct choices", () => {
+  const parsed = parseDiagnosisOutput(JSON.stringify({
+    summary: "Service failed",
+    root_cause: "Cause is not yet confirmed",
+    risk_level: "medium",
+    recommended_steps: ["Collect evidence"],
+    suggested_files: [],
+    test_plan: "Run isolated regression tests",
+    solution_options: [
+      { title: "Gather evidence", approach: "Collect a redacted trace.", benefits: ["No code risk"], risks: ["Takes longer"], effort: "low", recommended: true, required_tests: ["Reproduce in staging"] },
+      { title: "Add guarded fallback", approach: "Add a non-destructive fallback after review.", benefits: ["Graceful handling"], risks: ["May mask upstream fault"], effort: "medium", recommended: false, required_tests: ["Fallback test"] },
+      { title: "Ignore errors", approach: "Silence failures.", benefits: ["No alerts"], risks: ["Hides failures"], effort: "low", recommended: false, required_tests: ["No-op test"] },
+      { title: "Extra", approach: "Must be discarded", benefits: ["x"], risks: ["y"], effort: "high", recommended: false, required_tests: ["z"] }
+    ]
+  }));
+  assert.equal(parsed.solution_options.length, 3);
+  assert.equal(parsed.solution_options[0].id, "option-1");
+  assert.equal(parsed.solution_options[0].recommended, true);
+  assert.equal(parsed.solution_options[0].effort, "low");
+});
+
+test("solution options reject multiple recommended choices and missing risk/test fields", () => {
+  const base = {
+    summary: "Service failed", root_cause: "Unknown", risk_level: "medium",
+    recommended_steps: [], suggested_files: [], test_plan: "Run tests",
+    solution_options: [
+      { title: "A", approach: "A", benefits: ["b"], risks: ["r"], effort: "low", recommended: true, required_tests: ["t"] },
+      { title: "B", approach: "B", benefits: ["b"], risks: ["r"], effort: "low", recommended: true, required_tests: ["t"] }
+    ]
+  };
+  assert.equal(parseDiagnosisOutput(JSON.stringify(base)), null);
+  base.solution_options[1].recommended = false;
+  base.solution_options[1].risks = [];
+  assert.equal(parseDiagnosisOutput(JSON.stringify(base)), null);
+});
+
+test("solution options are persisted and returned when an incident proposal is reopened", async () => {
+  const fs = await import("node:fs");
+  const source = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(source, /CREATE TABLE IF NOT EXISTS mina_self_healing_solution_options/);
+  assert.match(source, /INSERT INTO mina_self_healing_solution_options/);
+  assert.match(source, /SELECT option_index, title, approach, benefits_json, risks_json, effort, recommended, required_tests_json FROM mina_self_healing_solution_options/);
 });
