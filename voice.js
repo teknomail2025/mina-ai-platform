@@ -7,7 +7,7 @@
   const status = $("liveVoiceStatus"), transcript = $("liveVoiceTranscript"), orb = $("liveVoiceOrb");
   const closeBtn = $("liveVoiceClose"), endBtn = $("liveVoiceEnd"), muteBtn = $("liveVoiceMute");
   const API_BASE = (window.MINA_API_BASE || "https://mina-ai-api.teknomail2025.workers.dev").replace(/\/$/, "");
-  let socket=null, stream=null, audioContext=null, processor=null, source=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", moderationBusy=false, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false;
+  let socket=null, stream=null, audioContext=null, processor=null, source=null, muted=false, active=false, nextPlayTime=0, playing=[], pendingInputText="", moderationBusy=false, moderationQueue=[], setupTimer=null, liveQuotaTimer=null, intentionalClose=false, assistantTurnComplete=false;
   const ui = value => window.MinaI18n?.t(value) || value;
   let lastVoiceIncidentAt = 0;
   function reportVoiceIncident(message, error) {
@@ -84,6 +84,7 @@
     return btoa(binary);
   }
   function stopPlayback(){
+    assistantTurnComplete=false;
     const queued=playing.splice(0);
     nextPlayTime=0;
     queued.forEach(node=>{
@@ -98,13 +99,14 @@
   }
   function playPcm(base64) {
     if(!audioContext)return;
+    assistantTurnComplete=false;
     const binary=atob(base64), pcm=new Int16Array(binary.length/2);
     for(let i=0;i<pcm.length;i++) pcm[i]=(binary.charCodeAt(i*2)&255)|(binary.charCodeAt(i*2+1)<<8);
     const buffer=audioContext.createBuffer(1,pcm.length,24000), channel=buffer.getChannelData(0);
     for(let i=0;i<pcm.length;i++) channel[i]=pcm[i]/32768;
     const node=audioContext.createBufferSource();node.buffer=buffer;node.connect(audioContext.destination);
     const start=Math.max(audioContext.currentTime+0.03,nextPlayTime);node.start(start);nextPlayTime=start+buffer.duration;
-    playing.push(node);node.onended=()=>{playing=playing.filter(x=>x!==node);if(!playing.length&&active)setStatus("Seni dinliyorum…","listening");};
+    playing.push(node);node.onended=()=>{playing=playing.filter(x=>x!==node);if(!playing.length&&active&&assistantTurnComplete)setStatus("Seni dinliyorum…","listening");};
     setStatus("Mina konuşuyor…","speaking");
   }
   async function failVoice(message) {
@@ -150,6 +152,7 @@
         const parts=msg.serverContent?.modelTurn?.parts||[];
         for(const part of parts){const data=part.inlineData?.data||part.inline_data?.data;if(data)playPcm(data);}
         if(msg.serverContent?.turnComplete){
+          assistantTurnComplete=true;
           if(pendingInputText.trim()){const completed=pendingInputText.trim();pendingInputText="";void moderateVoiceText(completed);}
           if(!playing.length)setStatus("Seni dinliyorum…","listening");
         }
