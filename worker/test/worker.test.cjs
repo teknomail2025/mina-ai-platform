@@ -7,6 +7,7 @@ const workerDir = path.resolve(__dirname, "..");
 const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.json"), "utf8"));
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
+  .replace(/^import \{ MINA_CHARACTER_PROMPT \} from "\.\/mina-personality\.mjs";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");
 
@@ -315,7 +316,9 @@ function createWorker(fetchOverride) {
       return [];
     }
   };
-  const worker = new Function("minaTraining", "fetch", workerSource)(training, mockFetch);
+  const personalitySource = fs.readFileSync(path.join(workerDir, "src/mina-personality.mjs"), "utf8").replace(/^export const /, "const ");
+  const minaCharacterPrompt = new Function(personalitySource + "\nreturn MINA_CHARACTER_PROMPT;")();
+  const worker = new Function("minaTraining", "fetch", "MINA_CHARACTER_PROMPT", workerSource)(training, mockFetch, minaCharacterPrompt);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
