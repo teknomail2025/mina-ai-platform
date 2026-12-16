@@ -2035,6 +2035,22 @@ test("Worker configs isolate production resources from preview resources", () =>
 
 
 const frontendSource = fs.readFileSync(path.join(workerDir, "..", "app.js"), "utf8");
+const liveVoiceSource = fs.readFileSync(path.join(workerDir, "..", "voice.js"), "utf8");
+
+test("live voice interruption immediately stops and disconnects queued assistant audio", () => {
+  assert.match(liveVoiceSource, /function stopPlayback\(\)[\s\S]*?const queued=playing\.splice\(0\)/);
+  assert.match(liveVoiceSource, /node\.onended=null/);
+  assert.match(liveVoiceSource, /node\.stop\(\)/);
+  assert.match(liveVoiceSource, /node\.disconnect\(\)/);
+  assert.match(liveVoiceSource, /function handleServerInterruption\(\)[\s\S]*?stopPlayback\(\)[\s\S]*?Sözümü kestin; seni dinliyorum/);
+  assert.match(liveVoiceSource, /if\(msg\.serverContent\?\.interrupted\)handleServerInterruption\(\)/);
+});
+
+test("live voice keeps microphone capture active for server-side voice activity detection", () => {
+  assert.match(liveVoiceSource, /automaticActivityDetection/);
+  assert.match(liveVoiceSource, /if\(!active\|\|muted\|\|socket\.readyState!==WebSocket\.OPEN\)return/);
+  assert.match(liveVoiceSource, /audio:\{data,mimeType:"audio\/pcm;rate=16000"\}/);
+});
 
 test("projects workspace supports project assignment and linked conversation navigation", () => {
   assert.match(frontendSource, /function renderProjectsWorkspace\(/);

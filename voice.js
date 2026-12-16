@@ -83,7 +83,19 @@
     for(let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+0x8000,bytes.length)));
     return btoa(binary);
   }
-  function stopPlayback(){ playing.forEach(p=>{try{p.stop();}catch{}});playing=[];nextPlayTime=0; }
+  function stopPlayback(){
+    const queued=playing.splice(0);
+    nextPlayTime=0;
+    queued.forEach(node=>{
+      node.onended=null;
+      try{node.stop();}catch{}
+      try{node.disconnect();}catch{}
+    });
+  }
+  function handleServerInterruption(){
+    stopPlayback();
+    setStatus("Sözümü kestin; seni dinliyorum…","listening");
+  }
   function playPcm(base64) {
     if(!audioContext)return;
     const binary=atob(base64), pcm=new Int16Array(binary.length/2);
@@ -130,7 +142,7 @@
           });
           return;
         }
-        if(msg.serverContent?.interrupted){stopPlayback();setStatus("Seni dinliyorum…","listening");}
+        if(msg.serverContent?.interrupted)handleServerInterruption();
         const inputText=msg.serverContent?.inputTranscription?.text;
         const outputText=msg.serverContent?.outputTranscription?.text;
         if(inputText){pendingInputText+=inputText;transcript.textContent=ui("Sen: ")+pendingInputText;}
