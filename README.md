@@ -96,3 +96,24 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## Otomatik üretim yedekleri
+
+`.github/workflows/backup-production.yml` günlük UTC 03:17 zamanlamasıyla ve elle başlatmayla çalışacak şekilde hazırlanmıştır. İş akışı:
+
+- Üretim D1 veritabanını Wrangler ile dışa aktarır. Mina'nın kalıcı hafızası ve yönetici kayıtları D1 içindedir; bu nedenle D1 dışa aktarımına dahildir.
+- Üretim R2 `mina-temporary-files` bucket'ındaki nesneleri yedek çalışma alanına kopyalar.
+- D1 SQL dökümünü ve R2 dosyalarını SHA-256 manifestiyle paketler.
+- Paketi `age` ile istemci tarafında şifreler ve yalnızca ayrı S3 uyumlu yedek hedefine yükler. Şifrelenmemiş geçici dosyalar iş sonunda silinir.
+- Yedek hedefi için ayrı bucket/hesap ve sağlayıcı tarafında sürümleme veya en az 90 günlük yaşam döngüsü saklama kuralı yapılandırılmalıdır. İş akışı uzaktaki eski yedekleri otomatik silmez.
+
+### Gerekli GitHub Actions secrets
+
+`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_BUCKET` ve `AGE_RECIPIENT`.
+
+Cloudflare R2 anahtarı yalnızca üretim bucket'ını listeleme/okuma yetkisine sahip olmalı; yedek hedefi kimliği yalnızca ayrılmış yedek bucket'ına yazabilmelidir. `AGE_RECIPIENT` açık anahtardır; karşılık gelen özel `age` anahtarı çevrimdışı ve yedek hedefinden ayrı tutulmalıdır. Hiçbir gizli değer Git'e veya sohbet mesajına eklenmez.
+
+### Kapsam sınırı
+
+Sohbet geçmişi, projeler, zamanlayıcılar ve kitaplık mevcut sürümde tarayıcı `localStorage` alanında tutulur; sunucuya gönderilmez ve bu sunucu yedek akışına dahil değildir. Bunlar için uygulama içi dışa aktarma ayrıca saklanmalıdır. İlk başarılı yedek ve geri yükleme provası yapılana kadar bu iş akışı tamamlanmış/üretimde etkin kabul edilmez.
+
