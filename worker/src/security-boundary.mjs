@@ -23,7 +23,7 @@ export function isAdminSessionPrincipal(payload, expectedAdmin) {
 
 export function isTextFilePayload(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) return false;
-  if (bytes.includes(0)) return false;
+  if (bytes.some(byte => byte === 0 || byte < 32 && byte !== 9 && byte !== 10 && byte !== 13)) return false;
   try {
     new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     return true;
