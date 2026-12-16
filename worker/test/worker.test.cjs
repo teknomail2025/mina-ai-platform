@@ -84,6 +84,7 @@ function createWorker(fetchOverride) {
   const usageRefunds = new Map();
   const taskStore = new Map();
   const loginAttempts = new Map();
+  const githubStore = { states: new Map(), connection: null };
   const adminSessions = new Map();
   const r2Objects = new Map();
   const mockR2 = {
@@ -111,6 +112,13 @@ function createWorker(fetchOverride) {
           return {
             sql, values,
             first: async () => {
+              if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE state_hash = ? RETURNING")) {
+                const row=githubStore.states.get(values[0]);
+                if(!row)return null;
+                githubStore.states.delete(values[0]);
+                return {verifier_enc:row.verifier_enc,expires_at:row.expires_at};
+              }
+              if (sql.startsWith("SELECT access_token_enc") && sql.includes("mina_github_connection")) return githubStore.connection ? {...githubStore.connection} : null;
               if (sql.startsWith("SELECT id,version FROM mina_tasks WHERE execution_mode='background'")) {
                 const now=values[0];
                 return [...taskStore.values()].filter(row=>row.execution_mode==="background"&&row.status==="queued"&&(!row.next_attempt_at||row.next_attempt_at<=now)).sort((a,b)=>(a.next_attempt_at||0)-(b.next_attempt_at||0)||a.created_at-b.created_at).slice(0,1).map(row=>({id:row.id,version:row.version}))[0]||null;
@@ -208,6 +216,21 @@ function createWorker(fetchOverride) {
             },
             all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : sql.includes("FROM mina_admin_sessions") ? ({ results: [...adminSessions.entries()].filter(([,row])=>row.revoked_at===null&&row.expires_at>values[0]).sort((a,b)=>b[1].created_at-a[1].created_at).slice(0,25).map(([jti,row])=>({jti,expires_at:row.expires_at,created_at:row.created_at})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
+              if (sql.startsWith("INSERT INTO mina_github_oauth_states")) {
+                githubStore.states.set(values[0], {state_hash:values[0],verifier_enc:values[1],expires_at:values[2],created_at:values[3]});
+                return {success:true,meta:{changes:1}};
+              } else if (sql.startsWith("INSERT INTO mina_github_connection")) {
+                const previous=githubStore.connection;
+                githubStore.connection={id:1,access_token_enc:values[0],refresh_token_enc:values[1],token_expires_at:values[2],refresh_expires_at:values[3],github_user:values[4],github_user_id:values[5],scopes:values[6],updated_at:values[7],refresh_lock_token:null,refresh_lock_until:null,version:previous?(previous.version||1)+1:1};
+                return {success:true,meta:{changes:1}};
+              } else if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE expires_at")) {
+                let changes=0;for(const [key,row] of githubStore.states)if(row.expires_at<=values[0]){githubStore.states.delete(key);changes++;}
+                return {success:true,meta:{changes}};
+              } else if (sql.startsWith("DELETE FROM mina_github_oauth_states")) {
+                const changes=githubStore.states.size;githubStore.states.clear();return {success:true,meta:{changes}};
+              } else if (sql.startsWith("DELETE FROM mina_github_connection")) {
+                const existed=!!githubStore.connection;githubStore.connection=null;return {success:true,meta:{changes:existed?1:0}};
+              }
               if (sql.startsWith("UPDATE mina_tasks SET status=CASE WHEN execution_mode='background'")) {
                 const [retryAt,expiresAt,updatedAt,now]=values;let changes=0;
                 for(const row of taskStore.values())if(row.status==="running"&&(row.lease_until===null||row.lease_until<=now)){
@@ -346,7 +369,7 @@ function createWorker(fetchOverride) {
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, taskStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, taskStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore, githubStore };
 }
 
 async function call(worker, endpoint, options = {}) {
