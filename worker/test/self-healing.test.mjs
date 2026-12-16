@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature, classifyRuntimeError } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -573,7 +573,7 @@ test("runtime error classifier safely marks unknown errors without guessing a ca
   });
 });
 
-test("incident serialization includes a deterministic classification without changing database schema", () => {
+test("incident serialization includes a deterministic classification without changing database schema", async () => {
   const fs = await import("node:fs");
   const source = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
   assert.match(source, /classification:\s*classifyRuntimeError\(row\.message\)/);
