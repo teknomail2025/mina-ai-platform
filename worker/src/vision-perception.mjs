@@ -24,6 +24,7 @@ export function normalizeObjectDetections(input, options = {}) {
   const limit = Number.isInteger(options.limit)
     ? Math.max(0, Math.min(MAX_DETECTIONS, options.limit))
     : MAX_DETECTIONS;
+  if (limit === 0) return Object.freeze([]);
   const output = [];
 
   for (const item of input.slice(0, MAX_DETECTIONS)) {
