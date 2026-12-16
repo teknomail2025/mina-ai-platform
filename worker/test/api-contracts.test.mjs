@@ -9,8 +9,11 @@ test("API contract catalogue covers every literal route/method in the Worker rou
   const routes = new Set();
   const matcher = /url\.pathname===["']([^"']+)["']&&request\.method===["'](GET|POST|PUT|DELETE)["']/g;
   for (const match of worker.matchAll(matcher)) routes.add(`${match[2]} ${match[1]}`);
+  const documented = new Set();
+  const tableRow = /\\|\\s*(GET|POST|PUT|DELETE)\\s*\\|\\s*`([^`]+)`/g;
+  for (const match of contract.matchAll(tableRow)) documented.add(`${match[1]} ${match[2]}`);
   for (const route of routes) {
-    assert.ok(contract.includes(route), `Missing API contract entry: ${route}`);
+    assert.ok(documented.has(route), `Missing API contract entry: ${route}`);
   }
   assert.ok(routes.size >= 25, `Unexpectedly few literal API routes found: ${routes.size}`);
 });
