@@ -6,7 +6,7 @@ const path = require("node:path");
 const workerDir = path.resolve(__dirname, "..");
 const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.json"), "utf8"));
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
-  .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
+  .replace('import minaTraining from "./training.json";', "")
   .replace(/^import \{ MINA_CHARACTER_PROMPT \} from "\.\/mina-personality\.mjs";\s*/, "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
