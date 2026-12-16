@@ -4,7 +4,7 @@ function safeObjectKey(key) { return typeof key === "string" && SAFE_KEY.test(ke
 const SECRET_KEY = /(password|passwd|secret|token|api[_-]?key|authorization|cookie|private[_-]?key)/i;
 
 export function auditD1Consistency({ expectedTables = [], actualTables = [], foreignKeyViolations = null } = {}) {
-  if (!Array.isArray(expectedTables) || !Array.isArray(actualTables)) return { ok: false, reason: "invalid_schema_inventory" };
+  if (!Array.isArray(expectedTables) || expectedTables.length === 0 || expectedTables.some(name => typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) || !Array.isArray(actualTables)) return { ok: false, reason: "invalid_schema_inventory" };
   const actual = new Set(actualTables.filter(x => typeof x === "string"));
   const missingTables = expectedTables.filter(x => typeof x === "string" && !actual.has(x));
   if (foreignKeyViolations === null) return { ok: false, reason: "foreign_key_check_unavailable", missingTables };
@@ -38,7 +38,7 @@ export function planR2Retention({ objects, rules, now = Date.now() } = {}) {
   const ruleMap = new Map(rules.filter(rule => typeof rule?.class === "string" && Number.isFinite(rule.retentionMs) && rule.retentionMs >= 0).map(rule => [rule.class, rule.retentionMs]));
   const expired = [];
   for (const object of objects) {
-    const key = object?.key, retentionClass = object?.customMetadata?.retentionClass || "temporary";
+    const key = object?.key, retentionClass = object?.customMetadata?.retentionClass;
     const retentionMs = ruleMap.get(retentionClass);
     const createdAt = object?.uploaded instanceof Date ? object.uploaded.getTime() : Date.parse(object?.customMetadata?.createdAt || object?.uploaded || "");
     if (!safeObjectKey(key) || retentionMs === undefined || !Number.isFinite(createdAt)) continue;
@@ -48,9 +48,9 @@ export function planR2Retention({ objects, rules, now = Date.now() } = {}) {
 }
 
 export async function deleteExpiredR2Objects({ bucket, objects, approval, consumeApproval, now = Date.now() } = {}) {
-  if (!bucket || typeof bucket.delete !== "function" || typeof bucket.head !== "function" || typeof consumeApproval !== "function" || !Array.isArray(objects) || objects.length > 100) return { deleted: [], failed: [], reason: "invalid_delete_request" };
+  if (!bucket || typeof bucket.delete !== "function" || typeof bucket.head !== "function" || typeof consumeApproval !== "function" || !Array.isArray(objects) || objects.length === 0 || objects.length > 100) return { deleted: [], failed: [], reason: "invalid_delete_request" };
   const keys = objects.map(item => item?.key);
-  if (keys.some(key => !safeObjectKey(key)) || !approval || approval.verified !== true || approval.approved !== true || approval.action !== "delete_r2" || typeof approval.approverId !== "string" || !approval.approverId || approval.approverId === approval.requesterId || !Number.isFinite(approval.expiresAt) || approval.expiresAt <= now || approval.used === true || typeof approval.approvalId !== "string" || !approval.approvalId || JSON.stringify([...keys].sort()) !== JSON.stringify([...(approval.objectKeys || [])].sort())) return { deleted: [], failed: [], reason: "explicit_scoped_approval_required" };
+  if (keys.some(key => !safeObjectKey(key)) || !approval || approval.verified !== true || approval.approved !== true || approval.action !== "delete_r2" || typeof approval.approverId !== "string" || !approval.approverId || typeof approval.requesterId !== "string" || !approval.requesterId || approval.approverId === approval.requesterId || !Number.isFinite(approval.expiresAt) || approval.expiresAt <= now || approval.used === true || typeof approval.approvalId !== "string" || !approval.approvalId || JSON.stringify([...keys].sort()) !== JSON.stringify([...(approval.objectKeys || [])].sort())) return { deleted: [], failed: [], reason: "explicit_scoped_approval_required" };
   let consumed = false;
   try { consumed = await consumeApproval({ approvalId: approval.approvalId, action: "delete_r2", objectKeys: keys }); } catch { consumed = false; }
   if (consumed !== true) return { deleted: [], failed: [], reason: "approval_consumption_failed" };
@@ -89,7 +89,7 @@ export function createUserDataDeletionPlan({ ownerId, resources, confirmation, a
 }
 
 export async function executeVerifiedDeletion({ plan, deleteResource, verifyDeleted, consumeApproval } = {}) {
-  if (!plan?.valid || typeof deleteResource !== "function" || typeof verifyDeleted !== "function" || typeof consumeApproval !== "function") return { deleted: [], failed: [], reason: "verified_deletion_plan_and_adapters_required" };
+  if (!plan?.valid || !Array.isArray(plan.resourceIds) || plan.resourceIds.length === 0 || plan.resourceIds.length > 100 || typeof plan.ownerId !== "string" || typeof plan.approvalId !== "string" || typeof deleteResource !== "function" || typeof verifyDeleted !== "function" || typeof consumeApproval !== "function") return { deleted: [], failed: [], reason: "verified_deletion_plan_and_adapters_required" };
   let consumed = false;
   try { consumed = await consumeApproval({ approvalId: plan.approvalId, action: "delete_user_data", ownerId: plan.ownerId, resourceIds: plan.resourceIds }); } catch { consumed = false; }
   if (consumed !== true) return { deleted: [], failed: [], reason: "approval_consumption_failed" };
