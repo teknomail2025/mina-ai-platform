@@ -53,7 +53,7 @@ rclone config create mina-backup s3 \
   access_key_id "$BACKUP_S3_ACCESS_KEY_ID" \
   secret_access_key "$BACKUP_S3_SECRET_ACCESS_KEY" \
   endpoint "$BACKUP_S3_ENDPOINT" \
-  region auto \
+  region "$BACKUP_S3_REGION" \
   no_check_bucket true
 rclone mkdir "mina-backup:$BACKUP_S3_BUCKET/mina-ai"
 rclone copyto "$work_dir/$snapshot_name" "mina-backup:$BACKUP_S3_BUCKET/mina-ai/$snapshot_name" --checksum
