@@ -49,6 +49,20 @@ function classifyExplicitMemoryNote(value) {
   if(temporaryPatterns.some(pattern=>pattern.test(note)))return {accepted:false,reason:"temporary"};
   return {accepted:true,reason:"explicit_durable_request"};
 }
+function detectMemoryFreshnessConflict(memoryText,candidate) {
+  const note=String(candidate||"").trim();
+  const correctionSignal=/\b(?:artık|bundan\s+sonra|önceden|eskiden|değişti|yerine|şu\s+anda|şimdi)\b/i.test(note);
+  if(!correctionSignal||typeof memoryText!=="string"||!memoryText.trim())return {reviewRequired:false,matches:[]};
+  const ignored=new Set(["artik","bundan","sonra","onceden","eskiden","degisti","yerine","su","anda","simdi"]);
+  const roots=[...memoryTokenRoots(note)].filter(root=>!ignored.has(root));
+  if(roots.length<2)return {reviewRequired:false,matches:[]};
+  const matches=memoryText.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map((line,index)=>{
+    const lineRoots=memoryTokenRoots(line);
+    const overlap=roots.filter(root=>lineRoots.has(root)).length;
+    return {line,index,overlap};
+  }).filter(item=>item.overlap>=2).sort((a,b)=>b.overlap-a.overlap||a.index-b.index);
+  return {reviewRequired:matches.length>0,matches:matches.map(item=>item.line)};
+}
 const MEMORY_STOP_WORDS = new Set(["ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
 const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü","a","e"];
 function memoryTokenRoots(value) {
@@ -1331,6 +1345,9 @@ export default {
     if(!memoryDecision.accepted)return json({choices:[{message:{role:"assistant",content:memoryDecision.reason==="sensitive"?"Baba, güvenliğin için hassas erişim bilgilerini hafızama kaydetmiyorum.":"Baba, bu not geçici bir zamana veya hatırlatmaya bağlı görünüyor; kalıcı hafızama eklemedim."}}],provider:"Mina Core",memory_saved:false,memory_rejected_reason:memoryDecision.reason},200,cors);
     await ensureMemorySchema(env.MINA_DB);
     await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_admin_memory (id, memory_text, updated_at) VALUES (1, '', ?)").bind(Date.now()).run();
+    const memoryBeforeSave=await env.MINA_DB.prepare("SELECT memory_text FROM mina_admin_memory WHERE id = 1").first();
+    const conflictCheck=detectMemoryFreshnessConflict(memoryBeforeSave?.memory_text,note);
+    if(conflictCheck.reviewRequired)return json({choices:[{message:{role:"assistant",content:"Baba, bu yeni bilgi hafızamdaki benzer bir bilgiyle çelişiyor olabilir. Eski bilgiyi kendiliğimden silmedim veya değiştirmedim. Doğruysa şu biçimde açıkça güncelle: hafızadaki bilgiyi güncelle: eski bilgi => yeni bilgi"}}],provider:"Mina Core",memory_saved:false,memory_conflict_detected:true},200,{...cors,"Cache-Control":"no-store"});
     let currentMemory="";
     let duplicate=false;
     let saved=false;
