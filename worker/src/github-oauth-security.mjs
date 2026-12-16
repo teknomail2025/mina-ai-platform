@@ -36,6 +36,7 @@ export function isSafeGitHubRedirectUri(value) {
   try {
     const url = new URL(value);
     return url.protocol === "https:"
+      && url.hostname === "mina-ai-api.teknomail2025.workers.dev"
       && url.pathname === "/api/github/callback"
       && !url.search
       && !url.hash
