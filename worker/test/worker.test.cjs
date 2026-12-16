@@ -11,16 +11,21 @@ const prioritySourceForTests = fs.readFileSync(path.join(workerDir, "src/instruc
 const priorityPolicyForTests = new Function(prioritySourceForTests + "\nreturn MINA_INSTRUCTION_PRIORITY_POLICY;")();
 const taskSafetySourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-safety.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
 const taskSafetyPolicyForTests = new Function(taskSafetySourceForTests + "\nreturn MINA_TASK_SAFETY_POLICY;")();
+// Remove ESM export prefixes while preserving async function declarations for the CJS harness.
+const observabilitySourceForTests = fs.readFileSync(path.join(workerDir, "src/performance-observability.mjs"), "utf8").replace(/^export (async )?function /gm, "$1function ").replace(/^export const /gm, "const ");
+const observabilityForTests = new Function(observabilitySourceForTests + "\nreturn { createCorrelationContext, classifyProviderFailure };")();
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
+  .replace('import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
   .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
 const MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyForTests)};
 const MINA_TASK_SAFETY_POLICY = ${JSON.stringify(taskSafetyPolicyForTests)};
+const { createCorrelationContext, classifyProviderFailure } = observabilityForTests;
 const DEFAULT_MODEL =`);
 
 const env = {
@@ -328,7 +333,7 @@ function createWorker(fetchOverride) {
       return [];
     }
   };
-  const worker = new Function("minaTraining", "fetch", workerSource)(training, mockFetch);
+  const worker = new Function("minaTraining", "fetch", "observabilityForTests", workerSource)(training, mockFetch, observabilityForTests);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
