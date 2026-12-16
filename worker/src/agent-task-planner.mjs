@@ -1,0 +1,53 @@
+const PRIORITY = new Set(["low", "normal", "high", "critical"]);
+const STATUS = new Set(["proposed", "planned", "in_progress", "blocked", "completed", "cancelled"]);
+const TRANSITIONS = { proposed: new Set(["planned", "cancelled"]), planned: new Set(["in_progress", "blocked", "cancelled"]), in_progress: new Set(["blocked", "completed", "planned", "cancelled"]), blocked: new Set(["planned", "in_progress", "cancelled"]), completed: new Set(), cancelled: new Set() };
+const SAFE_ID = /^[a-zA-Z0-9._:-]{8,128}$/;
+function cleanText(value, max) { return typeof value === "string" ? value.trim().slice(0, max) : ""; }
+export function validateAgentTask(input, now = Date.now()) {
+ if (!input || typeof input !== "object" || Array.isArray(input)) return { valid: false, reason: "invalid_task" };
+ const title = cleanText(input.title, 160), description = cleanText(input.description, 2000), priority = String(input.priority || "normal").toLowerCase();
+ if (!title || !description) return { valid: false, reason: "title_and_description_required" };
+ if (!PRIORITY.has(priority)) return { valid: false, reason: "invalid_priority" };
+ const dueAt = input.dueAt == null ? null : (typeof input.dueAt === "number" ? input.dueAt : Date.parse(input.dueAt));
+ if (dueAt !== null && (!Number.isFinite(dueAt) || dueAt < now - 86400000 || dueAt > now + 366 * 86400000)) return { valid: false, reason: "invalid_due_date" };
+ const dependencies = input.dependencies == null ? [] : input.dependencies;
+ if (!Array.isArray(dependencies) || dependencies.length > 20 || dependencies.some(x => typeof x !== "string" || !SAFE_ID.test(x)) || new Set(dependencies).size !== dependencies.length) return { valid: false, reason: "invalid_dependencies" };
+ const tags = input.tags == null ? [] : input.tags;
+ if (!Array.isArray(tags) || tags.length > 10 || tags.some(x => typeof x !== "string" || !/^[\p{L}\p{N} _-]{1,32}$/u.test(x))) return { valid: false, reason: "invalid_tags" };
+ return { valid: true, task: { title, description, priority, dueAt, dependencies: [...dependencies], tags: tags.map(x => x.trim()), requiresApproval: input.requiresApproval !== false, status: "proposed" } };
+}
+export function prioritizeAgentTasks(tasks, now = Date.now()) {
+ if (!Array.isArray(tasks)) return [];
+ const weights = { critical: 400, high: 300, normal: 200, low: 100 };
+ return tasks.map((task, index) => ({ task, index, score: (weights[task.priority] || 0) + (Number.isFinite(task.dueAt) ? Math.max(0, 100 - Math.floor((task.dueAt - now) / 86400000)) : 0) })).sort((a,b) => b.score-a.score || a.index-b.index).map(x=>x.task);
+}
+export function evaluateAgentTaskStart(task, allTasks, approval = null) {
+ if (!task || !Array.isArray(allTasks)) return { allowed: false, reason: "task_not_found" };
+ if (!STATUS.has(task.status) || !["planned","blocked"].includes(task.status)) return { allowed: false, reason: "invalid_task_state" };
+ const byId = new Map(allTasks.map(x=>[x.id,x]));
+ const missing = (task.dependencies||[]).filter(id=>!byId.has(id));
+ if (missing.length) return { allowed:false, reason:"dependency_missing", dependencies:missing };
+ const unfinished = (task.dependencies||[]).filter(id=>byId.get(id).status!=="completed");
+ if (unfinished.length) return { allowed:false, reason:"dependencies_incomplete", dependencies:unfinished };
+ if (task.requiresApproval !== false && (!approval || approval.approved !== true || approval.taskId !== task.id || approval.used === true)) return { allowed:false, reason:"approval_required" };
+ return { allowed:true };
+}
+export async function createAgentTask({input,store,now=Date.now()}) {
+ const v=validateAgentTask(input,now);
+ if(!v.valid)return {created:false,reason:v.reason};
+ if(typeof store?.create!=="function"||typeof store?.recordEvent!=="function")return {created:false,reason:"task_store_unavailable"};
+ if(typeof input.id!=="string"||!SAFE_ID.test(input.id))return {created:false,reason:"invalid_task_id"};
+ const task={...v.task,id:input.id,createdAt:now,updatedAt:now};
+ try { const r=await store.create(task); if(r?.created!==true)return {created:false,reason:"task_already_exists"}; await store.recordEvent({taskId:task.id,event:"created",status:"proposed",at:now}); return {created:true,task}; } catch { return {created:false,reason:"task_store_error"}; }
+}
+export async function transitionAgentTask({task,nextStatus,allTasks,approval,store,note="",now=Date.now()}) {
+ if(!task||!STATUS.has(task.status)||!TRANSITIONS[task.status]?.has(nextStatus))return {updated:false,reason:"invalid_status_transition"};
+ if(nextStatus==="in_progress"){const g=evaluateAgentTaskStart(task,allTasks,approval);if(!g.allowed)return {updated:false,reason:g.reason,dependencies:g.dependencies};}
+ if(typeof store?.update!=="function"||typeof store?.recordEvent!=="function")return {updated:false,reason:"task_store_unavailable"};
+ const updated={...task,status:nextStatus,updatedAt:now,lastNote:cleanText(note,500)};
+ try {const r=await store.update(updated,task.updatedAt);if(r?.updated!==true)return {updated:false,reason:"concurrent_update"};await store.recordEvent({taskId:task.id,event:"status_changed",from:task.status,to:nextStatus,note:updated.lastNote,at:now});return {updated:true,task:updated};}catch{return {updated:false,reason:"task_store_error"};}
+}
+export function summarizeAgentTasks(tasks,now=Date.now()) {
+ const list=Array.isArray(tasks)?tasks:[];
+ return {total:list.length,proposed:list.filter(x=>x.status==="proposed").length,active:list.filter(x=>["planned","in_progress"].includes(x.status)).length,blocked:list.filter(x=>x.status==="blocked").length,overdue:list.filter(x=>Number.isFinite(x.dueAt)&&x.dueAt<now&&!["completed","cancelled"].includes(x.status)).length,completed:list.filter(x=>x.status==="completed").length};
+}
