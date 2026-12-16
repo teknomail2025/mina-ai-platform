@@ -24,7 +24,7 @@ test("object detections accept only bounded labels, confidence and normalized bo
 
 test("object detection count is capped and invalid inputs are harmless", () => {
   const many = Array.from({ length: 150 }, (_, index) => ({
-    label: \`object-\${index}\`,
+    label: "object-" + index,
     confidence: 0.5,
     box: { x: 0, y: 0, width: 0.1, height: 0.1 }
   }));
