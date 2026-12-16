@@ -22,7 +22,7 @@ snapshot_name="mina-production-${snapshot_date//\//-}.tar.gz.age"
 mkdir -p "$work_dir/snapshot/r2"
 
 # Export the production D1 database, including durable Mina memory and admin data.
-npx --yes wrangler@4.167.0 d1 export mina-ai-db \
+npx --yes wrangler@4.175.0 d1 export mina-ai-db \
   --remote \
   --config worker/wrangler.production.toml \
   --output "$work_dir/snapshot/production-d1.sql"
