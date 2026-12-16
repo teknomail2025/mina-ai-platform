@@ -2463,6 +2463,11 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.ok(setup.sessionResumption);
   assert.deepEqual(setup.realtimeInputConfig.automaticActivityDetection, { disabled: false });
   assert.match(setup.systemInstruction.parts[0].text, /AİLE ROLLERİ/);
+  assert.match(setup.systemInstruction.parts[0].text, /CANLI SES TÜRKÇE KONUŞMA KALİTESİ/);
+  assert.match(setup.systemInstruction.parts[0].text, /İstanbul Türkçesine yakın/);
+  assert.match(setup.systemInstruction.parts[0].text, /ç, ğ, ı, İ, ö, ş, ü/);
+  assert.match(setup.systemInstruction.parts[0].text, /robotik, aşırı resmî/);
+  assert.match(setup.systemInstruction.parts[0].text, /Baba sözünü kestiğinde hemen konuşmayı bırakıp dinle/);
   assert.equal(liveTokenRequests[0].payload.authToken, undefined);
   assert.equal(liveTokenRequests[0].payload.liveConnectConstraints, undefined);
 });
