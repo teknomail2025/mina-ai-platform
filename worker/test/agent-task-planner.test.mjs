@@ -10,3 +10,41 @@ test("creation writes task and audit event",async()=>{const events=[];let saved;
 test("transition is approval-gated and uses optimistic concurrency",async()=>{const task={...base,status:"planned",updatedAt:now},store={update:async()=>({updated:true}),recordEvent:async()=>{}};assert.equal((await transitionAgentTask({task,nextStatus:"in_progress",allTasks:[task],store,now})).reason,"approval_required");const ok=await transitionAgentTask({task,nextStatus:"in_progress",allTasks:[task],approval:{approved:true,taskId:task.id},store,now});assert.equal(ok.updated,true);assert.equal(ok.task.status,"in_progress");const conflict=await transitionAgentTask({task,nextStatus:"in_progress",allTasks:[task],approval:{approved:true,taskId:task.id},store:{...store,update:async()=>({updated:false})},now});assert.equal(conflict.reason,"concurrent_update");});
 test("terminal tasks cannot be reopened",async()=>{const task={...base,status:"completed"};assert.equal((await transitionAgentTask({task,nextStatus:"in_progress",allTasks:[task],store:{},now})).reason,"invalid_status_transition");});
 test("summary reports overdue, blocked, active and completed",()=>{assert.deepEqual(summarizeAgentTasks([{status:"blocked",dueAt:now-100},{status:"in_progress"},{status:"completed"}],now),{total:3,proposed:0,active:1,blocked:1,overdue:1,completed:1});});
+test("task decomposition creates bounded approval-gated subtasks in dependency order", async () => {
+ const { decomposeAgentTask } = await import("../src/agent-task-planner.mjs");
+ const result = decomposeAgentTask({ task: base, subtasks: [
+  { id: "task-check02", title: "Checksum doğrula", description: "Yedek checksum değerlerini karşılaştır.", dependencies: ["task-export01"] },
+  { id: "task-export01", title: "Yedeği hazırla", description: "Yedeğin doğrulama kopyasını hazırla." }
+ ] });
+ assert.equal(result.valid, true);
+ assert.deepEqual(result.subtasks.map(item => item.id), ["task-export01", "task-check02"]);
+ assert.equal(result.subtasks.every(item => item.requiresApproval && item.status === "proposed"), true);
+ assert.equal(result.autoExecute, false);
+});
+
+test("task decomposition rejects undersized, oversized, duplicate and unknown dependency plans", async () => {
+ const { decomposeAgentTask } = await import("../src/agent-task-planner.mjs");
+ assert.equal(decomposeAgentTask({ task: base, subtasks: [{ id: "task-one001", title: "A", description: "A" }] }).reason, "invalid_subtask_count");
+ const tooMany = Array.from({ length: 11 }, (_, i) => ({ id: "task-item" + String(i).padStart(3, "0"), title: "Task " + i, description: "Description" }));
+ assert.equal(decomposeAgentTask({ task: base, subtasks: tooMany }).reason, "invalid_subtask_count");
+ assert.equal(decomposeAgentTask({ task: base, subtasks: [
+  { id: "task-dup0001", title: "A", description: "A" },
+  { id: "task-dup0001", title: "B", description: "B" }
+ ] }).reason, "invalid_or_duplicate_subtask_id");
+ assert.equal(decomposeAgentTask({ task: base, subtasks: [
+  { id: "task-unk0001", title: "A", description: "A", dependencies: ["task-missing1"] },
+  { id: "task-unk0002", title: "B", description: "B" }
+ ] }).reason, "unknown_subtask_dependency");
+});
+
+test("task decomposition rejects dependency cycles and self-dependencies", async () => {
+ const { decomposeAgentTask } = await import("../src/agent-task-planner.mjs");
+ assert.equal(decomposeAgentTask({ task: base, subtasks: [
+  { id: "task-cycle01", title: "A", description: "A", dependencies: ["task-cycle02"] },
+  { id: "task-cycle02", title: "B", description: "B", dependencies: ["task-cycle01"] }
+ ] }).reason, "subtask_dependency_cycle");
+ assert.equal(decomposeAgentTask({ task: base, subtasks: [
+  { id: "task-self001", title: "A", description: "A", dependencies: ["task-self001"] },
+  { id: "task-self002", title: "B", description: "B" }
+ ] }).reason, "invalid_subtask_dependencies");
+});
