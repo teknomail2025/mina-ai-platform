@@ -109,7 +109,7 @@ test("task integration: proposed work cannot start without approval and complete
   assert.equal(noApproval.reason, "approval_required");
   const approved = await transitionAgentTask({ task: stored, nextStatus: "in_progress", allTasks: [stored], approval: { approved: true, taskId: stored.id }, store, now: 3000 });
   assert.equal(approved.updated, true);
-  assert.equal(events.length, 2);
+  assert.equal(events.length, 3);
 });
 
 test("robot integration: unknown interlock and stale sensor state deny all motion", () => {
