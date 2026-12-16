@@ -9,14 +9,18 @@ const characterSourceForTests = fs.readFileSync(path.join(workerDir, "src/mina-p
 const characterPromptForTests = new Function(characterSourceForTests + "\nreturn MINA_CHARACTER_PROMPT;")();
 const prioritySourceForTests = fs.readFileSync(path.join(workerDir, "src/instruction-priority.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
 const priorityPolicyForTests = new Function(prioritySourceForTests + "\nreturn MINA_INSTRUCTION_PRIORITY_POLICY;")();
+const taskSafetySourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-safety.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
+const taskSafetyPolicyForTests = new Function(taskSafetySourceForTests + "\nreturn MINA_TASK_SAFETY_POLICY;")();
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
+  .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
   .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
 const MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyForTests)};
+const MINA_TASK_SAFETY_POLICY = ${JSON.stringify(taskSafetyPolicyForTests)};
 const DEFAULT_MODEL =`);
 
 const env = {
