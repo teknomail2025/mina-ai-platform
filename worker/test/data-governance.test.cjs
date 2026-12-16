@@ -60,7 +60,7 @@ test("Mina data lifecycle controls: roadmap 61–69", async (t) => {
   });
 
   await t.test("66: deletion completes only after every resource is verified absent", async () => {
-    const result = await g.executeVerifiedDeletion({ plan: { valid: true, ownerId: "owner-001", resourceIds: ["task-1", "task-2"] }, deleteResource: async () => {}, verifyDeleted: async ({ id }) => id === "task-1", consumeApproval: async () => true });
+    const result = await g.executeVerifiedDeletion({ plan: { valid: true, ownerId: "owner-001", approvalId: "approval-2", resourceIds: ["task-1", "task-2"] }, deleteResource: async () => {}, verifyDeleted: async ({ id }) => id === "task-1", consumeApproval: async () => true });
     assert.equal(result.complete, false);
     assert.deepEqual(result.deleted, ["task-1"]);
   });
