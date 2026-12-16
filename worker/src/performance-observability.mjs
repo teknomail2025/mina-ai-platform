@@ -3,12 +3,13 @@ const SAFE_ID = /^[A-Za-z0-9._:-]{8,128}$/;
 const TRANSIENT_STATUS = new Set([408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
 
 export function createLatencyRecorder({ maxSamples = MAX_SAMPLES } = {}) {
+  const boundedMaxSamples = Number.isInteger(maxSamples) ? Math.min(MAX_SAMPLES, Math.max(1, maxSamples)) : MAX_SAMPLES;
   const samples = [];
   return {
     record(durationMs) {
       if (!Number.isFinite(durationMs) || durationMs < 0) return false;
       samples.push(durationMs);
-      if (samples.length > Math.min(MAX_SAMPLES, Math.max(1, maxSamples))) samples.shift();
+      if (samples.length > boundedMaxSamples) samples.shift();
       return true;
     },
     summary() {
@@ -50,7 +51,7 @@ export function evaluateLoadTest({ samples, maxP95Ms, maxErrorRate = 0, maxQueue
 export function normalizeResourceSample({ memoryBytes, memoryLimitBytes, cpuTimeMs, wallTimeMs } = {}) {
   const valid = [memoryBytes, memoryLimitBytes, cpuTimeMs, wallTimeMs].every(Number.isFinite) && memoryBytes >= 0 && memoryLimitBytes > 0 && cpuTimeMs >= 0 && wallTimeMs > 0;
   if (!valid) return { valid: false, reason: "invalid_resource_sample" };
-  return { valid: true, memoryBytes, memoryLimitBytes, memoryUtilization: Math.min(1, memoryBytes / memoryLimitBytes), cpuTimeMs, wallTimeMs, cpuToWallRatio: cpuTimeMs / wallTimeMs };
+  return { valid: true, memoryBytes, memoryLimitBytes, memoryUtilization: memoryBytes / memoryLimitBytes, cpuTimeMs, wallTimeMs, cpuToWallRatio: cpuTimeMs / wallTimeMs };
 }
 
 export function classifyProviderFailure({ status, errorName } = {}) {
@@ -71,7 +72,7 @@ export function planProviderFallback({ providers, failedProvider, failure, attem
 export function createCorrelationContext(request, now = Date.now()) {
   const supplied = request?.headers?.get?.("X-Mina-Request-ID") || "";
   const requestId = SAFE_ID.test(supplied) ? supplied : "mina-" + now.toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-  return { requestId, startedAt: now, event(name, fields = {}) { return { timestamp: new Date(now).toISOString(), requestId, event: String(name).slice(0, 80), ...sanitizeLogFields(fields) }; } };
+  return { requestId, startedAt: now, event(name, fields = {}) { return { ...sanitizeLogFields(fields), timestamp: new Date().toISOString(), requestId, event: String(name).slice(0, 80) }; } };
 }
 
 function sanitizeLogFields(fields) {
