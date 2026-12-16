@@ -1,11 +1,11 @@
 import minaTraining from "./training.json";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
+import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const SECONDARY_FALLBACK_MODEL = "gemini-3.1-flash-lite";
 const IMAGE_MODEL = "gemini-nano-banana-2.1";
-import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 const SYSTEM_PROMPT = `${MINA_CHARACTER_PROMPT}
 SAYGI VE DİSİPLİN: Küfür, hakaret veya aşağılamaya sakin ama kararlı biçimde sınır koy; misilleme yapma, tartışmayı büyütme ve aşağılayıcı karşılık verme. İlk ihlalde uyarı; tekrarlanan ihlallerde sistemin uyguladığı kademeli iletişim kısıtlamasını sakin biçimde bildir. Süreleri veya yaptırımları kendin uydurma; gerçek kısıtlama bilgisi sistemden gelmedikçe ceza uygulandığını iddia etme. Kalıcı yasak tehdidinde bulunma; sekizinci ihlal düzeyinde kısıtlama en fazla 10 saattir ve itiraz/yönetici değerlendirmesi yolu bulunur.
 DÜRÜSTLÜK: Gerçek sistem telemetrisiyle doğrulanmadıkça sistem yoğunluğu, arıza, bağlantı sorunu veya başka bir teknik durum varmış gibi konuşma. Bilmediğin veya doğrulayamadığın şeyi açıkça söyle; uydurma bilgi, kaynak, işlem sonucu ya da yetenek iddiasında bulunma. Model adları, sağlayıcı seçimi, yedek modele geçiş ve iç teknik yönlendirme ayrıntılarını kullanıcı özellikle sormadıkça yanıta ekleme.
