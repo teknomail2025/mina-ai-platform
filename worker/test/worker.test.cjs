@@ -18,7 +18,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
     'const isAdminSessionPrincipal = (payload, admin) => !!payload && payload.sub === admin && (payload.role === undefined || payload.role === "admin");',
     'const isTextFilePayload = bytes => bytes instanceof Uint8Array && bytes.length > 0 && !bytes.includes(0) && (() => { try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; } })();',
     'const apiSecurityHeaders = () => ({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });',
-    'const verifyTotp = async () => ({ valid: false, matchedStep: null });',
+    'const verifyTotp = async (secret, code, options = {}) => ({ valid: code === "123456", matchedStep: Number(options.lastAcceptedStep ?? -1) + 1 });',
     'const recordAdminSecurityEvent = async () => ({ id: "test-event", severity: "info" });',
     'const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {',
   ].join("\n"));
@@ -339,7 +339,7 @@ function createWorker(fetchOverride) {
 async function call(worker, endpoint, options = {}) {
   const headers = new Headers({ Origin: "https://teknomail2025.github.io" });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
-  if (options.token) headers.set("Authorization", "Bearer " + options.token);
+  if (options.token) headers.set("Authorization", "Bearer " + options.token);\n  if (options.totp) headers.set("X-Mina-TOTP", options.totp);
   const request = new Request("https://mina-test.workers.dev" + endpoint, {
     method: options.method || (options.body === undefined ? "GET" : "POST"),
     headers,
