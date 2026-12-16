@@ -339,7 +339,8 @@ function createWorker(fetchOverride) {
 async function call(worker, endpoint, options = {}) {
   const headers = new Headers({ Origin: "https://teknomail2025.github.io" });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
-  if (options.token) headers.set("Authorization", "Bearer " + options.token);\n  if (options.totp) headers.set("X-Mina-TOTP", options.totp);
+  if (options.token) headers.set("Authorization", "Bearer " + options.token);
+  if (options.totp) headers.set("X-Mina-TOTP", options.totp);
   const request = new Request("https://mina-test.workers.dev" + endpoint, {
     method: options.method || (options.body === undefined ? "GET" : "POST"),
     headers,
@@ -2441,7 +2442,7 @@ test("Mina discipline appeals can be reviewed and an approved appeal clears chat
   const pending = await call(worker, "/api/admin/discipline", { token: login.data.token });
   assert.equal(pending.status, 200);
   assert.equal(pending.data.state.appeal_text, "İtiraz ediyorum; bağlam yanlış değerlendirildi.");
-  const review = await call(worker, "/api/admin/discipline/review", { token: login.data.token, body: { action: "approve", note: "İtiraz kabul edildi." } });
+  const review = await call(worker, "/api/admin/discipline/review", { token: login.data.token, body: { action: "approve", note: "İtiraz kabul edildi." }, totp: "123456", env: { ADMIN_TOTP_SECRET: "JBSWY3DPEHPK3PXP" } });
   assert.equal(review.status, 200);
   assert.equal(review.data.restrictionCleared, true);
   assert.equal(disciplineStore.row.restricted_until, null);
