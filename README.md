@@ -96,3 +96,7 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## D1 → PostgreSQL geçiş planı
+
+D1 tablolarının migration ve runtime DDL envanteri, SQLite/PostgreSQL veri tipi eşlemesi, R2/localStorage kapsam sınırları ve güvenli aktarım/rollback kapıları için [D1 → PostgreSQL migration planını](docs/D1_POSTGRESQL_MIGRATION_PLAN.md) izleyin. Bu doküman gerçek veri aktarımı yapıldığı anlamına gelmez.
