@@ -3236,14 +3236,14 @@ test("memory relevance considers only the latest three user messages", () => {
 });
 
 test("memory relevance combines shared meaningful terms and suppresses generic-only matches", () => {
-  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\\([\\s\\S]*?function selectRelevantMemoryNotes\\([\\s\\S]*?\\n\\}/);
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
   const memory = [
     "Mina Türkçe konuşur.",
     "Mina Türkçe iletişim kurar.",
     "Mina İzmir'de yaşar."
-  ].join("\\n");
+  ].join("\n");
   const query = [{ role: "user", content: "Mina Türkçe iletişim konusunda nasıl davranır?" }];
   const selected = select(memory, query);
   assert.match(selected, /Mina Türkçe konuşur/);
@@ -3253,10 +3253,10 @@ test("memory relevance combines shared meaningful terms and suppresses generic-o
 });
 
 test("memory relevance remains bounded and rejects invalid character budgets", () => {
-  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\\([\\s\\S]*?function selectRelevantMemoryNotes\\([\\s\\S]*?\\n\\}/);
+  const helpers = workerSource.match(/const MEMORY_STOP_WORDS = new Set\([\s\S]*?function selectRelevantMemoryNotes\([\s\S]*?\n\}/);
   assert.ok(helpers, "Worker must define deterministic memory relevance filtering");
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
-  const memory = "Mina Türkçe konuşur.\\nMina Türkçe iletişim kurar.";
+  const memory = "Mina Türkçe konuşur.\nMina Türkçe iletişim kurar.";
   const query = [{ role: "user", content: "Mina Türkçe iletişim kurar mı?" }];
   assert.ok(select(memory, query, 20).length <= 20);
   assert.equal(select(memory, query, 0), "");
