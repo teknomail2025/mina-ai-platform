@@ -96,21 +96,21 @@ test("GitHub Actions use immutable action SHAs and secret-bearing Preview runs o
   ];
   for (const file of pinnedFiles) {
     const workflow = fs.readFileSync(path.join(workflowDir, file), "utf8");
-    for (const [, actionRef] of workflow.matchAll(/^\\s*uses:\\s*([^\\s#]+)/gm)) {
-      assert.match(actionRef, /@[0-9a-f]{40}$/, `${file} must pin ${actionRef} to an immutable commit SHA`);
+    for (const [, actionRef] of workflow.matchAll(/^\s*uses:\s*([^\s#]+)/gm)) {
+      assert.match(actionRef, /@[0-9a-f]{40}$/, file + " must pin " + actionRef + " to an immutable commit SHA");
     }
   }
   const preview = fs.readFileSync(path.join(workflowDir, "preview-smoke.yml"), "utf8");
-  assert.match(preview, /^on:\\s*\\n\\s+workflow_dispatch:/m);
-  assert.doesNotMatch(preview, /^\\s+pull_request:/m);
-  assert.match(preview, /if: github.ref == 'refs\\/heads\\/main'/);
-  assert.match(preview, /head.repo.full_name == \\$repo/);
+  assert.match(preview, /^on:\s*\n\s+workflow_dispatch:/m);
+  assert.doesNotMatch(preview, /^\s+pull_request:/m);
+  assert.match(preview, /if: github.ref == 'refs\/heads\/main'/);
+  assert.match(preview, /head.repo.full_name == \$repo/);
   assert.match(preview, /persist-credentials: false/);
-  assert.match(preview, /wrangler@4\\.167\\.0/);
+  assert.match(preview, /wrangler@4\.167\.0/);
   assert.match(preview, /pull-requests: read/);
   assert.match(preview, /deployments: write/);
   const pages = fs.readFileSync(path.join(workflowDir, "pages.yml"), "utf8");
   assert.match(pages, /cancel-in-progress: false/);
   const workerTests = fs.readFileSync(path.join(workflowDir, "mina-worker-tests.yml"), "utf8");
-  assert.match(workerTests, /permissions:\\n  contents: read/);
+  assert.match(workerTests, /permissions:\n  contents: read/);
 });
