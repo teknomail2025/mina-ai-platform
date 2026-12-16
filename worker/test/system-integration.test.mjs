@@ -103,6 +103,8 @@ test("task integration: proposed work cannot start without approval and complete
   };
   const created = await createAgentTask({ input: { id: "task-000001", title: "Güvenlik testi", description: "Entegrasyon testi", priority: "high" }, store, now: 1000 });
   assert.equal(created.created, true);
+  const planned = await transitionAgentTask({ task: stored, nextStatus: "planned", allTasks: [stored], store, now: 1500 });
+  assert.equal(planned.updated, true);
   const noApproval = await transitionAgentTask({ task: stored, nextStatus: "in_progress", allTasks: [stored], store, now: 2000 });
   assert.equal(noApproval.reason, "approval_required");
   const approved = await transitionAgentTask({ task: stored, nextStatus: "in_progress", allTasks: [stored], approval: { approved: true, taskId: stored.id }, store, now: 3000 });
