@@ -33,7 +33,7 @@ test("63–64: retention planning selects only expired known classes; deletion i
   const bucket = { async delete(key) { store.delete(key); }, async head(key) { return store.has(key) ? { key } : null; } };
   const denied = await deleteExpiredR2Objects({ bucket, objects: plan.expired });
   assert.equal(denied.reason, "explicit_scoped_approval_required");
-  const result = await deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { verified: true, approved: true, action: "delete_r2", expiresAt: 20000, used: false, objectKeys: ["old-file"] }, now: 10000 });
+  const result = await deleteExpiredR2Objects({ bucket, objects: plan.expired, approval: { verified: true, approved: true, action: "delete_r2", approverId: "admin-b", requesterId: "admin-a", expiresAt: 20000, used: false, objectKeys: ["old-file"] }, now: 10000 });
   assert.deepEqual(result.deleted, ["old-file"]);
   assert.equal(result.verified, true);
 });
@@ -50,7 +50,7 @@ test("65: export is owner-scoped and removes secret-like fields", () => {
 
 test("66: deletion requires exact confirmation, same owner and independent verified approval", () => {
   const resources = [{ id: "task-1", owner_id: "owner-001" }];
-  const approval = { verified: true, approved: true, action: "delete_user_data", ownerId: "owner-001", expiresAt: 5000, used: false, approvalId: "approval-1" };
+  const approval = { verified: true, approved: true, action: "delete_user_data", approverId: "admin-b", requesterId: "admin-a", ownerId: "owner-001", expiresAt: 5000, used: false, approvalId: "approval-1" };
   assert.equal(createUserDataDeletionPlan({ ownerId: "owner-001", resources, confirmation: "delete", approval, now: 1000 }).valid, false);
   assert.equal(createUserDataDeletionPlan({ ownerId: "owner-001", resources: [{ id: "task-2", owner_id: "owner-002" }], confirmation: "DELETE MY DATA", approval, now: 1000 }).valid, false);
   assert.equal(createUserDataDeletionPlan({ ownerId: "owner-001", resources, confirmation: "DELETE MY DATA", approval, now: 1000 }).valid, true);
