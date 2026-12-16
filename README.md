@@ -96,3 +96,8 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## Yönetici erişim güvenliği
+
+Mevcut oturum, giriş sınırı ve erişim iptali kontrolleri ile VPS öncesi ek güvenlik gereksinimleri `docs/ADMIN_ACCESS_SECURITY.md` içinde belgelenmiştir. MFA, HttpOnly cookie geçişi ve Cloudflare WAF kuralları ayrı uygulama ve test kapılarıdır; bu dokümantasyon bunları etkinleştirmez.
+
