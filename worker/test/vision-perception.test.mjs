@@ -31,6 +31,8 @@ test("object detection count is capped and invalid inputs are harmless", () => {
   assert.equal(normalizeObjectDetections(many).length, VISION_PERCEPTION_LIMITS.maxDetections);
   assert.deepEqual(normalizeObjectDetections("not-an-array"), []);
   assert.equal(normalizeObjectDetections(many, { limit: 2 }).length, 2);
+  assert.deepEqual(normalizeObjectDetections(many, null).length, 100);
+  assert.deepEqual(normalizeObjectDetections(many, { limit: 0 }), []);
 });
 
 test("OCR text is bounded and cleaned", () => {
