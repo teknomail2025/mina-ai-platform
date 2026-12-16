@@ -25,6 +25,7 @@ test("72–73: load and concurrent request simulations enforce p95, errors and q
   const samples = await Promise.all(Array.from({ length: 40 }, async (_, index) => ({ durationMs: index < 37 ? 50 : 200, ok: index !== 39, queueDepth: index % 5 })));
   const report = evaluateLoadTest({ samples, maxP95Ms: 200, maxErrorRate: 0.03, maxQueueDepth: 4 });
   assert.equal(report.valid, true);
+  assert.equal(report.p95Ms, 200, "three tail samples in forty place the nearest-rank p95 at 200 ms");
   assert.equal(report.passed, true);
   assert.equal(evaluateLoadTest({ samples, maxP95Ms: 100, maxErrorRate: 0.03 }).passed, false);
 });
