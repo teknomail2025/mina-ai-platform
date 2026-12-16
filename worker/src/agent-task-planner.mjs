@@ -51,3 +51,28 @@ export function summarizeAgentTasks(tasks,now=Date.now()) {
  const list=Array.isArray(tasks)?tasks:[];
  return {total:list.length,proposed:list.filter(x=>x.status==="proposed").length,active:list.filter(x=>["planned","in_progress"].includes(x.status)).length,blocked:list.filter(x=>x.status==="blocked").length,overdue:list.filter(x=>Number.isFinite(x.dueAt)&&x.dueAt<now&&!["completed","cancelled"].includes(x.status)).length,completed:list.filter(x=>x.status==="completed").length};
 }
+export function decomposeAgentTask({ task, subtasks, maxSubtasks = 10 } = {}) {
+ if (!task || typeof task.id !== "string" || !SAFE_ID.test(task.id)) return { valid: false, reason: "invalid_parent_task" };
+ if (!Array.isArray(subtasks) || subtasks.length < 2 || subtasks.length > Math.min(10, Math.max(2, maxSubtasks))) return { valid: false, reason: "invalid_subtask_count" };
+ const ids = new Set();
+ const normalized = [];
+ for (const item of subtasks) {
+  if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.id !== "string" || !SAFE_ID.test(item.id) || item.id === task.id || ids.has(item.id)) return { valid: false, reason: "invalid_or_duplicate_subtask_id" };
+  ids.add(item.id);
+  const title = cleanText(item.title, 160), description = cleanText(item.description, 1000);
+  if (!title || !description) return { valid: false, reason: "subtask_text_required" };
+  const dependencies = item.dependencies == null ? [] : item.dependencies;
+  if (!Array.isArray(dependencies) || dependencies.length > 10 || dependencies.some(id => typeof id !== "string" || id === item.id) || new Set(dependencies).size !== dependencies.length) return { valid: false, reason: "invalid_subtask_dependencies" };
+  normalized.push({ id: item.id, parentId: task.id, title, description, dependencies: [...dependencies], priority: PRIORITY.has(item.priority) ? item.priority : (PRIORITY.has(task.priority) ? task.priority : "normal"), requiresApproval: true, status: "proposed" });
+ }
+ for (const item of normalized) if (item.dependencies.some(id => !ids.has(id))) return { valid: false, reason: "unknown_subtask_dependency" };
+ const byId = new Map(normalized.map(item => [item.id, item]));
+ const pending = new Set(normalized.map(item => item.id));
+ const ordered = [];
+ while (pending.size) {
+  const ready = normalized.filter(item => pending.has(item.id) && item.dependencies.every(id => !pending.has(id)));
+  if (!ready.length) return { valid: false, reason: "subtask_dependency_cycle" };
+  for (const item of ready) { pending.delete(item.id); ordered.push(byId.get(item.id)); }
+ }
+ return { valid: true, parentId: task.id, subtasks: ordered, requiresApproval: true, autoExecute: false };
+}
