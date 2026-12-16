@@ -6,7 +6,7 @@ import {
 } from "../src/security-boundary.mjs";
 
 test("origin policy allows configured web origins and origin-less native clients only", () => {
-  const env = { ALLOWED_ORIGINS: "https://mina.example,https://preview.example", DEPLOYMENT_ENV: "production" };
+  const env = { ALLOWED_ORIGINS: "https://mina.example,https://preview.example,http://localhost:8000", DEPLOYMENT_ENV: "production" };
   assert.equal(isAllowedRequestOrigin("https://mina.example", env), true);
   assert.equal(isAllowedRequestOrigin("https://attacker.example", env), false);
   assert.equal(isAllowedRequestOrigin("", env), true);
