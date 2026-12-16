@@ -52,18 +52,23 @@ function memoryTokenRoots(value) {
   return roots;
 }
 function selectRelevantMemoryNotes(memoryText,messages,maxCharacters=1200){
-  if(typeof memoryText!=="string"||!memoryText.trim()||!Array.isArray(messages))return "";
+  if(typeof memoryText!=="string"||!memoryText.trim()||!Array.isArray(messages)||!Number.isSafeInteger(maxCharacters)||maxCharacters<1)return "";
   const recentUserText=messages.filter(message=>message&&message.role==="user"&&typeof message.content==="string").slice(-3).map(message=>message.content).join(" ");
   const queryRoots=memoryTokenRoots(recentUserText);
   if(queryRoots.size===0)return "";
   const notes=memoryText.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const noteRoots=notes.map(note=>memoryTokenRoots(note));
   const frequency=new Map();
-  for(const note of notes)for(const root of memoryTokenRoots(note))frequency.set(root,(frequency.get(root)||0)+1);
+  for(const roots of noteRoots)for(const root of roots)frequency.set(root,(frequency.get(root)||0)+1);
   const ranked=notes.map((note,index)=>{
-    const noteRoots=memoryTokenRoots(note);let overlap=0;
-    for(const root of noteRoots)if(queryRoots.has(root)&&frequency.get(root)===1)overlap++;
-    return {note,index,overlap};
-  }).filter(item=>item.overlap>0).sort((a,b)=>b.overlap-a.overlap||a.index-b.index);
+    let score=0,matched=0;
+    for(const root of noteRoots[index]){
+      if(!queryRoots.has(root))continue;
+      matched++;
+      score+=1/(frequency.get(root)||1);
+    }
+    return {note,index,score,matched};
+  }).filter(item=>item.score>=1).sort((a,b)=>b.score-a.score||b.matched-a.matched||a.index-b.index);
   const selected=[];let used=0;
   for(const item of ranked){
     const separator=selected.length?1:0;
