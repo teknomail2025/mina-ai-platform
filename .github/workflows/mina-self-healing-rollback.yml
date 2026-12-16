@@ -1,0 +1,133 @@
+name: Mina self-healing rollback review
+run-name: Mina rollback ${{ inputs.target_commit_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_commit_sha:
+        description: Exact merged Mina self-healing repair commit to revert
+        required: true
+        type: string
+      reason:
+        description: Why rollback is required
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate-rollback:
+    name: Prepare and test rollback in isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify target and create rollback patch
+        env:
+          TARGET_SHA: ${{ inputs.target_commit_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid target commit SHA." >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$TARGET_SHA" origin/main || { echo "Target commit is not merged into main." >&2; exit 1; }
+          SUBJECT="$(git show -s --format=%s "$TARGET_SHA")"
+          AUTHOR="$(git show -s --format=%ae "$TARGET_SHA")"
+          [[ "$SUBJECT" == "Mina self-healing: validated repair "* ]] || { echo "Only a Mina self-healing repair commit can be reverted." >&2; exit 1; }
+          [[ "$AUTHOR" == "mina-self-healing[bot]@users.noreply.github.com" ]] || { echo "Target commit is not authored by the self-healing bot." >&2; exit 1; }
+          while IFS= read -r path; do
+            case "$path" in
+              worker/src/index.js|app.js|auth.js|voice.js|i18n.js) ;;
+              *) echo "Target commit changes a protected path: $path" >&2; exit 1 ;;
+            esac
+          done < <(git diff-tree --no-commit-id --name-only -r "$TARGET_SHA")
+          git revert --no-commit "$TARGET_SHA"
+          git diff --cached --check
+          git diff --binary > "$RUNNER_TEMP/rollback.patch"
+          test -s "$RUNNER_TEMP/rollback.patch"
+          printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/base-sha.txt"
+          printf '%s\n' "$TARGET_SHA" > "$RUNNER_TEMP/target-sha.txt"
+      - name: Check JavaScript syntax
+        run: |
+          node --check worker/src/index.js
+          node --check app.js
+          node --check auth.js
+          node --check voice.js
+          node --check i18n.js
+      - name: Run regression and self-healing tests
+        run: node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)
+      - name: Validate Worker bundle without deployment
+        run: npx --yes wrangler@4.167.0 deploy --dry-run --config worker/wrangler.production.toml
+      - name: Upload tested rollback patch
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mina-rollback-patch
+          path: |
+            ${{ runner.temp }}/rollback.patch
+            ${{ runner.temp }}/base-sha.txt
+            ${{ runner.temp }}/target-sha.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  create-rollback-review-pr:
+    name: Create review-only rollback PR
+    needs: validate-rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Download tested rollback artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mina-rollback-patch
+          path: ${{ runner.temp }}/mina-rollback
+      - name: Checkout exact tested target
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.target_commit_sha }}
+          fetch-depth: 0
+      - name: Create rollback review branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ inputs.target_commit_sha }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          BASE_SHA="$(cat "$RUNNER_TEMP/mina-rollback/base-sha.txt")"
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git fetch origin main --quiet
+          git merge-base --is-ancestor "$BASE_SHA" origin/main || { echo "Tested base is no longer in main; rerun rollback." >&2; exit 1; }
+          git switch --detach "$BASE_SHA"
+          git apply --check "$RUNNER_TEMP/mina-rollback/rollback.patch"
+          git apply "$RUNNER_TEMP/mina-rollback/rollback.patch"
+          git diff --check
+          BRANCH="mina/rollback-${TARGET_SHA:0:12}"
+          git config user.name "mina-self-healing[bot]"
+          git config user.email "mina-self-healing[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add -- worker/src/index.js app.js auth.js voice.js i18n.js
+          git diff --cached --quiet && { echo "Rollback patch is empty." >&2; exit 1; }
+          git commit -m "Mina self-healing: rollback ${TARGET_SHA:0:12}"
+          git push origin "$BRANCH"
+          {
+            echo "## Tested rollback proposal"
+            echo
+            echo "- Reverts repair commit: `$TARGET_SHA`"
+            echo "- Tested base: `$BASE_SHA`"
+            echo "- Reason: $REASON"
+            echo
+            echo "**This is a review-only rollback PR. No merge or deployment was performed.**"
+            echo "The isolated rollback tests and Wrangler dry-run passed before this PR was created."
+          } > "$RUNNER_TEMP/rollback-pr-body.md"
+          gh pr create --base main --head "$BRANCH" --title "Mina self-healing: rollback ${TARGET_SHA:0:12}" --body-file "$RUNNER_TEMP/rollback-pr-body.md"
