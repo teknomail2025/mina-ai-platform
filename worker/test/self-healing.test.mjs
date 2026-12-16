@@ -703,3 +703,24 @@ test("isolated repair runner rejects test-suite, workflow, migration, and config
   assert.ok(workflow.includes("git merge-base --is-ancestor"));
   assert.ok(workflow.includes("persist-credentials: false"));
 });
+
+test("rollback workflow only reverts merged bot repairs and requires isolated validation before a review PR", async () => {
+  const fs = await import("node:fs");
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-rollback.yml", import.meta.url), "utf8");
+  assert.ok(workflow.includes("workflow_dispatch:"));
+  assert.ok(workflow.includes("git merge-base --is-ancestor"));
+  assert.ok(workflow.includes("Mina self-healing: validated repair "));
+  assert.ok(workflow.includes("mina-self-healing[bot]@users.noreply.github.com"));
+  assert.ok(workflow.includes("git revert --no-commit"));
+  assert.ok(workflow.includes("node --test worker/test"));
+  assert.ok(workflow.includes("wrangler@4.167.0 deploy --dry-run"));
+  assert.ok(workflow.includes("needs: validate-rollback"));
+  assert.ok(workflow.includes("No merge or deployment was performed"));
+  const validationJob = workflow.slice(workflow.indexOf("validate-rollback:"), workflow.indexOf("create-rollback-review-pr:"));
+  assert.ok(validationJob.includes("contents: read"));
+  assert.ok(!validationJob.includes("GH_TOKEN"));
+  const creationJob = workflow.slice(workflow.indexOf("create-rollback-review-pr:"));
+  assert.ok(creationJob.includes("contents: write"));
+  assert.ok(creationJob.includes("pull-requests: write"));
+  assert.ok(!creationJob.includes("wrangler deploy"));
+});
