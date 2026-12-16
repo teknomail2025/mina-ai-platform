@@ -36,6 +36,7 @@ test("critical actions require an independent, matching, unexpired unused approv
   assert.equal(evaluateCriticalActionApproval("user_data_export", "admin-1", { ...approval, action: "backup_restore" }, 1000).reason, "approval_mismatch");
   assert.equal(evaluateCriticalActionApproval("user_data_export", "admin-1", { ...approval, consumedAt: 200 }, 1000).reason, "approval_expired_or_consumed");
   assert.equal(evaluateCriticalActionApproval("user_data_export", "admin-1", { ...approval, expiresAt: 900 }, 1000).reason, "approval_expired_or_consumed");
+  assert.equal(evaluateCriticalActionApproval("user_data_export", "admin-1", { ...approval, expiresAt: "5000" }, 1000).reason, "approval_expired_or_consumed");
 });
 test("approval gate fails closed for unknown actions or missing actor", () => {
   assert.equal(evaluateCriticalActionApproval("anything", "admin-1", {}).allowed, false);
