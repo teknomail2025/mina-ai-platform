@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const worker = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
-const contract = readFileSync(new URL("../../docs/API_CONTRACTS.md", import.meta.url), "utf8");
+const contract = readFileSync(new URL("../../docs/ARCHITECTURE_CODEBASE_AUDIT.md", import.meta.url), "utf8");
 
 test("API contract catalogue covers every literal route/method in the Worker router", () => {
   const routes = new Set();
