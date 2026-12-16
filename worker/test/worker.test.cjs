@@ -3321,3 +3321,32 @@ test("explicit memory note classifier rejects sensitive secrets before persisten
   const classify = new Function("containsSensitiveMemoryData", helper[0] + "; return classifyExplicitMemoryNote;")(value => /password|api[_ -]?key/i.test(String(value)));
   assert.deepEqual(classify("API_KEY=example-secret"), { accepted: false, reason: "sensitive" });
 });
+
+
+test("memory freshness detector flags explicit corrections that overlap an existing note", () => {
+  const helpers = workerSource.match(/function detectMemoryFreshnessConflict\([\s\S]*?\n\}/);
+  assert.ok(helpers, "Worker must detect explicit memory correction conflicts");
+  const roots = value => new Set(String(value||"").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i").match(/[a-z0-9]{3,}/g)||[]);
+  const detect = new Function("memoryTokenRoots", helpers[0] + "; return detectMemoryFreshnessConflict;")(roots);
+  const result = detect("Mina Türkçe konuşur ve Türkçe yanıt verir.", "Mina artık Türkçe konuşmuyor.");
+  assert.equal(result.reviewRequired, true);
+  assert.equal(result.matches[0], "Mina Türkçe konuşur ve Türkçe yanıt verir.");
+});
+
+test("memory freshness detector does not infer conflicts without explicit correction language", () => {
+  const helpers = workerSource.match(/function detectMemoryFreshnessConflict\([\s\S]*?\n\}/);
+  const roots = value => new Set(String(value||"").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i").match(/[a-z0-9]{3,}/g)||[]);
+  const detect = new Function("memoryTokenRoots", helpers[0] + "; return detectMemoryFreshnessConflict;")(roots);
+  assert.deepEqual(detect("Mina Türkçe konuşur.", "Mina İngilizce öğreniyor."), {reviewRequired:false,matches:[]});
+  assert.deepEqual(detect("Mina Türkçe konuşur.", "Artık İstanbul'da yaşıyorum."), {reviewRequired:false,matches:[]});
+});
+
+test("memory freshness detector leaves old notes intact and only reports candidate matches", () => {
+  const helpers = workerSource.match(/function detectMemoryFreshnessConflict\([\s\S]*?\n\}/);
+  const roots = value => new Set(String(value||"").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i").match(/[a-z0-9]{3,}/g)||[]);
+  const detect = new Function("memoryTokenRoots", helpers[0] + "; return detectMemoryFreshnessConflict;")(roots);
+  const original = "Mina Türkçe konuşur.";
+  const result = detect(original, "Mina artık Türkçe konuşmuyor.");
+  assert.equal(original, "Mina Türkçe konuşur.");
+  assert.equal(result.reviewRequired, true);
+});
