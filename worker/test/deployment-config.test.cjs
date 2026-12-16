@@ -89,6 +89,7 @@ test("GitHub Actions use immutable action SHAs and secret-bearing Preview runs o
   const workflowDir = path.join(root, ".github/workflows");
   const pinnedFiles = [
     "mina-worker-tests.yml",
+    "test-pr.yml",
     "pages.yml",
     "preview-smoke.yml",
     "validate-pr.yml",
