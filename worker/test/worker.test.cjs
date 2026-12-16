@@ -3284,7 +3284,7 @@ test("GitHub OAuth routes require Mina admin auth, consume callback state once, 
   assert.equal(githubStore.states.size,0);
   assert.ok(githubStore.connection.access_token_enc);
   assert.doesNotMatch(githubStore.connection.access_token_enc,/ghu_test_access_token/);
-  const replay=await worker.fetch(callbackRequest,{...githubEnv,MINA_DB:worker.__testDb});
+  const replay=await worker.fetch(callbackRequest,{...githubEnv,MINA_DB:mockDb});
   assert.match(replay.headers.get("Location"),/github=failed/);
 
   const status=await call(worker,"/api/github/status",{token,env:githubEnv});
