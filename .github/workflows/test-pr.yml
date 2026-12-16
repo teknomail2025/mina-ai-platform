@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate backup script syntax
+        run: bash -n worker/scripts/backup-production.sh
       - name: Validate Worker and run tests
         run: |
           node --check worker/src/index.js
