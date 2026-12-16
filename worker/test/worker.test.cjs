@@ -3233,7 +3233,7 @@ test("GitHub OAuth routes require Mina admin auth, consume callback state once, 
     GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback"
   };
   const githubRequests=[];
-  const {worker,githubStore}=createWorker(async(target,options={})=>{
+  const {worker,githubStore,mockDb}=createWorker(async(target,options={})=>{
     githubRequests.push({target,options});
     if(target==="https://github.com/login/oauth/access_token") {
       const form=new URLSearchParams(options.body||"");
@@ -3278,7 +3278,7 @@ test("GitHub OAuth routes require Mina admin auth, consume callback state once, 
   assert.equal(githubStore.states.size,1);
   const state=authorization.searchParams.get("state");
   const callbackRequest=new Request("https://mina-test.workers.dev/api/github/callback?code=temporary-code&state="+encodeURIComponent(state));
-  const callback=await worker.fetch(callbackRequest,{...githubEnv,MINA_DB:worker.__testDb});
+  const callback=await worker.fetch(callbackRequest,{...githubEnv,MINA_DB:mockDb});
   assert.equal(callback.status,302);
   assert.match(callback.headers.get("Location"),/github=connected/);
   assert.equal(githubStore.states.size,0);
