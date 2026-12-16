@@ -6,7 +6,6 @@ preview_urls = true
 [vars]
 DEPLOYMENT_ENV = "production"
 ALLOWED_ORIGINS = "https://teknomail2025.github.io"
-ALLOW_LOCAL_ORIGINS = "false"
 GEMINI_MODEL = "gemini-3.8-flash"
 
 [[d1_databases]]
@@ -26,8 +25,7 @@ crons = ["* * * * *"]
 
 [previews.vars]
 DEPLOYMENT_ENV = "preview"
-ALLOWED_ORIGINS = "https://teknomail2025.github.io,http://localhost:8000,http://127.0.0.1:8000"
-ALLOW_LOCAL_ORIGINS = "true"
+ALLOWED_ORIGINS = "https://teknomail2025.github.io"
 GEMINI_MODEL = "gemini-3.8-flash"
 
 [[previews.d1_databases]]
