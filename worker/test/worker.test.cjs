@@ -343,7 +343,7 @@ function createWorker(fetchOverride) {
             }
           };
         },
-        first: async () => sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row,
+        first: async () => sql.startsWith("SELECT access_token_enc") && sql.includes("mina_github_connection") ? (githubStore.connection ? {...githubStore.connection} : null) : sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row,
         run: async () => ({ success: true })
       };
     },
