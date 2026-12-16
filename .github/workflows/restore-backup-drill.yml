@@ -36,4 +36,5 @@ jobs:
           BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
           BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
           AGE_IDENTITY: ${{ secrets.AGE_IDENTITY }}
-        run: bash worker/scripts/restore-backup-drill.sh "${{ inputs.archive_name }}"
+          ARCHIVE_NAME: ${{ inputs.archive_name }}
+        run: bash worker/scripts/restore-backup-drill.sh "$ARCHIVE_NAME"
