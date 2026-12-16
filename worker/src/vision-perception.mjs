@@ -86,7 +86,7 @@ export function compareImageObservations(images) {
   }
 
   const normalized = images.map((image, index) => {
-    const id = cleanText(image?.id, 80) || \`image-\${index + 1}\`;
+    const id = cleanText(image?.id, 80) || "image-" + (index + 1);
     const objects = [...new Set((Array.isArray(image?.objects) ? image.objects : [])
       .map(normalizeComparable).filter(Boolean))];
     const lines = [...new Set(cleanText(image?.text, MAX_TEXT_LENGTH)
