@@ -430,7 +430,7 @@ async function verifySession(request, env) {
 async function verifyAdminStepUp(request, env) {
   const secret = env.ADMIN_TOTP_SECRET;
   const code = request.headers.get("X-Mina-TOTP") || "";
-  if (!secret || !env.MINA_DB || !/^\\d{6}$/.test(code)) return false;
+  if (!secret || !env.MINA_DB || code.length !== 6 || !Array.from(code).every(character => character >= "0" && character <= "9")) return false;
   try {
     await env.MINA_DB.prepare("CREATE TABLE IF NOT EXISTS mina_admin_mfa_state (id INTEGER PRIMARY KEY CHECK (id = 1), last_accepted_step INTEGER NOT NULL DEFAULT -1, updated_at INTEGER NOT NULL)").run();
     const current = await env.MINA_DB.prepare("SELECT last_accepted_step FROM mina_admin_mfa_state WHERE id = 1").first();
@@ -755,7 +755,9 @@ export default {
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
   if(!(await verifySession(request,env))) { if(request.headers.has("Authorization")) await recordLoginSecurityEvent(env,request,"invalid_session","invalid_session"); return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors); }
-  const stepUpRequired = request.method==="POST" && (url.pathname==="/api/admin/discipline/review" || /^\\/api\\/admin\\/self-healing\\/proposals\\/[0-9a-f-]{36}\\/(?:review|generate-patch)$/i.test(url.pathname));
+  const pathParts = url.pathname.split("/");
+  const isSensitiveProposalAction = pathParts.length === 7 && pathParts[1] === "api" && pathParts[2] === "admin" && pathParts[3] === "self-healing" && pathParts[4] === "proposals" && pathParts[5].length === 36 && ["review","generate-patch"].includes(pathParts[6]);
+  const stepUpRequired = request.method==="POST" && (url.pathname==="/api/admin/discipline/review" || isSensitiveProposalAction);
   if(stepUpRequired && !(await verifyAdminStepUp(request,env))) return json({error:"Bu hassas işlem için geçerli, kullanılmamış yönetici TOTP kodu gerekli. ADMIN_TOTP_SECRET tanımlanmalıdır."},403,cors);
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
