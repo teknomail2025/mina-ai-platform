@@ -188,7 +188,8 @@ test("GitHub token encryption authenticates ciphertext and requires a dedicated 
   assert.equal(await decryptGitHubSecret(encrypted, secret), "ghu_private_access_token");
   await assert.rejects(() => decryptGitHubSecret(encrypted, "different-test-only-encryption-secret-32chars"));
   await assert.rejects(() => encryptGitHubSecret("token", "short"));
-  const tampered = encrypted.slice(0, -1) + (encrypted.endsWith("A") ? "B" : "A");
+  const tamperIndex = Math.floor(encrypted.length / 2);
+  const tampered = encrypted.slice(0, tamperIndex) + (encrypted[tamperIndex] === "A" ? "B" : "A") + encrypted.slice(tamperIndex + 1);
   await assert.rejects(() => decryptGitHubSecret(tampered, secret));
 });
 
