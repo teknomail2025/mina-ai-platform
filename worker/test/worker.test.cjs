@@ -1951,6 +1951,7 @@ test("CORS does not authorize an unlisted website origin", async () => {
     headers: { Origin: "https://example.invalid" }
   });
   const response = await worker.fetch(request, env);
+  assert.equal(response.status, 403);
   assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "https://example.invalid");
 });
 
@@ -1975,6 +1976,7 @@ test("localhost and loopback origins are denied in every environment and on ever
       };
       if (deploymentEnv === undefined) delete vars.DEPLOYMENT_ENV;
       const response = await worker.fetch(request, vars);
+      assert.equal(response.status, 403, deploymentEnv + ": " + origin);
       assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), origin, deploymentEnv + ": " + origin);
     }
   }
@@ -1985,10 +1987,15 @@ test("only the exact configured HTTPS frontend origin receives CORS authorizatio
   const allowed = await worker.fetch(new Request("https://mina-test.workers.dev/api/health", {
     headers: { Origin: "https://teknomail2025.github.io" }
   }), env);
+  assert.equal(allowed.status, 200);
   assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), "https://teknomail2025.github.io");
+
+  const noOrigin = await worker.fetch(new Request("https://mina-test.workers.dev/api/health"), env);
+  assert.equal(noOrigin.status, 200, "non-browser/API clients without an Origin header remain subject to endpoint authentication");
 
   for (const origin of ["https://sub.teknomail2025.github.io", "http://teknomail2025.github.io", "https://example.invalid", "null"]) {
     const response = await worker.fetch(new Request("https://mina-test.workers.dev/api/health", { headers: { Origin: origin } }), env);
+    assert.equal(response.status, 403, origin);
     assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), origin);
   }
 });
