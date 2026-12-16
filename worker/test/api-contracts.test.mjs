@@ -30,6 +30,6 @@ test("shared request/response validation primitives remain present", () => {
 
 test("API compatibility policy explicitly protects unversioned clients", () => {
   assert.match(contract, /Existing unversioned routes remain supported/);
-  assert.match(contract, /api\\/v2/);
+  assert.ok(contract.includes("/api/v2/"));
   assert.match(contract, /Deprecations require client inventory/);
 });
