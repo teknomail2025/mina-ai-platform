@@ -36,6 +36,19 @@ function isValidMemoryText(value) {
     && new TextEncoder().encode(value).byteLength <= 8000
     && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
 }
+function classifyExplicitMemoryNote(value) {
+  const note=String(value||"").trim();
+  if(!note)return {accepted:false,reason:"empty"};
+  if(containsSensitiveMemoryData(note))return {accepted:false,reason:"sensitive"};
+  const temporaryPatterns=[
+    /\b(?:bugün|yarın|dün|bu akşam|bu gece|şu an|az sonra|birazdan)\b/i,
+    /\b(?:haftaya|gelecek hafta|önümüzdeki hafta|bu hafta|önümüzdeki günlerde)\b/i,
+    /\b(?:hatırlat|hatırlatma|geçici görev|tek seferlik|sadece bugün|bu seferlik)\b/i,
+    /\b(?:saat\s*\d{1,2}(?::\d{2})?|\d{1,2}\s*(?:dakika|saat) sonra)\b/i
+  ];
+  if(temporaryPatterns.some(pattern=>pattern.test(note)))return {accepted:false,reason:"temporary"};
+  return {accepted:true,reason:"explicit_durable_request"};
+}
 const MEMORY_STOP_WORDS = new Set(["ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
 const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü","a","e"];
 function memoryTokenRoots(value) {
@@ -1314,7 +1327,8 @@ export default {
     const note=rememberMatch[1].trim();
     if(!note||Array.from(note).length>1500||new TextEncoder().encode(note).byteLength>6000||/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(note))return json({error:"Hafızaya eklenecek not 1-1500 karakter arasında olmalı ve geçersiz kontrol karakteri içermemeli."},400,cors);
     if(containsSensitiveMemoryData(note))return json({choices:[{message:{role:"assistant",content:"Baba, güvenliğin için şifre, API anahtarı, erişim belirteci veya ödeme bilgisi gibi sırları hafızama kaydetmiyorum."}}],provider:"Mina Core",memory_saved:false},200,cors);
-    if(/\b(?:yarın|bugün|bu akşam|şu an|geçici hatırlatma|hatırlat)\b/i.test(note))return json({choices:[{message:{role:"assistant",content:"Baba, geçici hatırlatmaları kalıcı hafızama eklemiyorum. Uzun süre geçerli bir bilgiyse yeniden yazabilirsin."}}],provider:"Mina Core",memory_saved:false},200,cors);
+    const memoryDecision=classifyExplicitMemoryNote(note);
+    if(!memoryDecision.accepted)return json({choices:[{message:{role:"assistant",content:memoryDecision.reason==="sensitive"?"Baba, güvenliğin için hassas erişim bilgilerini hafızama kaydetmiyorum.":"Baba, bu not geçici bir zamana veya hatırlatmaya bağlı görünüyor; kalıcı hafızama eklemedim."}}],provider:"Mina Core",memory_saved:false,memory_rejected_reason:memoryDecision.reason},200,cors);
     await ensureMemorySchema(env.MINA_DB);
     await env.MINA_DB.prepare("INSERT OR IGNORE INTO mina_admin_memory (id, memory_text, updated_at) VALUES (1, '', ?)").bind(Date.now()).run();
     let currentMemory="";
