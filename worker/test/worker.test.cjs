@@ -7,9 +7,9 @@ const workerDir = path.resolve(__dirname, "..");
 const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.json"), "utf8"));
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
-  .replace(/^import \{ isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders \} from "\.\/security-boundary\.mjs";\s*/, "")
-  .replace(/^import \{ verifyTotp \} from "\.\/admin-mfa\.mjs";\s*/, "")
-  .replace(/^import \{ recordAdminSecurityEvent \} from "\.\/admin-security-monitor\.mjs";\s*/, "")
+  .replace('import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";', "")
+  .replace('import { verifyTotp } from "./admin-mfa.mjs";', "")
+  .replace('import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace('import { buildTurkishVoiceInstructions } from "./turkish-voice-profile.mjs";', 'const buildTurkishVoiceInstructions = () => "Türkiye Türkçesi; sıcak, doğal, sakin ve güvenli konuşma profili.";')
   .replace("export default {", [
