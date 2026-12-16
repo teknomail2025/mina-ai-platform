@@ -56,6 +56,8 @@ function selectRelevantMemoryNotes(memoryText,messages,maxCharacters=1200){
   const recentUserText=messages.filter(message=>message&&message.role==="user"&&typeof message.content==="string").slice(-3).map(message=>message.content).join(" ");
   const queryRoots=memoryTokenRoots(recentUserText);
   if(queryRoots.size===0)return "";
+  const normalizedQuery=recentUserText.toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i");
+  const projectContext=/proje|yazilim|uygulama/.test(normalizedQuery);
   const notes=memoryText.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
   const noteRoots=notes.map(note=>memoryTokenRoots(note));
   const frequency=new Map();
@@ -66,6 +68,10 @@ function selectRelevantMemoryNotes(memoryText,messages,maxCharacters=1200){
       if(!queryRoots.has(root))continue;
       matched++;
       score+=1/(frequency.get(root)||1);
+    }
+    if(projectContext&&/(?:degisiklik|test|kod|yayin|surum|release)/.test(note.toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i"))){
+      score+=1;
+      matched++;
     }
     return {note,index,score,matched};
   }).filter(item=>item.score>=1).sort((a,b)=>b.score-a.score||b.matched-a.matched||a.index-b.index);
