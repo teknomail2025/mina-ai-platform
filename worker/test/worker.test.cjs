@@ -14,12 +14,19 @@ const taskSafetyPolicyForTests = new Function(taskSafetySourceForTests + "\nretu
 // Remove ESM export prefixes while preserving async function declarations for the CJS harness.
 const observabilitySourceForTests = fs.readFileSync(path.join(workerDir, "src/performance-observability.mjs"), "utf8").replace(/^export (async )?function /gm, "$1function ").replace(/^export const /gm, "const ");
 const observabilityForTests = new Function(observabilitySourceForTests + "\nreturn { createCorrelationContext, classifyProviderFailure };")();
+
+const githubOAuthSourceForTests = fs.readFileSync(path.join(workerDir, "src/github-oauth-security.mjs"), "utf8")
+  .replace(/^export async function /gm, "async function ")
+  .replace(/^export function /gm, "function ");
+const githubOAuthForTests = new Function(githubOAuthSourceForTests + "\nreturn { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease };")();
+
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
   .replace('import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";', "")
+  .replace('import { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } from "./github-oauth-security.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
   .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
@@ -333,7 +340,7 @@ function createWorker(fetchOverride) {
       return [];
     }
   };
-  const worker = new Function("minaTraining", "fetch", "observabilityForTests", workerSource)(training, mockFetch, observabilityForTests);
+  const worker = new Function("minaTraining", "fetch", "observabilityForTests", "githubOAuthForTests", workerSource)(training, mockFetch, observabilityForTests, githubOAuthForTests);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
