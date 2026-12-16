@@ -1,7 +1,7 @@
 # Mina performance, provider resilience and release gates — roadmap 71–80
 
 ## 71. API response time
-The Worker now emits a correlation ID in `X-Mina-Request-ID`, logs request start/completion/failure events, and reports successful AI request duration. `createLatencyRecorder` and `measureOperation` provide bounded p50/p95 measurement helpers for service adapters. Latency samples are not yet persisted or exposed as a historical production dashboard.
+The Worker now emits a correlation ID in `X-Mina-Request-ID`, logs request start, AI success/failure and unexpected Worker failure events, and reports successful AI request duration. The correlation header is exposed to allowed browser clients. `createLatencyRecorder` and `measureOperation` provide bounded p50/p95 measurement helpers for service adapters. Latency samples are not yet persisted or exposed as a historical production dashboard.
 
 ## 72–73. Load and concurrency validation
 `evaluateLoadTest` evaluates response samples against p95 latency, error-rate and queue-depth limits. Regression tests simulate concurrent request completions and threshold breaches. This is a deterministic unit-level load simulation, not a real Cloudflare stress test; production concurrency/load testing still needs a controlled staging environment and explicit rate/cost limits.
