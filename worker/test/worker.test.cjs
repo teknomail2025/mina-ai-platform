@@ -33,6 +33,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
 const MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyForTests)};
 const MINA_TASK_SAFETY_POLICY = ${JSON.stringify(taskSafetyPolicyForTests)};
 const { createCorrelationContext, classifyProviderFailure } = observabilityForTests;
+const { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } = githubOAuthForTests;
 const DEFAULT_MODEL =`);
 
 const env = {
