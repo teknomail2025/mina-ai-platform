@@ -21,7 +21,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
     'const verifyTotp = async () => ({ valid: false, matchedStep: null });',
     'const recordAdminSecurityEvent = async () => ({ id: "test-event", severity: "info" });',
     'const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {',
-  ].join("\\n"));
+  ].join("\n"));
 
 const env = {
   ALLOWED_ORIGINS: "https://teknomail2025.github.io",
