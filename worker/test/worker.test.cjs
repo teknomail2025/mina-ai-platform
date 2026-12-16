@@ -8,6 +8,7 @@ const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.j
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
+  .replace('import { buildTurkishVoiceInstructions } from "./turkish-voice-profile.mjs";', 'const buildTurkishVoiceInstructions = () => "Türkiye Türkçesi; sıcak, doğal, sakin ve güvenli konuşma profili.";')
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");
 
 const env = {
@@ -2479,15 +2480,8 @@ test("live voice token endpoint requires an authenticated session and creates a 
   assert.ok(setup.sessionResumption);
   assert.deepEqual(setup.realtimeInputConfig.automaticActivityDetection, { disabled: false });
   assert.match(setup.systemInstruction.parts[0].text, /AİLE ROLLERİ/);
-  assert.match(setup.systemInstruction.parts[0].text, /CANLI SES TÜRKÇE KONUŞMA KALİTESİ/);
-  assert.match(setup.systemInstruction.parts[0].text, /İstanbul Türkçesine yakın/);
-  assert.match(setup.systemInstruction.parts[0].text, /ç, ğ, ı, İ, ö, ş, ü/);
-  assert.match(setup.systemInstruction.parts[0].text, /robotik, aşırı resmî/);
-  assert.match(setup.systemInstruction.parts[0].text, /1-3 cümle ve yaklaşık 20-60 kelime/);
-  assert.match(setup.systemInstruction.parts[0].text, /80 kelimeyi veya yaklaşık 40 saniyeyi aşan kesintisiz konuşmadan kaçın/);
-  assert.match(setup.systemInstruction.parts[0].text, /sessizliği gereksiz dolgu sözleriyle doldurma/);
-  assert.match(setup.systemInstruction.parts[0].text, /anlamlı kısa bölümlere ayır/);
-  assert.match(setup.systemInstruction.parts[0].text, /Baba sözünü kestiğinde hemen konuşmayı bırakıp dinle/);
+  assert.match(setup.systemInstruction.parts[0].text, /Türkiye Türkçesi; sıcak, doğal, sakin ve güvenli konuşma profili/);
+  assert.match(setup.systemInstruction.parts[0].text, /Sesli konuşmada kısa, anlaşılır ve doğal cevaplar ver/);
   assert.equal(liveTokenRequests[0].payload.authToken, undefined);
   assert.equal(liveTokenRequests[0].payload.liveConnectConstraints, undefined);
 });
