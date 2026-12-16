@@ -52,7 +52,7 @@ jobs:
           done < <(git diff-tree --no-commit-id --name-only -r "$TARGET_SHA")
           git revert --no-commit "$TARGET_SHA"
           git diff --cached --check
-          git diff --binary > "$RUNNER_TEMP/rollback.patch"
+          git diff --cached --binary > "$RUNNER_TEMP/rollback.patch"
           test -s "$RUNNER_TEMP/rollback.patch"
           printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/base-sha.txt"
           printf '%s\n' "$TARGET_SHA" > "$RUNNER_TEMP/target-sha.txt"
