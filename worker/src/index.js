@@ -241,7 +241,7 @@ function corsHeaders(request, env) {
   const configured = (env.ALLOWED_ORIGINS || "").split(",").map(v=>v.trim()).filter(Boolean);
   let isLocalOrigin = false;
   try {
-    const hostname = new URL(origin).hostname.toLowerCase();
+    const hostname = new URL(origin).hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
     isLocalOrigin = hostname === "localhost"
       || hostname.endsWith(".localhost")
       || hostname === "::1"
