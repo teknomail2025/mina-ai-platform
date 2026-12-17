@@ -407,6 +407,20 @@ async function readSessionPayload(request, env) {
     return payload;
   } catch { return null; }
 }
+function githubFrontendRedirect(status) {
+  const outcome = ["connected", "denied", "failed"].includes(status) ? status : "failed";
+  const destination = new URL("https://teknomail2025.github.io/");
+  destination.searchParams.set("github", outcome);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      "Location": destination.toString(),
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer"
+    }
+  });
+}
+
 function githubOAuthConfigured(env) {
   return !!env
     && typeof env.GITHUB_CLIENT_ID === "string"
