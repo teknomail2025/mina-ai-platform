@@ -407,6 +407,22 @@ async function readSessionPayload(request, env) {
     return payload;
   } catch { return null; }
 }
+async function recordLoginSecurityEvent(env, request, type, reasonCode, attemptCount = null) {
+  try {
+    if (!env?.MINA_DB) return false;
+    await recordAdminSecurityEvent(env.MINA_DB, {
+      ip: request?.headers?.get("CF-Connecting-IP") || "unknown",
+      type,
+      reasonCode,
+      attemptCount,
+      now: Math.floor(Date.now() / 1000)
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function verifyAdminStepUp(request, env) {
   const secret = env.ADMIN_TOTP_SECRET;
   const code = request.headers.get("X-Mina-TOTP") || "";
