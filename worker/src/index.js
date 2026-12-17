@@ -3,6 +3,7 @@ import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-heal
 import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";
 import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";
+import { collectAdminDataExport } from "./data-governance.mjs";
 import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";
 import { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } from "./github-oauth-security.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
@@ -858,6 +859,36 @@ export default {
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  if(url.pathname==="/api/admin/data/export"&&request.method==="POST"){
+    const parsed=await readJsonLimited(request,1024);
+    if(parsed.tooLarge)return json({error:"Dışa aktarma isteği çok büyük."},413,cors);
+    if(parsed.invalid||parsed.value?.confirmation!=="EXPORT MY DATA")return json({error:"Dışa aktarmayı onaylamak için EXPORT MY DATA yaz."},400,cors);
+    const ownerId=String(env.ADMIN_USERNAME||"admin");
+    const auditId=crypto.randomUUID(),now=Date.now();
+    try{
+      await env.MINA_DB.prepare("INSERT INTO mina_data_lifecycle_audit (id,owner_id,operation,status,scope_json,approval_id,verification_json,created_at,completed_at) VALUES (?,?,'export_requested','pending',?,NULL,NULL,?,NULL)")
+        .bind(auditId,ownerId,JSON.stringify({scope:"single-admin-d1-records"}),now).run();
+    }catch{return json({error:"Dışa aktarma denetim kaydı oluşturulamadı."},503,cors);}
+    const exported=await collectAdminDataExport({db:env.MINA_DB,ownerId,now});
+    if(!exported.valid){
+      try{await env.MINA_DB.prepare("UPDATE mina_data_lifecycle_audit SET status='failed',completed_at=?,verification_json=? WHERE id=? AND owner_id=? AND status='pending'")
+        .bind(Date.now(),JSON.stringify({reason:exported.reason}),auditId,ownerId).run();}catch{}
+      return json({error:"Verilerin tamamı güvenli biçimde okunamadı; dışa aktarma durduruldu."},503,cors);
+    }
+    const encoded=JSON.stringify(exported);
+    if(new TextEncoder().encode(encoded).byteLength>5_000_000){
+      try{await env.MINA_DB.prepare("UPDATE mina_data_lifecycle_audit SET status='failed',completed_at=?,verification_json=? WHERE id=? AND owner_id=? AND status='pending'")
+        .bind(Date.now(),JSON.stringify({reason:"export_size_limit"}),auditId,ownerId).run();}catch{}
+      return json({error:"Dışa aktarma 5 MB sınırını aşıyor; veri eksiltilmeden işlem durduruldu."},413,cors);
+    }
+    const counts=Object.fromEntries(Object.entries(exported.data).map(([key,value])=>[key,value.length]));
+    try{
+      const completed=await env.MINA_DB.prepare("UPDATE mina_data_lifecycle_audit SET operation='export_completed',status='completed',completed_at=?,verification_json=? WHERE id=? AND owner_id=? AND status='pending'")
+        .bind(Date.now(),JSON.stringify({recordCounts:counts,bytes:new TextEncoder().encode(encoded).byteLength}),auditId,ownerId).run();
+      if(Number(completed.meta?.changes??completed.changes??0)!==1)return json({error:"Dışa aktarma denetim kaydı doğrulanamadı."},503,cors);
+    }catch{return json({error:"Dışa aktarma tamamlandı ancak denetim kaydı doğrulanamadı; dosya sunulmadı."},503,cors);}
+    return new Response(encoded,{status:200,headers:{...cors,"Content-Type":"application/json; charset=utf-8","Content-Disposition":"attachment; filename=mina-data-export.json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+  }
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(url.pathname==="/api/github/status"&&request.method==="GET"){
     if(!githubOAuthConfigured(env))return json({configured:false,connected:false,message:"GitHub App ayarları henüz tamamlanmadı."},200,{...cors,"Cache-Control":"no-store"});
