@@ -253,7 +253,7 @@ function corsHeaders(request, env) {
   const isNonProductionEnvironment = env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview";
   const allowLocalOrigins = isNonProductionEnvironment && env.ALLOW_LOCAL_ORIGINS === "true";
   const allowed = configured.includes(origin) && (!isLocalOrigin || allowLocalOrigins);
-  return {"Access-Control-Allow-Origin":allowed ? origin : "null","Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-TOTP","Access-Control-Max-Age":"86400","Vary":"Origin"};
+  return {"Access-Control-Allow-Origin":allowed ? origin : "null","Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-TOTP, X-Mina-Request-ID","Access-Control-Expose-Headers":"X-Mina-Request-ID","Access-Control-Max-Age":"86400","Vary":"Origin"};
 }
 function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...apiSecurityHeaders(),...cors}});}
 async function readJsonLimited(request,maxBytes){
