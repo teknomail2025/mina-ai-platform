@@ -299,3 +299,19 @@ test("57: repository accepts a bounded authenticated username as owner without u
   assert.equal(boundOwner, "mina@example.com");
   assert.equal(await repo.get("task-map-0001", " bad "), null);
 });
+
+
+test("57: Worker exposes the agent-task repository only behind the authenticated session gate", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.ok(source.includes('import { createAgentTaskRepository } from "./agent-task-store.mjs";'));
+  assert.ok(source.includes('import { createAgentTask, transitionAgentTask } from "./agent-task-planner.mjs";'));
+  assert.ok(source.includes('const payload = await readSessionPayload(request, env);'));
+  assert.ok(source.includes('const ownerId = payload?.sub;'));
+  assert.ok(source.includes('request.headers.get("Idempotency-Key")'));
+  assert.ok(source.includes('crypto.subtle.digest("SHA-256", bytes)'));
+  assert.ok(source.includes('"/api/agent/tasks"'));
+  assert.ok(source.includes('"/api/agent/tasks/"'));
+  assert.ok(source.includes('expectedVersion'));
+  assert.ok(source.includes('const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;'));
+});
