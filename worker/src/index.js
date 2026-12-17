@@ -1,4 +1,5 @@
 import minaTraining from "./training.json";
+import { MINA_API_VERSION, createApiErrorEnvelope, isSupportedApiVersion, validateLoginApiPayload, validateAgentTaskCreateApiPayload, validateAgentTaskTransitionApiPayload } from "./api-contracts.mjs";
 import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";
 import { verifyTotp } from "./admin-mfa.mjs";
 import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";
@@ -253,9 +254,9 @@ function corsHeaders(request, env) {
   const isNonProductionEnvironment = env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview";
   const allowLocalOrigins = isNonProductionEnvironment && env.ALLOW_LOCAL_ORIGINS === "true";
   const allowed = configured.includes(origin) && (!isLocalOrigin || allowLocalOrigins);
-  return {"Access-Control-Allow-Origin":allowed ? origin : "null","Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-TOTP, X-Mina-Request-ID","Access-Control-Expose-Headers":"X-Mina-Request-ID","Access-Control-Max-Age":"86400","Vary":"Origin"};
+  return {"Access-Control-Allow-Origin":allowed ? origin : "null","Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-TOTP, X-Mina-Request-ID, X-Mina-API-Version","Access-Control-Expose-Headers":"X-Mina-Request-ID, X-Mina-API-Version","Access-Control-Max-Age":"86400","Vary":"Origin"};
 }
-function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...apiSecurityHeaders(),...cors}});}
+function json(data,status,cors){const payload=createApiErrorEnvelope(data,status,cors);return new Response(JSON.stringify(payload),{status,headers:{...JSON_HEADERS,...apiSecurityHeaders(),...cors,"X-Mina-API-Version":MINA_API_VERSION}});}
 async function readJsonLimited(request,maxBytes){
   const declared=Number(request.headers.get("Content-Length")||0);
   if(declared>maxBytes)return {tooLarge:true};
@@ -689,7 +690,7 @@ async function handleAgentTaskApi(request, env, cors, url) {
   if (url.pathname === "/api/agent/tasks" && request.method === "POST") {
     const parsed = await readJsonLimited(request, 12000);
     if (parsed.tooLarge) return json({ error: "Task request is too large." }, 413, cors);
-    if (parsed.invalid || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return json({ error: "Invalid task request." }, 400, cors);
+    if (parsed.invalid || !validateAgentTaskCreateApiPayload(parsed.value)) return json({ error: "Invalid task request." }, 400, cors);
     const body = parsed.value;
     const idempotencyKey = request.headers.get("Idempotency-Key") || "";
     const fingerprintInput = { title: body.title, description: body.description, priority: body.priority ?? "normal", dueAt: body.dueAt ?? null, dependencies: body.dependencies ?? [], tags: body.tags ?? [], requiresApproval: true };
@@ -717,9 +718,8 @@ async function handleAgentTaskApi(request, env, cors, url) {
   }
   if (action === "transition" && request.method === "POST") {
     const parsed = await readJsonLimited(request, 2048);
-    if (parsed.tooLarge || parsed.invalid || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return json({ error: "Invalid transition request." }, 400, cors);
+    if (parsed.tooLarge || parsed.invalid || !validateAgentTaskTransitionApiPayload(parsed.value)) return json({ error: "Invalid transition request." }, 400, cors);
     const body = parsed.value;
-    if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 1 || typeof body.nextStatus !== "string") return json({ error: "expectedVersion and nextStatus are required." }, 400, cors);
     try {
       const task = await repository.get(taskId, ownerId);
       if (!task) return json({ error: "Task not found." }, 404, cors);
@@ -887,6 +887,8 @@ export default {
   if(request.method==="OPTIONS") return new Response(null,{status:originAllowed?204:403,headers:cors});
   const url=new URL(request.url);
   if(!originAllowed) return json({error:"Bu kaynağın API erişimine izin verilmiyor."},403,cors);
+  const requestedApiVersion=request.headers.get("X-Mina-API-Version");
+  if(!isSupportedApiVersion(requestedApiVersion))return json({error:"Desteklenmeyen API sürümü.",code:"UNSUPPORTED_API_VERSION",supportedApiVersion:MINA_API_VERSION},426,cors);
   if(["POST","PUT","PATCH","DELETE"].includes(request.method) && request.body && !isJsonContentType(request.headers.get("Content-Type"))) return json({error:"Değişiklik yapan API istekleri application/json içeriği kullanmalıdır."},415,cors);
   console.log(JSON.stringify(correlation.event("request_started", { method: request.method, path: url.pathname })));
   try {
@@ -896,6 +898,7 @@ export default {
     const parsedLogin=await readJsonLimited(request,8192);
     if(parsedLogin.tooLarge)return json({error:"Giriş isteği çok büyük."},413,cors);
     if(parsedLogin.invalid)return json({error:"Geçersiz giriş isteği."},400,cors);
+    if(!validateLoginApiPayload(parsedLogin.value))return json({error:"Geçersiz giriş bilgileri."},400,cors);
     if(!env.MINA_DB) return json({error:"Giriş güvenliği veritabanı yapılandırılmamış."},503,cors);
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     let loginLimit;
