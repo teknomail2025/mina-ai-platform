@@ -62,11 +62,21 @@ export async function deleteExpiredR2Objects({ bucket, objects, approval, consum
   return { deleted, failed, verified: failed.length === 0 };
 }
 
-function redact(value) {
-  if (Array.isArray(value)) return value.map(redact);
+function redact(value, key = "") {
+  if (SECRET_KEY.test(key)) return "[REDACTED]";
+  if (typeof value === "string") {
+    if (/(?:_json|json)$/i.test(key)) {
+      try { return JSON.stringify(redact(JSON.parse(value))); } catch { return value; }
+    }
+    return value
+      .replace(/\\bBearer\\s+[A-Za-z0-9._~+\\/-]{12,}={0,2}/gi, "Bearer [REDACTED]")
+      .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\\s\\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]")
+      .replace(/((?:password|passwd|secret|api[_-]?key|access[_-]?token)\\s*[:=]\\s*)[^\\s,;]+/gi, "$1[REDACTED]");
+  }
+  if (Array.isArray(value)) return value.map(item => redact(item));
   if (!value || typeof value !== "object") return value;
   const output = {};
-  for (const [key, item] of Object.entries(value)) { if (!SECRET_KEY.test(key)) output[key] = redact(item); }
+  for (const [childKey, item] of Object.entries(value)) output[childKey] = redact(item, childKey);
   return output;
 }
 
