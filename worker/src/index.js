@@ -407,6 +407,20 @@ async function readSessionPayload(request, env) {
     return payload;
   } catch { return null; }
 }
+function githubOAuthConfigured(env) {
+  return !!env
+    && typeof env.GITHUB_CLIENT_ID === "string"
+    && env.GITHUB_CLIENT_ID.length >= 8
+    && env.GITHUB_CLIENT_ID.length <= 128
+    && typeof env.GITHUB_CLIENT_SECRET === "string"
+    && env.GITHUB_CLIENT_SECRET.length >= 16
+    && env.GITHUB_CLIENT_SECRET.length <= 512
+    && typeof env.GITHUB_TOKEN_ENCRYPTION_KEY === "string"
+    && env.GITHUB_TOKEN_ENCRYPTION_KEY.length >= 32
+    && env.GITHUB_TOKEN_ENCRYPTION_KEY.length <= 512
+    && isSafeGitHubRedirectUri(env.GITHUB_REDIRECT_URI);
+}
+
 async function recordLoginSecurityEvent(env, request, type, reasonCode, attemptCount = null) {
   try {
     if (!env?.MINA_DB) return false;
