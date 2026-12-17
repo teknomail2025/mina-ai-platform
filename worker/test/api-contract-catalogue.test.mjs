@@ -53,7 +53,7 @@ test("API catalogue covers dynamic identifier routes and their supported methods
     { method: "PUT", path: "/api/tasks/{taskId}/checkpoint", source: /taskMatch&&taskMatch\[2\]==="checkpoint"&&request\.method==="PUT"/ },
     { method: "GET", path: "/api/files/{fileId}", source: /storedFileMatch&&request\.method==="GET"/ },
     { method: "DELETE", path: "/api/files/{fileId}", source: /storedFileMatch&&request\.method==="DELETE"/ },
-    { method: "GET", path: "/api/agent/tasks/{taskId}", source: /action&&request\.method===\"GET\"/ },
+    { method: "GET", path: "/api/agent/tasks/{taskId}", source: /!action&&request\.method===\"GET\"/ },
     { method: "POST", path: "/api/agent/tasks/{taskId}/transition", source: /action==="transition"&&request\.method===\"POST\"/ }
   ];
   for (const route of dynamicRoutes) {
