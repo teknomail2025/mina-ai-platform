@@ -33,19 +33,8 @@ export function isValidGitHubPkceChallenge(value) {
 }
 
 export function isSafeGitHubRedirectUri(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:"
-      && url.hostname === "mina-ai-api.teknomail2025.workers.dev"
-      && url.pathname === "/api/github/callback"
-      && !url.search
-      && !url.hash
-      && !url.username
-      && !url.password
-      && !url.port;
-  } catch {
-    return false;
-  }
+  return typeof value === "string"
+    && value === "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback";
 }
 
 export async function sha256Base64Url(value) {
