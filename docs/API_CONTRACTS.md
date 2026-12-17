@@ -81,6 +81,7 @@ These response shapes are exercised by existing Worker route integration tests. 
 | GET | `/api/files` | List temporary files |
 | GET | `/api/files/{fileId}` | Download temporary file |
 | DELETE | `/api/files/{fileId}` | Delete temporary file |
+| DELETE | `/api/files/{fileId}` | Delete temporary file |
 | GET | `/api/usage` | Read usage quota |
 | GET | `/api/preferences` | Read preferences |
 | PUT | `/api/preferences` | Update preferences |
