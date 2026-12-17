@@ -16,6 +16,8 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
+  .replace('import { createAgentTaskRepository } from "./agent-task-store.mjs";', "")
+  .replace('import { createAgentTask, transitionAgentTask } from "./agent-task-planner.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
   .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
