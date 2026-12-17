@@ -1,7 +1,26 @@
 import { validateAgentTaskIdempotency, validateAgentTaskApproval, evaluateAgentTaskRetry } from "./agent-task-safety.mjs";
 
 function changes(result) { return Number(result?.meta?.changes ?? result?.changes ?? 0); }
-function safeOwner(ownerId) { return typeof ownerId === "string" && /^[A-Za-z0-9._:-]{3,128}$/.test(ownerId); }
+function safeOwner(ownerId) { return typeof ownerId === "string" && ownerId.trim() === ownerId && ownerId.length >= 1 && ownerId.length <= 128 && !/[\\u0000-\\u001f\\u007f]/.test(ownerId); }
+function parseJson(value, fallback) { try { const parsed = JSON.parse(value); return parsed ?? fallback; } catch { return fallback; } }
+function mapTask(row) {
+  if (!row) return null;
+  return {
+    id: row.id, ownerId: row.owner_id, title: row.title, description: row.description,
+    priority: row.priority, status: row.status,
+    dueAt: row.due_at == null ? null : Number(row.due_at),
+    dependencies: parseJson(row.dependencies_json, []), tags: parseJson(row.tags_json, []),
+    requiresApproval: Number(row.requires_approval) === 1,
+    idempotencyKey: row.idempotency_key, requestFingerprint: row.request_fingerprint,
+    checkpoint: parseJson(row.checkpoint_json, null),
+    leaseToken: row.lease_token ?? null, leaseUntil: row.lease_until == null ? null : Number(row.lease_until),
+    attemptCount: Number(row.attempt_count || 0), retryCount: Number(row.retry_count || 0),
+    nextAttemptAt: row.next_attempt_at == null ? null : Number(row.next_attempt_at),
+    maxRetries: Number(row.max_retries ?? 3), approvedAt: row.approved_at == null ? null : Number(row.approved_at),
+    approvedBy: row.approved_by ?? null, lastError: row.last_error ?? null,
+    version: Number(row.version || 1), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at)
+  };
+}
 
 export function createAgentTaskRepository(db) {
   if (!db || typeof db.prepare !== "function") throw new TypeError("D1 database binding required");
@@ -29,14 +48,16 @@ export function createAgentTaskRepository(db) {
 
     async get(taskId, ownerId) {
       if (!safeOwner(ownerId) || typeof taskId !== "string") return null;
-      return db.prepare("SELECT * FROM mina_agent_work_items WHERE id = ? AND owner_id = ?").bind(taskId, ownerId).first();
+      return mapTask(await db.prepare("SELECT * FROM mina_agent_work_items WHERE id = ? AND owner_id = ?").bind(taskId, ownerId).first());
     },
 
     async list(ownerId, { limit = 50, status = null } = {}) {
       if (!safeOwner(ownerId)) return [];
       const bounded = Math.min(100, Math.max(1, Number.isInteger(limit) ? limit : 50));
-      if (typeof status === "string") return db.prepare("SELECT * FROM mina_agent_work_items WHERE owner_id = ? AND status = ? ORDER BY updated_at DESC LIMIT ?").bind(ownerId, status, bounded).all();
-      return db.prepare("SELECT * FROM mina_agent_work_items WHERE owner_id = ? ORDER BY updated_at DESC LIMIT ?").bind(ownerId, bounded).all();
+      const result = typeof status === "string"
+        ? await db.prepare("SELECT * FROM mina_agent_work_items WHERE owner_id = ? AND status = ? ORDER BY updated_at DESC LIMIT ?").bind(ownerId, status, bounded).all()
+        : await db.prepare("SELECT * FROM mina_agent_work_items WHERE owner_id = ? ORDER BY updated_at DESC LIMIT ?").bind(ownerId, bounded).all();
+      return (result?.results || []).map(mapTask);
     },
 
     async transition({ taskId, ownerId, expectedVersion, fromStatus, toStatus, note = "", now = Date.now() }) {
