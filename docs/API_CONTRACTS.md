@@ -34,6 +34,31 @@ This is an additive migration: existing UI code can continue reading `error`; ne
 
 The Worker retains route-specific body byte limits. Domain validation remains authoritative for business invariants such as due-date windows, ownership, idempotency, approval, lease lifecycle and optimistic concurrency.
 
+## Other existing write-route validation and response shapes
+
+The following routes already enforce bounded JSON reads and route-local field/domain checks. These checks remain close to their domain handlers to avoid a generic validator weakening route-specific rules.
+
+| Route | Request validation | Success response contract |
+|---|---|---|
+| POST `/api/tasks/plan` | title 1–200, goal 1–12,000, maxSteps 1–20, executionMode manual/background, maxAttempts 1–5; optional allowWeb boolean | task, plan, quota, model |
+| POST `/api/tasks` | same title/goal/step/execution/retry bounds | task |
+| POST `/api/tasks/{taskId}/reopen` | positive expectedVersion; only failed tasks may reopen | reopened, taskId, status, version, updatedAt |
+| POST `/api/tasks/{taskId}/run` | positive expectedVersion and maxAdvances 1–3 | ran, taskId, steps, status, currentStep, version, done |
+| PUT `/api/tasks/{taskId}/checkpoint` | expectedVersion/currentStep integers, allowed status, plain-object checkpoint, bounded summary and checkpoint bytes | saved, taskId, status, version, updatedAt |
+| POST `/api/files` | bounded JSON, safe filename, supported file signature/type, decoded byte limit and daily quota | saved, id, name, size, uploadedAt, expiresAt, downloadPath, fileQuota |
+| PUT `/api/preferences` | theme dark/light, language auto/tr/en, interfaceLanguage tr/en | saved, preferences, updatedAt |
+| PUT `/api/memory` | memory string 2,000 characters/8,000 bytes max, control-character and secret checks, optional non-negative expectedUpdatedAt | saved, memory, updatedAt |
+| PUT `/api/workspace` | non-negative version, validated data arrays/item limits, 5 MB serialized payload cap | saved, data, version, updatedAt |
+| POST `/api/discipline/appeal` | appeal text 1–2,000 characters | submitted, status |
+| POST `/api/admin/discipline/review` | action approve/reject, note max 1,000 characters, fresh TOTP | reviewed, decision, restrictionCleared, note |
+| POST `/api/image` | prompt 1–4,000 characters, bounded JSON, quota and output image signature checks | image, caption, model |
+| POST `/api/discipline/voice-check` | transcript text 1–2,000 characters | ok/violation/restricted flags and bounded discipline metadata |
+| POST `/api/admin/data/export` | exact `EXPORT MY DATA` confirmation, admin session, persisted audit and output size cap | export payload and audit metadata |
+| POST `/api/github/connect`, `/api/github/disconnect` | no request body; admin session, OAuth configuration and server-side state checks | redirect/status or disconnected metadata |
+| POST `/api/live-minute`, `/api/live-token` | no request body; session, quota and discipline gates | quota/token metadata |
+
+These response shapes are exercised by existing Worker route integration tests. New contract tests additionally cover the shared error fields, the version header and the high-risk login/agent-task schemas. Any future response-field removal or type change requires a client compatibility test before release.
+
 ## Route catalogue
 
 | Method | Route | Purpose |
