@@ -517,7 +517,7 @@ function githubOAuthConfigured(env) {
     && typeof env.GITHUB_TOKEN_ENCRYPTION_KEY === "string"
     && env.GITHUB_TOKEN_ENCRYPTION_KEY.length >= 32
     && env.GITHUB_TOKEN_ENCRYPTION_KEY.length <= 512
-    && isSafeGitHubRedirectUri(env.GITHUB_REDIRECT_URI);
+    && isSafeGitHubRedirectUri(env.GITHUB_REDIRECT_URI, env.DEPLOYMENT_ENV);
 }
 
 async function recordLoginSecurityEvent(env, request, type, reasonCode, attemptCount = null) {
@@ -1040,7 +1040,7 @@ export default {
       const now=Math.floor(Date.now()/1000);
       await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE expires_at <= ?").bind(now).run();
       await env.MINA_DB.prepare("INSERT INTO mina_github_oauth_states (state_hash, verifier_enc, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(stateHash,verifierEnc,now+attempt.expiresIn,now).run();
-      const authorizationUrl=buildGitHubAuthorizationUrl({clientId:env.GITHUB_CLIENT_ID,redirectUri:env.GITHUB_REDIRECT_URI,state:attempt.state,challenge:attempt.challenge});
+      const authorizationUrl=buildGitHubAuthorizationUrl({clientId:env.GITHUB_CLIENT_ID,redirectUri:env.GITHUB_REDIRECT_URI,state:attempt.state,challenge:attempt.challenge,deploymentEnv:env.DEPLOYMENT_ENV});
       return json({authorizationUrl,expiresIn:attempt.expiresIn},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"GitHub bağlantısı güvenli biçimde başlatılamadı."},503,cors);}
   }
