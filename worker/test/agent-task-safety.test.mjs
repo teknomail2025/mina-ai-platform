@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyAgentTaskRequest, evaluateAgentTaskAuthority, validateAgentTaskApproval, evaluateAgentTaskRetry, evaluateAgentTaskRecovery, validateAgentTaskIdempotency } from "../src/agent-task-safety.mjs";
-import { decomposeAgentTask, createAgentTask, transitionAgentTask } from "../src/agent-task-planner.mjs";
+import { decomposeAgentTask, createAgentTask, transitionAgentTask, claimAgentTask } from "../src/agent-task-planner.mjs";
 
 const task = { id: "task-safe-001", status: "planned", requiresApproval: true };
 const validApproval = { approved: true, taskId: task.id, action: "execute", verified: true, approvalId: "approval-0001", approverId: "admin-two", requesterId: "admin-one", expiresAt: 5000 };
@@ -183,4 +183,18 @@ test("57: repository refuses non-atomic create and transition when D1 batch is u
   const transitioned = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 1, fromStatus: "planned", toStatus: "blocked", now: 100 });
   assert.equal(created.reason, "atomic_batch_required");
   assert.equal(transitioned.reason, "atomic_batch_required");
+});
+
+
+test("57: execution must pass through the lease claim path, not a plain status update", async () => {
+  const task = { id: "task-planner-003", status: "planned", version: 1, requiresApproval: false, dependencies: [] };
+  let claimed;
+  const store = { async claim(input) { claimed = input; return { claimed: true, leaseUntil: input.now + input.leaseMs }; } };
+  const result = await claimAgentTask({ task, allTasks: [task], store, ownerId: "admin-001", leaseToken: "lease-token-000003", leaseMs: 30000, now: 100 });
+  assert.equal(result.claimed, true);
+  assert.equal(claimed.taskId, task.id);
+  assert.equal(claimed.leaseToken, "lease-token-000003");
+  const bypass = await transitionAgentTask({ task, nextStatus: "in_progress", allTasks: [task], store, ownerId: "admin-001" });
+  assert.equal(bypass.updated, false);
+  assert.equal(bypass.reason, "claim_required");
 });
