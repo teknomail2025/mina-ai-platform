@@ -115,3 +115,38 @@ export function verifyBackupManifest({ files, manifest } = {}) {
   const unexpected = [...actual.keys()].filter(path => !expected.has(path));
   return { valid: missing.length === 0 && mismatched.length === 0 && unexpected.length === 0, missing, mismatched, unexpected };
 }
+
+
+const EXPORT_QUERIES = [
+  ["tasks", "SELECT * FROM mina_tasks WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 1000", "all"],
+  ["daily_usage", "SELECT * FROM mina_daily_usage WHERE user_id = ? ORDER BY usage_day DESC LIMIT 1000", "all"],
+  ["discipline_state", "SELECT * FROM mina_discipline_state WHERE user_id = ? LIMIT 1", "all"],
+  ["discipline_events", "SELECT * FROM mina_discipline_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 1000", "all"],
+  ["work_items", "SELECT * FROM mina_agent_work_items WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 1000", "all"],
+  ["work_item_events", "SELECT * FROM mina_agent_work_item_events WHERE owner_id = ? ORDER BY created_at DESC LIMIT 2000", "all"]
+];
+
+export async function collectAdminDataExport({ db, ownerId, now = Date.now() } = {}) {
+  if (!db || typeof db.prepare !== "function" || typeof ownerId !== "string" || !SAFE_OWNER.test(ownerId)) {
+    return { valid: false, reason: "invalid_export_scope" };
+  }
+  try {
+    const sources = {};
+    for (const [name, sql] of EXPORT_QUERIES) {
+      const result = await db.prepare(sql).bind(ownerId).all();
+      if (!result || !Array.isArray(result.results)) return { valid: false, reason: "export_query_incomplete", source: name };
+      sources[name] = result.results.map(row => ({ ...row, owner_id: ownerId }));
+    }
+    for (const [name, sql] of [
+      ["admin_memory", "SELECT memory_text, updated_at FROM mina_admin_memory WHERE id = 1"],
+      ["admin_preferences", "SELECT preferences_json, updated_at FROM mina_admin_preferences WHERE id = 1"],
+      ["admin_workspace", "SELECT data_json, version, updated_at FROM mina_admin_workspace WHERE id = 1"]
+    ]) {
+      const row = await db.prepare(sql).first();
+      sources[name] = row ? [{ ...row, owner_id: ownerId }] : [];
+    }
+    return createUserDataExport({ ownerId, sources, now });
+  } catch {
+    return { valid: false, reason: "export_query_failed" };
+  }
+}
