@@ -1146,6 +1146,18 @@ test("login rejects an incorrect password", async () => {
   assert.equal(result.data.token, undefined);
 });
 
+test("rate-limited login fails closed when its security audit event cannot be persisted", async () => {
+  const { worker, mockDb } = createWorker();
+  for (let i = 0; i < 5; i++) {
+    const failed = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: "wrong-password" } });
+    assert.equal(failed.status, 401);
+  }
+  mockDb.failSecurityEvent = true;
+  const blocked = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  assert.equal(blocked.status, 503);
+  assert.equal(blocked.data.token, undefined);
+});
+
 test("admin login is throttled after five attempts from the same IP", async () => {
   const { worker } = createWorker();
   let last;
