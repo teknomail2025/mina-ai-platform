@@ -106,6 +106,8 @@ test("GitHub authorization URL is fixed-host HTTPS and requests identity only", 
 
 test("redirect URI validation rejects insecure, untrusted, altered, or credential-bearing callbacks", () => {
   assert.equal(isSafeGitHubRedirectUri("https://mina-ai-api.teknomail2025.workers.dev/api/github/callback"), true);
+  assert.equal(isSafeGitHubRedirectUri("https://mina-ai-api.teknomail2025.workers.dev:443/api/github/callback"), false);
+  assert.equal(isSafeGitHubRedirectUri("https://MINA-ai-api.teknomail2025.workers.dev/api/github/callback"), false);
   assert.equal(isSafeGitHubRedirectUri("http://mina-ai-api.teknomail2025.workers.dev/api/github/callback"), false);
   assert.equal(isSafeGitHubRedirectUri("https://evil.example/api/github/callback"), false);
   assert.equal(isSafeGitHubRedirectUri("https://user:pass@mina-ai-api.teknomail2025.workers.dev/api/github/callback"), false);
