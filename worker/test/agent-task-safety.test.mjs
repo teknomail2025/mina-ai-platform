@@ -263,3 +263,39 @@ test("57: repository blocks completion and release without lease lifecycle metho
   assert.equal(completed.reason, "lease_lifecycle_operation_required");
   assert.equal(released.reason, "lease_lifecycle_operation_required");
 });
+
+
+test("57: repository maps D1 snake_case rows into the planner camelCase contract", async () => {
+  const row = {
+    id: "task-map-0001", owner_id: "mina@example.com", title: "Mapped", description: "Description",
+    priority: "high", status: "planned", due_at: 1234, dependencies_json: '["task-parent-01"]',
+    tags_json: '["release"]', requires_approval: 1, idempotency_key: "idempotency-key-001",
+    request_fingerprint: "e".repeat(64), checkpoint_json: '{"step":2}', lease_token: null,
+    lease_until: null, attempt_count: 2, retry_count: 1, next_attempt_at: 2000, max_retries: 3,
+    approved_at: 900, approved_by: "reviewer", last_error: null, version: 4, created_at: 100, updated_at: 200
+  };
+  const db = { prepare() { return { bind() { return { async first() { return row; }, async all() { return { results: [row] }; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const one = await repo.get(row.id, row.owner_id);
+  const many = await repo.list(row.owner_id);
+  assert.equal(one.ownerId, row.owner_id);
+  assert.equal(one.dueAt, 1234);
+  assert.deepEqual(one.dependencies, ["task-parent-01"]);
+  assert.deepEqual(one.tags, ["release"]);
+  assert.equal(one.requiresApproval, true);
+  assert.deepEqual(one.checkpoint, { step: 2 });
+  assert.equal(one.retryCount, 1);
+  assert.equal(one.approvedAt, 900);
+  assert.deepEqual(many, [one]);
+});
+
+test("57: repository accepts a bounded authenticated username as owner without unsafe SQL interpolation", async () => {
+  let boundOwner;
+  const db = { prepare() { return { bind(...values) { boundOwner = values[1]; return { async first() { return null; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  await repo.get("task-map-0001", "mina@example.com");
+  assert.equal(boundOwner, "mina@example.com");
+  assert.equal(await repo.get("task-map-0001", " bad "), null);
+});
