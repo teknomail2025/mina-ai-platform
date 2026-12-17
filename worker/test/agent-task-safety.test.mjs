@@ -198,3 +198,33 @@ test("57: execution must pass through the lease claim path, not a plain status u
   assert.equal(bypass.updated, false);
   assert.equal(bypass.reason, "claim_required");
 });
+
+
+test("57: claim and completion audit events are conditional and atomic with lease transitions", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) { return { bind(...values) { return { sql, values, async first() { return { attempt_count: 0, max_retries: 3 }; } }; } }; },
+    async batch(items) { statements.push(...items); return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const claimed = await repo.claim({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", leaseMs: 30000, now: 100 });
+  assert.equal(claimed.claimed, true);
+  assert.match(statements[0].sql, /SET status = 'in_progress'/);
+  assert.match(statements[1].sql, /INSERT INTO mina_agent_work_item_events.*SELECT/);
+  assert.match(statements[1].sql, /lease_token = \?/);
+  statements.length = 0;
+  const completed = await repo.complete({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", expectedVersion: 2, now: 200 });
+  assert.equal(completed.completed, true);
+  assert.match(statements[1].sql, /'completed'/);
+  assert.match(statements[1].sql, /version = \?/);
+});
+
+test("57: lease claim fails closed when atomic D1 batch is unavailable", async () => {
+  const db = { prepare() { return { bind() { return { async run() { return { meta: { changes: 1 }; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.claim({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", now: 100 });
+  assert.equal(result.claimed, false);
+  assert.equal(result.reason, "atomic_batch_required");
+});
