@@ -42,3 +42,23 @@ test("mutating route validation and success response contracts are documented", 
     "/api/admin/data/export", "/api/github/connect", "/api/live-token"
   ]) assert.ok(catalogue.includes(route), `Missing request/response contract: ${route}`);
 });
+
+test("API catalogue covers dynamic identifier routes and their supported methods", () => {
+  const dynamicRoutes = [
+    { method: "GET", path: "/api/auth/sessions/{sessionId}", source: /sessionRevokeMatch[\s\S]{0,500}request\.method\s*===\s*"DELETE"/ },
+    { method: "DELETE", path: "/api/auth/sessions/{sessionId}", source: /sessionRevokeMatch[\s\S]{0,500}request\.method\s*===\s*"DELETE"/, optional: true },
+    { method: "GET", path: "/api/tasks/{taskId}", source: /taskMatch[\s\S]{0,900}request\.method\s*===\s*"GET"/ },
+    { method: "POST", path: "/api/tasks/{taskId}/reopen", source: /taskMatch[\s\S]{0,1600}reopen/ },
+    { method: "POST", path: "/api/tasks/{taskId}/advance", source: /taskMatch[\s\S]{0,1600}advance/ },
+    { method: "POST", path: "/api/tasks/{taskId}/run", source: /taskMatch[\s\S]{0,1600}run/ },
+    { method: "PUT", path: "/api/tasks/{taskId}/checkpoint", source: /taskMatch[\s\S]{0,1600}checkpoint/ },
+    { method: "GET", path: "/api/files/{fileId}", source: /storedFileMatch[\s\S]{0,500}request\.method\s*===\s*"GET"/ },
+    { method: "DELETE", path: "/api/files/{fileId}", source: /storedFileMatch[\s\S]{0,700}request\.method\s*===\s*"DELETE"/ },
+    { method: "GET", path: "/api/agent/tasks/{taskId}", source: /api\/agent\/tasks\/\(\[A-Za-z0-9/ },
+    { method: "POST", path: "/api/agent/tasks/{taskId}/transition", source: /api\/agent\/tasks\/\(\[A-Za-z0-9/ }
+  ];
+  for (const route of dynamicRoutes) {
+    assert.ok(catalogue.includes(`| ${route.method} | \`${route.path}\` |`), `Missing dynamic API contract: ${route.method} ${route.path}`);
+    assert.match(worker, route.source, `Worker no longer contains expected dynamic route handler for ${route.path}`);
+  }
+});
