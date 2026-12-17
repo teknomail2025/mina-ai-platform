@@ -19,7 +19,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
     'const isTextFilePayload = bytes => bytes instanceof Uint8Array && bytes.length > 0 && !bytes.includes(0) && (() => { try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; } })();',
     'const apiSecurityHeaders = () => ({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });',
     'const verifyTotp = async (secret, code, options = {}) => ({ valid: code === "123456", matchedStep: Number(options.lastAcceptedStep ?? -1) + 1 });',
-    'const recordAdminSecurityEvent = async () => ({ id: "test-event", severity: "info" });',
+    'const recordAdminSecurityEvent = async (db) => { if (db.failSecurityEvent) throw new Error("audit unavailable"); return { id: "test-event", severity: "info" }; };',
     'const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {',
   ].join("\n"));
 
@@ -1010,6 +1010,18 @@ test("admin login is throttled after five attempts from the same IP", async () =
   });
   assert.equal(blocked.status, 429);
   assert.ok(Number(blocked.response.headers.get("Retry-After")) > 0);
+});
+
+test("rate-limited login fails closed when its security audit event cannot be persisted", async () => {
+  const { worker, mockDb } = createWorker();
+  for (let i = 0; i < 5; i++) {
+    const failed = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: "wrong-password" } });
+    assert.equal(failed.status, 401);
+  }
+  mockDb.failSecurityEvent = true;
+  const blocked = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  assert.equal(blocked.status, 503);
+  assert.equal(blocked.data.token, undefined);
 });
 
 test("admin can log in and access protected endpoints", async () => {
