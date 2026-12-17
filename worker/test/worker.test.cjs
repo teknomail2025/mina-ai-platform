@@ -3262,8 +3262,12 @@ test("GitHub OAuth routes require Mina admin auth, consume callback state once, 
       }]),{status:200,headers:{"Content-Type":"application/json"}});
     }
     if(target==="https://api.github.com/repos/mina-test-user/mina-demo/contents/README.md") {
-      const encoded=Buffer.from("Mina Türkçe dosya").toString("base64");
-      return new Response(JSON.stringify({type:"file",name:"README.md",path:"README.md",size:encoded.length,content:encoded,sha:"a".repeat(40)}),{status:200,headers:{"Content-Type":"application/json"}});
+      const raw=Buffer.from("Mina Türkçe dosya");
+      const encoded=raw.toString("base64");
+      return new Response(JSON.stringify({type:"file",name:"README.md",path:"README.md",size:raw.length,content:encoded,sha:"a".repeat(40)}),{status:200,headers:{"Content-Type":"application/json"}});
+    }
+    if(target==="https://api.github.com/repos/mina-test-user/mina-demo/contents/oversized.txt") {
+      return new Response(JSON.stringify({type:"file",name:"oversized.txt",path:"oversized.txt",size:1_000_001,content:"AAAA",sha:"b".repeat(40)}),{status:200,headers:{"Content-Type":"application/json"}});
     }
     if(target.includes("/applications/")&&options.method==="DELETE") return new Response(null,{status:204});
     throw new Error("Unexpected GitHub request: "+target);
@@ -3300,6 +3304,8 @@ test("GitHub OAuth routes require Mina admin auth, consume callback state once, 
   const file=await call(worker,"/api/github/repo/contents?owner=mina-test-user&repo=mina-demo&path=README.md",{token,env:githubEnv});
   assert.equal(file.status,200);
   assert.equal(file.data.file.content,"Mina Türkçe dosya");
+  const oversized=await call(worker,"/api/github/repo/contents?owner=mina-test-user&repo=mina-demo&path=oversized.txt",{token,env:githubEnv});
+  assert.equal(oversized.status,413);
   const traversal=await call(worker,"/api/github/repo/contents?owner=mina-test-user&repo=mina-demo&path=..%2Fsecrets.txt",{token,env:githubEnv});
   assert.equal(traversal.status,400);
   const noAuth=await call(worker,"/api/github/repos",{env:githubEnv});
