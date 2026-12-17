@@ -14,7 +14,7 @@
 - Sensitive admin review actions (discipline appeal review and self-healing proposal review/patch generation) require a fresh TOTP in `X-Mina-TOTP`.
 - Configure `ADMIN_TOTP_SECRET` as a Cloudflare Worker secret using a securely provisioned Base32 TOTP seed. Never put the seed in source control, frontend configuration, D1 plaintext, or logs.
 - TOTP accepts a narrow clock window and persists the last accepted step in D1 using a conditional update, preventing replay. Missing secret, invalid code, unavailable D1, and replay all fail closed.
-- The admin UI must be updated to collect the current TOTP and send `X-Mina-TOTP` for these protected operations before those workflows can be used interactively.
+- The admin UI now collects a six-digit TOTP and sends `X-Mina-TOTP` for discipline review and self-healing proposal review/patch generation. The code is cleared after each attempt; a fresh authenticator code is required for every protected action. Secret provisioning remains an out-of-band Cloudflare Worker Secret operation.
 
 ## Browser request boundaries and payloads
 
