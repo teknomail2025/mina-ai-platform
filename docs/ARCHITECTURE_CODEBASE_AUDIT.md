@@ -118,7 +118,7 @@ This is automated code/contract validation, not a real Cloudflare Preview deploy
 
 | Priority | Debt | Exit condition |
 |---|---|---|
-| P0 | Request schemas do not yet cover every mutating route | Named per-route schema and malformed/oversized/semantic regression tests |
+| P1 | Several mature routes retain route-local inline validators instead of importing the shared schema module | Gradually centralize schemas only alongside their existing route integration tests; current route-local bounds and checks remain enforced |
 | P0 | Some routes rely on status-derived generic error codes | Add explicit route-specific codes and client compatibility coverage |
 | P1 | Worker entry point remains a large orchestration module | Incremental extraction with route-level regression tests |
 | P1 | No generated OpenAPI document | Machine-readable source and CI drift check |
