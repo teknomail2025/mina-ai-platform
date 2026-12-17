@@ -344,3 +344,21 @@ test("57: independent approval uses expected-version compare-and-swap and audits
   assert.match(statements[1].sql, /version = \?/);
   assert.equal(statements[1].values.at(-1), 8);
 });
+
+
+test("57: malformed persisted dependency, tag and checkpoint JSON fail closed", async () => {
+  const row = {
+    id: "task-map-bad-01", owner_id: "admin-001", title: "Malformed", description: "Stored data",
+    priority: "normal", status: "proposed", due_at: null, dependencies_json: '"not-an-array"',
+    tags_json: "{broken", requires_approval: 1, idempotency_key: "idempotency-key-001",
+    request_fingerprint: "f".repeat(64), checkpoint_json: '"not-an-object"', lease_token: null,
+    lease_until: null, attempt_count: 0, retry_count: 0, next_attempt_at: null, max_retries: 3,
+    approved_at: null, approved_by: null, last_error: null, version: 1, created_at: 1, updated_at: 1
+  };
+  const db = { prepare() { return { bind() { return { async first() { return row; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const mapped = await createAgentTaskRepository(db).get(row.id, row.owner_id);
+  assert.deepEqual(mapped.dependencies, []);
+  assert.deepEqual(mapped.tags, []);
+  assert.equal(mapped.checkpoint, null);
+});
