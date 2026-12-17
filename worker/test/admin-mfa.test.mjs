@@ -13,6 +13,6 @@ test("TOTP follows RFC 6238 SHA-1 vectors and rejects replayed steps", async () 
 });
 
 test("TOTP rejects malformed codes and weak secrets", async () => {
-  assert.deepEqual(await verifyTotp("SHORT", "123456", { now: 59000 }), { valid: false, matchedStep: null });
+  await assert.rejects(() => verifyTotp("SHORT", "123456", { now: 59000 }), /TOTP secret too short/);
   await assert.rejects(() => createTotpCode("SHORT", 1), /TOTP secret too short/);
 });
