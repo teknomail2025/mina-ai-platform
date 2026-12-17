@@ -43,7 +43,7 @@ export function isSafeGitHubRedirectUri(value, deploymentEnv = "production") {
       && url.protocol === "https:"
       && !url.username && !url.password
       && !url.port && !url.search && !url.hash
-      && /^[a-z0-9-]+-mina-ai-platform\\.[a-z0-9-]+\\.workers\\.dev$/.test(url.hostname)
+      && /^[a-z0-9-]+-mina-ai-platform\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)
       && url.pathname === "/api/github/callback";
   } catch {
     return false;
