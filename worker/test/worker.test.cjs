@@ -47,7 +47,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", [
     'const isAllowedRequestOrigin = (origin, env) => !origin || String(env.ALLOWED_ORIGINS || "").split(",").map(v => v.trim()).includes(origin) && (!(origin === "http://localhost:8000" || origin === "http://127.0.0.1:8000") || (env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview") && env.ALLOW_LOCAL_ORIGINS === "true");',
-    'const isJsonContentType = value => { const type = typeof value === "string" ? value.split(";", 1)[0].trim().toLowerCase() : ""; return type === "application/json" || /^application\\/[a-z0-9!#  .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")^_.+-]+\\+json$/.test(type); };',
+    'const isJsonContentType = value => { const type = typeof value === "string" ? value.split(";")[0].trim().toLowerCase() : ""; return type === "application/json" || type.endsWith("+json"); };',
     'const isAdminSessionPrincipal = (payload, admin) => !!payload && payload.sub === admin && (payload.role === undefined || payload.role === "admin");',
     'const isTextFilePayload = bytes => bytes instanceof Uint8Array && bytes.length > 0 && !bytes.some(byte => byte === 0 || byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) && (() => { try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; } })();',
     'const apiSecurityHeaders = () => ({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });',
