@@ -329,7 +329,7 @@ test("57: repository independently allowlists lifecycle transitions", async () =
 test("57: independent approval uses expected-version compare-and-swap and audits the new version", async () => {
   const statements = [];
   const db = {
-    prepare(sql) { return { bind(...values) { return { sql, values }; }; },
+    prepare(sql) { return { bind(...values) { return { sql, values }; } }; },
     async batch(items) { statements.push(...items); return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
   };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
