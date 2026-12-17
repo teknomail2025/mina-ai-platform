@@ -23,3 +23,12 @@ Data operations must be owner-scoped, least-privilege, auditable and explicitly 
 
 ## Release boundary
 Migration 0016_data_lifecycle_audit.sql and pure helper functions are prepared but not applied to a live D1 database. The R2 deletion adapter is opt-in and not scheduled. Export/deletion APIs, UI, multi-user ownership, legal-hold integration and a real isolated Cloudflare staging restore remain follow-up integration work. No production data was read, exported, deleted or restored by this PR.
+
+
+## Admin data export API
+
+The authenticated single-admin Worker exposes `POST /api/admin/data/export`. The request must contain the exact confirmation `EXPORT MY DATA`. The endpoint exports owner-scoped D1 records for durable tasks, daily usage, discipline state/events, agent work items/events, plus the single-admin memory, preferences and workspace records.
+
+The export is limited to 5 MB; records are never silently truncated. Secret-like fields and secret material embedded in JSON/text values are redacted. A `mina_data_lifecycle_audit` row is created as pending and must be updated to completed before the response is returned. Source-read, size-limit, or audit failures stop the download. Responses use `Cache-Control: no-store`.
+
+This endpoint reflects the current single-admin runtime. It does not implement per-user account export. Browser-local conversations and library content, R2 file bodies, GitHub OAuth credentials, active session identifiers, and provider secrets are intentionally excluded. The settings page keeps local-browser export separate from server-side MinaData export.
