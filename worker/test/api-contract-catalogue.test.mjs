@@ -57,6 +57,14 @@ test("API catalogue covers dynamic identifier routes and their supported methods
     { method: "POST", path: "/api/agent/tasks/{taskId}/transition", source: /if \(action === "transition" && request\.method === "POST"\)/ }
   ];
   for (const route of dynamicRoutes) {
+    assert.ok(catalogue.includes(`| ${route.method} | \\`${route.path}\\` |`), `Missing dynamic API contract: ${route.method} ${route.path}`);
+    assert.match(worker, route.source, `Worker handler changed for ${route.method} ${route.path}`);
+  }
+  assert.match(worker, /url\.pathname\.match\(\/\^\\\\\/api\\\\\/agent\\\\\/tasks\\\\\/\(\[A-Za-z0-9\._:-\]\{8,128\}\)\(\?:\\\\\/\(transition\)\)\?\$\/\)/, "Agent-task identifier route matcher changed");
+  assert.match(worker, /url\.pathname\.match\(\/\^\\\\\/api\\\\\/tasks\\\\\/\(\[0-9a-f-\]\{36\}\)\(\?:\\\\\/\(checkpoint\|advance\|run\|reopen\)\)\?\$\/i\)/, "Task identifier route matcher changed");
+  assert.match(worker, /url\.pathname\.match\(\/\^\\\\\/api\\\\\/files\\\\\/\(\[0-9a-f-\]\{36\}\)\$\/i\)/, "File identifier route matcher changed");
+  ];
+  for (const route of dynamicRoutes) {
     assert.ok(catalogue.includes(`| ${route.method} | \`${route.path}\` |`), `Missing dynamic API contract: ${route.method} ${route.path}`);
     assert.match(worker, route.source, `Worker handler changed for ${route.method} ${route.path}`);
   }
