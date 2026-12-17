@@ -82,3 +82,16 @@ test("login and invalid-session security events are recorded", () => {
   assert.match(workerSource, /login_succeeded/);
   assert.match(workerSource, /invalid_session/);
 });
+
+
+import { readFileSync as readRootFile } from "node:fs";
+const adminUiSource = readRootFile(new URL("../../app.js", import.meta.url), "utf8");
+
+test("sensitive admin review UI collects a fresh TOTP and sends the protected header", () => {
+  assert.match(adminUiSource, /id="disciplineTotpCode"/);
+  assert.match(adminUiSource, /id="selfHealingTotpCode"/);
+  assert.match(adminUiSource, /readAdminTotpCode/);
+  assert.match(adminUiSource, /X-Mina-TOTP":totpCode/);
+  assert.match(adminUiSource, /finally\{\$\("disciplineTotpCode"\)\.value="";\}/);
+  assert.match(adminUiSource, /finally\{\$\("selfHealingTotpCode"\)\.value="";\}/);
+});
