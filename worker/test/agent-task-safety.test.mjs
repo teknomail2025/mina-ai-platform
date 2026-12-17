@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyAgentTaskRequest, evaluateAgentTaskAuthority, validateAgentTaskApproval, evaluateAgentTaskRetry, evaluateAgentTaskRecovery, validateAgentTaskIdempotency } from "../src/agent-task-safety.mjs";
-import { decomposeAgentTask } from "../src/agent-task-planner.mjs";
+import { decomposeAgentTask, createAgentTask, transitionAgentTask } from "../src/agent-task-planner.mjs";
 
 const task = { id: "task-safe-001", status: "planned", requiresApproval: true };
 const validApproval = { approved: true, taskId: task.id, action: "execute", verified: true, approvalId: "approval-0001", approverId: "admin-two", requesterId: "admin-one", expiresAt: 5000 };
@@ -65,10 +65,15 @@ test("57 and 59: D1 repository scopes rows by owner and uses unique idempotency 
   const db = {
     prepare(sql) {
       return { bind(...values) { return {
+        sql, values,
         async run() { calls.push({ sql, values }); return { meta: { changes: 1 } }; },
         async first() { calls.push({ sql, values }); return null; },
         async all() { calls.push({ sql, values }); return { results: [] }; }
       }; } };
+    },
+    async batch(statements) {
+      calls.push(...statements.map(statement => ({ sql: statement.sql, values: statement.values })));
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
     }
   };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
@@ -115,4 +120,67 @@ test("the live Worker system prompt includes the task safety policy", async () =
   const workerSource = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
   assert.ok(workerSource.includes('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";'));
   assert.ok(workerSource.includes("$" + "{MINA_TASK_SAFETY_POLICY}"));
+});
+
+
+test("57: planner create uses the D1 repository input contract and delegates atomic event creation", async () => {
+  let received;
+  const store = { async create(input) { received = input; return { created: true }; } };
+  const result = await createAgentTask({
+    input: { id: "task-planner-001", title: "Persist safely", description: "Create durable task", priority: "high" },
+    store, ownerId: "admin-001", idempotencyKey: "idempotency-key-001", requestFingerprint: "c".repeat(64), now: 100
+  });
+  assert.equal(result.created, true);
+  assert.equal(received.task.id, "task-planner-001");
+  assert.equal(received.ownerId, "admin-001");
+  assert.equal(received.idempotencyKey, "idempotency-key-001");
+  assert.equal(received.requestFingerprint, "c".repeat(64));
+  assert.equal(typeof store.recordEvent, "undefined");
+});
+
+test("57: planner transition uses repository versioned transition contract without a second event write", async () => {
+  let received;
+  const task = { id: "task-planner-002", status: "planned", version: 4, updatedAt: 90, requiresApproval: true };
+  const store = { async transition(input) { received = input; return { updated: true, version: 5 }; } };
+  const result = await transitionAgentTask({ task, nextStatus: "blocked", store, ownerId: "admin-001", note: "waiting", now: 100 });
+  assert.equal(result.updated, true);
+  assert.equal(result.task.version, 5);
+  assert.equal(received.expectedVersion, 4);
+  assert.equal(received.fromStatus, "planned");
+  assert.equal(received.toStatus, "blocked");
+  assert.equal(typeof store.update, "undefined");
+  assert.equal(typeof store.recordEvent, "undefined");
+});
+
+test("57: repository transition writes audit event conditionally in the same D1 batch", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values }; } };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 2, fromStatus: "planned", toStatus: "blocked", note: "waiting", now: 100 });
+  assert.equal(result.updated, true);
+  assert.match(statements[1].sql, /INSERT INTO mina_agent_work_item_events.*SELECT/);
+  assert.match(statements[1].sql, /version = \?/);
+  assert.match(statements[1].sql, /status = \?/);
+});
+
+test("57: repository refuses non-atomic create and transition when D1 batch is unavailable", async () => {
+  const db = { prepare() { return { bind() { return { async run() { return { meta: { changes: 1 } }; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const created = await repo.create({
+    task: { id: "task-store-001", title: "Persist", description: "Task", priority: "normal" },
+    ownerId: "admin-001", idempotencyKey: "idempotency-key-001", requestFingerprint: "d".repeat(64), now: 100
+  });
+  const transitioned = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 1, fromStatus: "planned", toStatus: "blocked", now: 100 });
+  assert.equal(created.reason, "atomic_batch_required");
+  assert.equal(transitioned.reason, "atomic_batch_required");
 });
