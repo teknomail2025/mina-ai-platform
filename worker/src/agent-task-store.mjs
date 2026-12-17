@@ -8,16 +8,18 @@ const REPOSITORY_TRANSITIONS = {
 };
 function safeOwner(ownerId) { return typeof ownerId === "string" && ownerId.trim() === ownerId && ownerId.length >= 1 && ownerId.length <= 128 && !/[\\u0000-\\u001f\\u007f]/.test(ownerId); }
 function parseJson(value, fallback) { try { const parsed = JSON.parse(value); return parsed ?? fallback; } catch { return fallback; } }
+function parseArray(value) { const parsed = parseJson(value, []); return Array.isArray(parsed) ? parsed : []; }
+function parseCheckpoint(value) { const parsed = parseJson(value, null); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null; }
 function mapTask(row) {
   if (!row) return null;
   return {
     id: row.id, ownerId: row.owner_id, title: row.title, description: row.description,
     priority: row.priority, status: row.status,
     dueAt: row.due_at == null ? null : Number(row.due_at),
-    dependencies: parseJson(row.dependencies_json, []), tags: parseJson(row.tags_json, []),
+    dependencies: parseArray(row.dependencies_json), tags: parseArray(row.tags_json),
     requiresApproval: Number(row.requires_approval) === 1,
     idempotencyKey: row.idempotency_key, requestFingerprint: row.request_fingerprint,
-    checkpoint: parseJson(row.checkpoint_json, null),
+    checkpoint: parseCheckpoint(row.checkpoint_json),
     leaseToken: row.lease_token ?? null, leaseUntil: row.lease_until == null ? null : Number(row.lease_until),
     attemptCount: Number(row.attempt_count || 0), retryCount: Number(row.retry_count || 0),
     nextAttemptAt: row.next_attempt_at == null ? null : Number(row.next_attempt_at),
