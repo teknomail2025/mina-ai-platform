@@ -32,3 +32,13 @@ test("shared error metadata is wired into the common JSON response helper", () =
   assert.match(worker, /X-Mina-Request-ID/);
   assert.match(catalogue, /machine-readable/);
 });
+
+test("mutating route validation and success response contracts are documented", () => {
+  assert.match(catalogue, /Other existing write-route validation and response shapes/);
+  for (const route of [
+    "/api/tasks/plan", "/api/tasks", "/api/files", "/api/preferences",
+    "/api/memory", "/api/workspace", "/api/discipline/appeal",
+    "/api/admin/discipline/review", "/api/image", "/api/discipline/voice-check",
+    "/api/admin/data/export", "/api/github/connect", "/api/live-token"
+  ]) assert.ok(catalogue.includes(route), `Missing request/response contract: ${route}`);
+});
