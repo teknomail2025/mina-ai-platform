@@ -25,6 +25,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
+  .replace('import { collectAdminDataExport } from "./data-governance.mjs";', 'const collectAdminDataExport = async ({ ownerId, now }) => ({ valid: true, format: "mina-user-data-export-v1", generatedAt: new Date(now).toISOString(), ownerId, data: { tasks: [] } });')
   .replace('import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";', "")
   .replace('import { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } from "./github-oauth-security.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
@@ -85,6 +86,7 @@ function createWorker(fetchOverride) {
   const taskStore = new Map();
   const loginAttempts = new Map();
   const githubStore = { states: new Map(), connection: null };
+  const lifecycleAudit = new Map();
   const adminSessions = new Map();
   const r2Objects = new Map();
   const mockR2 = {
@@ -216,7 +218,14 @@ function createWorker(fetchOverride) {
             },
             all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : sql.includes("FROM mina_admin_sessions") ? ({ results: [...adminSessions.entries()].filter(([,row])=>row.revoked_at===null&&row.expires_at>values[0]).sort((a,b)=>b[1].created_at-a[1].created_at).slice(0,25).map(([jti,row])=>({jti,expires_at:row.expires_at,created_at:row.created_at})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
-              if (sql.startsWith("INSERT INTO mina_github_oauth_states")) {
+              if (sql.startsWith("INSERT INTO mina_data_lifecycle_audit")) {
+                lifecycleAudit.set(values[0], { id: values[0], owner_id: values[1], operation: "export_requested", status: "pending", scope_json: values[2], created_at: values[3] });
+                return { success: true, meta: { changes: 1 } };
+              } else if (sql.startsWith("UPDATE mina_data_lifecycle_audit")) {
+                const row = lifecycleAudit.get(values[2]);
+                if (row && row.owner_id === values[3] && row.status === "pending") Object.assign(row, { operation: "export_completed", status: "completed", completed_at: values[0], verification_json: values[1] });
+                return { success: true, meta: { changes: row?.status === "completed" ? 1 : 0 } };
+              } else if (sql.startsWith("INSERT INTO mina_github_oauth_states")) {
                 githubStore.states.set(values[0], {state_hash:values[0],verifier_enc:values[1],expires_at:values[2],created_at:values[3]});
                 return {success:true,meta:{changes:1}};
               } else if (sql.startsWith("INSERT INTO mina_github_connection")) {
@@ -372,7 +381,7 @@ function createWorker(fetchOverride) {
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, taskStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore, githubStore };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, taskStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore, githubStore, lifecycleAudit };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -3315,4 +3324,21 @@ test("GitHub OAuth routes require Mina admin auth, consume callback state once, 
   assert.equal(disconnected.data.disconnected,true);
   assert.equal(githubStore.connection,null);
   assert.ok(githubRequests.some(item=>item.target==="https://api.github.com/user"));
+});
+
+
+test("admin data export requires authentication and exact confirmation, then writes a completion audit", async () => {
+  const { worker, lifecycleAudit } = createWorker();
+  const guest = await call(worker, "/api/admin/data/export", { method: "POST", body: { confirmation: "EXPORT MY DATA" } });
+  assert.equal(guest.status, 401);
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  assert.equal(login.status, 200);
+  const denied = await call(worker, "/api/admin/data/export", { method: "POST", token: login.data.token, body: { confirmation: "export" } });
+  assert.equal(denied.status, 400);
+  const exported = await call(worker, "/api/admin/data/export", { method: "POST", token: login.data.token, body: { confirmation: "EXPORT MY DATA" } });
+  assert.equal(exported.status, 200);
+  assert.equal(exported.data.ownerId, env.ADMIN_USERNAME);
+  assert.equal(exported.headers.get("cache-control"), "no-store");
+  assert.equal(lifecycleAudit.size, 1);
+  assert.equal([...lifecycleAudit.values()][0].status, "completed");
 });
