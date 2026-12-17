@@ -62,11 +62,21 @@ export async function deleteExpiredR2Objects({ bucket, objects, approval, consum
   return { deleted, failed, verified: failed.length === 0 };
 }
 
-function redact(value) {
-  if (Array.isArray(value)) return value.map(redact);
+function redact(value, key = "") {
+  if (SECRET_KEY.test(key)) return "[REDACTED]";
+  if (typeof value === "string") {
+    if (/(?:_json|json)$/i.test(key)) {
+      try { return JSON.stringify(redact(JSON.parse(value))); } catch { return value; }
+    }
+    return value
+      .replace(/\\bBearer\\s+[A-Za-z0-9._~+\\/-]{12,}={0,2}/gi, "Bearer [REDACTED]")
+      .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\\s\\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]")
+      .replace(/((?:password|passwd|secret|api[_-]?key|access[_-]?token)\\s*[:=]\\s*)[^\\s,;]+/gi, "$1[REDACTED]");
+  }
+  if (Array.isArray(value)) return value.map(item => redact(item));
   if (!value || typeof value !== "object") return value;
   const output = {};
-  for (const [key, item] of Object.entries(value)) { if (!SECRET_KEY.test(key)) output[key] = redact(item); }
+  for (const [childKey, item] of Object.entries(value)) output[childKey] = redact(item, childKey);
   return output;
 }
 
@@ -114,4 +124,39 @@ export function verifyBackupManifest({ files, manifest } = {}) {
   const mismatched = [...expected].filter(([path, hash]) => actual.has(path) && actual.get(path) !== hash).map(([path]) => path);
   const unexpected = [...actual.keys()].filter(path => !expected.has(path));
   return { valid: missing.length === 0 && mismatched.length === 0 && unexpected.length === 0, missing, mismatched, unexpected };
+}
+
+
+const EXPORT_QUERIES = [
+  ["tasks", "SELECT * FROM mina_tasks WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 1000", "all"],
+  ["daily_usage", "SELECT * FROM mina_daily_usage WHERE user_id = ? ORDER BY usage_day DESC LIMIT 1000", "all"],
+  ["discipline_state", "SELECT * FROM mina_discipline_state WHERE user_id = ? LIMIT 1", "all"],
+  ["discipline_events", "SELECT * FROM mina_discipline_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 1000", "all"],
+  ["work_items", "SELECT * FROM mina_agent_work_items WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 1000", "all"],
+  ["work_item_events", "SELECT * FROM mina_agent_work_item_events WHERE owner_id = ? ORDER BY created_at DESC LIMIT 2000", "all"]
+];
+
+export async function collectAdminDataExport({ db, ownerId, now = Date.now() } = {}) {
+  if (!db || typeof db.prepare !== "function" || typeof ownerId !== "string" || !SAFE_OWNER.test(ownerId)) {
+    return { valid: false, reason: "invalid_export_scope" };
+  }
+  try {
+    const sources = {};
+    for (const [name, sql] of EXPORT_QUERIES) {
+      const result = await db.prepare(sql).bind(ownerId).all();
+      if (!result || !Array.isArray(result.results)) return { valid: false, reason: "export_query_incomplete", source: name };
+      sources[name] = result.results.map(row => ({ ...row, owner_id: ownerId }));
+    }
+    for (const [name, sql] of [
+      ["admin_memory", "SELECT memory_text, updated_at FROM mina_admin_memory WHERE id = 1"],
+      ["admin_preferences", "SELECT preferences_json, updated_at FROM mina_admin_preferences WHERE id = 1"],
+      ["admin_workspace", "SELECT data_json, version, updated_at FROM mina_admin_workspace WHERE id = 1"]
+    ]) {
+      const row = await db.prepare(sql).first();
+      sources[name] = row ? [{ ...row, owner_id: ownerId }] : [];
+    }
+    return createUserDataExport({ ownerId, sources, now });
+  } catch {
+    return { valid: false, reason: "export_query_failed" };
+  }
 }

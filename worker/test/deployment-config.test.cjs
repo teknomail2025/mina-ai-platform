@@ -19,7 +19,7 @@ test("repository-root Wrangler config is Preview-only and matches Cloudflare Bui
   assert.ok(rootPreview.includes('main = "worker/src/index.js"'));
   assert.match(rootPreview, /^database_id = "a0c9df12-44bc-4e58-866c-25a3651edd66"$/m);
   assert.doesNotMatch(rootPreview, /bdf7737f-b4b2-4158-982b-b7c7483ca702/);
-  assert.equal(rootPackage.devDependencies.wrangler, "4.167.0");
+  assert.equal(rootPackage.devDependencies.wrangler, "4.175.0");
 });
 
 test("Cloudflare Worker Preview and migration configs use isolated D1/R2 resources", () => {
