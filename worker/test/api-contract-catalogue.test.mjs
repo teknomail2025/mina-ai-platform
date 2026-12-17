@@ -46,15 +46,15 @@ test("mutating route validation and success response contracts are documented", 
 test("API catalogue covers dynamic identifier routes and their supported methods", () => {
   const dynamicRoutes = [
     { method: "DELETE", path: "/api/auth/sessions/{sessionId}", source: /sessionRevokeMatch=url\.pathname\.match[\s\S]{0,100}request\.method==="DELETE"/ },
-    { method: "GET", path: "/api/tasks/{taskId}", source: /taskMatch=url\.pathname\.match[\s\S]{0,600}taskMatch&&request\.method==="GET"/ },
+    { method: "GET", path: "/api/tasks/{taskId}", source: /if\\(taskMatch&&request\\.method==="GET"&&!taskMatch\\[2\\]\\)/ },
     { method: "POST", path: "/api/tasks/{taskId}/reopen", source: /taskMatch&&taskMatch\[2\]==="reopen"&&request\.method==="POST"/ },
     { method: "POST", path: "/api/tasks/{taskId}/advance", source: /taskMatch&&taskMatch\[2\]==="advance"&&request\.method==="POST"/ },
     { method: "POST", path: "/api/tasks/{taskId}/run", source: /taskMatch&&taskMatch\[2\]==="run"&&request\.method==="POST"/ },
     { method: "PUT", path: "/api/tasks/{taskId}/checkpoint", source: /taskMatch&&taskMatch\[2\]==="checkpoint"&&request\.method==="PUT"/ },
     { method: "GET", path: "/api/files/{fileId}", source: /storedFileMatch&&request\.method==="GET"/ },
     { method: "DELETE", path: "/api/files/{fileId}", source: /storedFileMatch&&request\.method==="DELETE"/ },
-    { method: "GET", path: "/api/agent/tasks/{taskId}", source: /!action&&request\.method===\"GET\"/ },
-    { method: "POST", path: "/api/agent/tasks/{taskId}/transition", source: /action==="transition"&&request\.method===\"POST\"/ }
+    { method: "GET", path: "/api/agent/tasks/{taskId}", source: /if \\(!action && request\\.method === "GET"\\)/ },
+    { method: "POST", path: "/api/agent/tasks/{taskId}/transition", source: /if \\(action === "transition" && request\\.method === "POST"\\)/ }
   ];
   for (const route of dynamicRoutes) {
     assert.ok(catalogue.includes(`| ${route.method} | \`${route.path}\` |`), `Missing dynamic API contract: ${route.method} ${route.path}`);
