@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { collectAdminDataExport, auditD1Consistency, inspectD1Schema, validateSchemaRollbackPlan, planR2Retention, deleteExpiredR2Objects, createUserDataExport, createUserDataDeletionPlan, executeVerifiedDeletion, verifyBackupManifest } from "../src/data-governance.mjs";
 
@@ -112,4 +113,13 @@ test("65: D1 export fails closed when a source query fails", async () => {
   const result = await collectAdminDataExport({ db, ownerId: "admin-001" });
   assert.equal(result.valid, false);
   assert.equal(result.reason, "export_query_failed");
+});
+
+
+test("admin settings expose a distinct server-side export action with explicit confirmation", () => {
+  const appSource = readFileSync(new URL("../../app.js", import.meta.url), "utf8");
+  assert.match(appSource, /id="exportServerMinaData"/);
+  assert.match(appSource, /EXPORT MY DATA/);
+  assert.match(appSource, /\/api\/admin\/data\/export/);
+  assert.match(appSource, /MinaData sunucu kayıtları denetim kaydıyla dışa aktarıldı/);
 });
