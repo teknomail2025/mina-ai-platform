@@ -426,6 +426,16 @@ async function call(worker, endpoint, options = {}) {
   return { response, status: response.status, data: await response.json() };
 }
 
+test("API version header is additive for legacy clients and rejects unsupported generations", async () => {
+  const { worker } = createWorker();
+  const legacy = await call(worker, "/api/health");
+  assert.equal(legacy.response.headers.get("X-Mina-API-Version"), "1");
+  const unsupported = await call(worker, "/api/health", { headers: { "X-Mina-API-Version": "2" } });
+  assert.equal(unsupported.status, 426);
+  assert.equal(unsupported.data.code, "UNSUPPORTED_API_VERSION");
+  assert.equal(unsupported.response.headers.get("X-Mina-API-Version"), "1");
+});
+
 test("agent task API persists owner-scoped tasks, enforces idempotency, and uses versioned transitions", async () => {
   const { worker } = createWorker();
   const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
