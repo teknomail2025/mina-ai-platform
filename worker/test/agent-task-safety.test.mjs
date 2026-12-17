@@ -315,3 +315,32 @@ test("57: Worker exposes the agent-task repository only behind the authenticated
   assert.ok(source.includes('expectedVersion'));
   assert.ok(source.includes('const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;'));
 });
+
+
+test("57: repository independently allowlists lifecycle transitions", async () => {
+  const db = { prepare() { return { bind() { return {}; } }; }, async batch() { throw new Error("invalid transitions must not reach D1"); } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 1, fromStatus: "proposed", toStatus: "completed", now: 100 });
+  assert.equal(result.updated, false);
+  assert.equal(result.reason, "invalid_status_transition");
+});
+
+test("57: independent approval uses expected-version compare-and-swap and audits the new version", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) { return { bind(...values) { return { sql, values }; }; },
+    async batch(items) { statements.push(...items); return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.approve({
+    taskId: task.id, ownerId: "admin-001", task: { ...task, version: 7 },
+    approval: validApproval, expectedVersion: 7, now: 1000
+  });
+  assert.equal(result.approved, true);
+  assert.match(statements[0].sql, /version = \?/);
+  assert.equal(statements[0].values.at(-1), 7);
+  assert.match(statements[1].sql, /version = \?/);
+  assert.equal(statements[1].values.at(-1), 8);
+});
