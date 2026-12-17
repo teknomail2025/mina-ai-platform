@@ -906,10 +906,13 @@ export default {
       const data=await response.json().catch(()=>({}));
       if(!response.ok)return json({error:response.status===404?"Depo veya dosya bulunamadı.":"GitHub dosya içeriği alınamadı."},response.status===404?404:502,cors);
       if(Array.isArray(data))return json({items:data.slice(0,200).map(item=>({name:item.name,path:item.path,type:item.type,size:item.size,html_url:item.html_url})),truncated:data.length>200},200,{...cors,"Cache-Control":"no-store"});
-      if(data.type!=="file"||typeof data.content!=="string"||Number(data.size)>1_000_000)return json({error:"Yalnızca 1 MB'a kadar metin dosyaları görüntülenebilir."},413,cors);
+      if(data.type!=="file"||typeof data.content!=="string"||!Number.isSafeInteger(Number(data.size))||Number(data.size)<0||Number(data.size)>1_000_000||data.content.length>1_400_000)return json({error:"Yalnızca 1 MB'a kadar metin dosyaları görüntülenebilir."},413,cors);
       try{
-        const binary=atob(data.content.replace(/\s/g,""));
+        const compactContent=data.content.replace(/\s/g,"");
+        if(compactContent.length>1_400_000)return json({error:"Dosya boyutu sınırı aşıldı."},413,cors);
+        const binary=atob(compactContent);
         const bytes=Uint8Array.from(binary,character=>character.charCodeAt(0));
+        if(bytes.byteLength!==Number(data.size))return json({error:"GitHub dosya boyutu doğrulanamadı."},502,cors);
         const decoded=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
         return json({file:{name:data.name,path:data.path,size:data.size,content:decoded,sha:data.sha,html_url:data.html_url}},200,{...cors,"Cache-Control":"no-store"});
       }catch{return json({error:"Dosya UTF-8 metin olarak çözümlenemedi."},415,cors);}
