@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { auditD1Consistency, inspectD1Schema, validateSchemaRollbackPlan, planR2Retention, deleteExpiredR2Objects, createUserDataExport, createUserDataDeletionPlan, executeVerifiedDeletion, verifyBackupManifest } from "../src/data-governance.mjs";
+import { collectAdminDataExport, auditD1Consistency, inspectD1Schema, validateSchemaRollbackPlan, planR2Retention, deleteExpiredR2Objects, createUserDataExport, createUserDataDeletionPlan, executeVerifiedDeletion, verifyBackupManifest } from "../src/data-governance.mjs";
 
 test("61: D1 consistency fails closed for missing tables and foreign-key violations", () => {
   assert.equal(auditD1Consistency({ expectedTables: ["users"], actualTables: [], foreignKeyViolations: [] }).ok, false);
@@ -71,4 +71,45 @@ test("67–69: backup manifest verification detects missing, modified and extra 
   assert.deepEqual(bad.mismatched, ["d1.sql"]);
   assert.deepEqual(bad.unexpected, ["extra"]);
   assert.equal(verifyBackupManifest({ files: [], manifest: "bad" }).valid, false);
+});
+
+
+test("65: D1 export gathers only the authenticated admin scope and excludes encrypted token fields", async () => {
+  const calls = [];
+  const rows = {
+    "mina_tasks": [{ id: "task-1", owner_id: "admin-001", title: "private task" }],
+    "mina_daily_usage": [{ user_id: "admin-001", usage_type: "chat", used: 4 }],
+    "mina_discipline_state": [],
+    "mina_discipline_events": [],
+    "mina_agent_work_items": [{ id: "work-1", owner_id: "admin-001", title: "work" }],
+    "mina_agent_work_item_events": [],
+    "mina_admin_memory": { memory_text: "project memory", updated_at: 10 },
+    "mina_admin_preferences": { preferences_json: "{\\"theme\\":\\"dark\\",\\"apiToken\\":\\"hidden\\"}", updated_at: 11 },
+    "mina_admin_workspace": { data_json: "{}", version: 2, updated_at: 12 }
+  };
+  const db = {
+    prepare(sql) {
+      const table = sql.match(/(?:FROM|INTO) (mina_[a-z_]+)/)?.[1];
+      return {
+        bind(ownerId) {
+          calls.push({ sql, ownerId });
+          return { async all() { return { results: rows[table] || [] }; } };
+        },
+        async first() { calls.push({ sql }); return rows[table] || null; }
+      };
+    }
+  };
+  const result = await collectAdminDataExport({ db, ownerId: "admin-001", now: 0 });
+  assert.equal(result.valid, true);
+  assert.equal(result.ownerId, "admin-001");
+  assert.equal(result.data.tasks[0].title, "private task");
+  assert.equal(result.data.admin_preferences[0].preferences_json.includes("hidden"), false);
+  assert.ok(calls.filter(call => call.ownerId).every(call => call.ownerId === "admin-001"));
+});
+
+test("65: D1 export fails closed when a source query fails", async () => {
+  const db = { prepare() { return { bind() { return { async all() { throw new Error("D1 unavailable"); } }; } }; } };
+  const result = await collectAdminDataExport({ db, ownerId: "admin-001" });
+  assert.equal(result.valid, false);
+  assert.equal(result.reason, "export_query_failed");
 });
