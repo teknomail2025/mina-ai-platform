@@ -3,6 +3,8 @@ import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-heal
 import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";
 import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";
+import { createAgentTaskRepository } from "./agent-task-store.mjs";
+import { createAgentTask, transitionAgentTask } from "./agent-task-planner.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -509,6 +511,74 @@ async function cleanupExpiredDailyUsage(db,now=Date.now()) {
    refundRows:Number(refundResult.meta?.changes??refundResult.changes??0)
  };
 }
+function publicAgentTask(task) {
+  if (!task) return null;
+  const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;
+  return safe;
+}
+async function fingerprintAgentTaskRequest(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function handleAgentTaskApi(request, env, cors, url) {
+  const payload = await readSessionPayload(request, env);
+  const ownerId = payload?.sub;
+  if (typeof ownerId !== "string" || !ownerId || ownerId !== env.ADMIN_USERNAME) return json({ error: "Authenticated task owner could not be resolved." }, 401, cors);
+  const repository = createAgentTaskRepository(env.MINA_DB);
+  if (url.pathname === "/api/agent/tasks" && request.method === "GET") {
+    try {
+      const tasks = await repository.list(ownerId, { limit: 100 });
+      return json({ tasks: tasks.map(publicAgentTask) }, 200, { ...cors, "Cache-Control": "no-store" });
+    } catch { return json({ error: "Agent tasks are unavailable; apply migration 0015 first." }, 503, cors); }
+  }
+  if (url.pathname === "/api/agent/tasks" && request.method === "POST") {
+    const parsed = await readJsonLimited(request, 12000);
+    if (parsed.tooLarge) return json({ error: "Task request is too large." }, 413, cors);
+    if (parsed.invalid || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return json({ error: "Invalid task request." }, 400, cors);
+    const body = parsed.value;
+    const idempotencyKey = request.headers.get("Idempotency-Key") || "";
+    const fingerprintInput = { title: body.title, description: body.description, priority: body.priority ?? "normal", dueAt: body.dueAt ?? null, dependencies: body.dependencies ?? [], tags: body.tags ?? [], requiresApproval: true };
+    const requestFingerprint = await fingerprintAgentTaskRequest(fingerprintInput);
+    const result = await createAgentTask({
+      input: { ...fingerprintInput, id: crypto.randomUUID() }, store: repository, ownerId,
+      idempotencyKey, requestFingerprint, now: Date.now()
+    });
+    if (result.created) return json({ created: true, task: publicAgentTask(result.task) }, 201, { ...cors, "Cache-Control": "no-store" });
+    if (result.reason === "duplicate_task" && result.taskId) {
+      const existing = await repository.get(result.taskId, ownerId);
+      return json({ created: false, duplicate: true, task: publicAgentTask(existing) }, 200, { ...cors, "Cache-Control": "no-store" });
+    }
+    const status = result.reason === "idempotency_conflict" ? 409 : result.reason === "invalid_idempotency_key" ? 400 : 422;
+    return json({ created: false, error: result.reason }, status, cors);
+  }
+  const match = url.pathname.match(/^\/api\/agent\/tasks\/([A-Za-z0-9._:-]{8,128})(?:\/(transition))?$/);
+  if (!match) return null;
+  const [, taskId, action] = match;
+  if (!action && request.method === "GET") {
+    try {
+      const task = await repository.get(taskId, ownerId);
+      return task ? json({ task: publicAgentTask(task) }, 200, { ...cors, "Cache-Control": "no-store" }) : json({ error: "Task not found." }, 404, cors);
+    } catch { return json({ error: "Task store is unavailable." }, 503, cors); }
+  }
+  if (action === "transition" && request.method === "POST") {
+    const parsed = await readJsonLimited(request, 2048);
+    if (parsed.tooLarge || parsed.invalid || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return json({ error: "Invalid transition request." }, 400, cors);
+    const body = parsed.value;
+    if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 1 || typeof body.nextStatus !== "string") return json({ error: "expectedVersion and nextStatus are required." }, 400, cors);
+    try {
+      const task = await repository.get(taskId, ownerId);
+      if (!task) return json({ error: "Task not found." }, 404, cors);
+      if (task.version !== body.expectedVersion) return json({ error: "Task version conflict.", conflict: true, currentVersion: task.version }, 409, cors);
+      const result = await transitionAgentTask({ task, nextStatus: body.nextStatus, store: repository, ownerId, note: typeof body.note === "string" ? body.note : "", now: Date.now() });
+      return result.updated
+        ? json({ updated: true, task: publicAgentTask(result.task) }, 200, { ...cors, "Cache-Control": "no-store" })
+        : json({ updated: false, error: result.reason }, result.reason === "concurrent_update" ? 409 : 422, cors);
+    } catch { return json({ error: "Task transition failed safely." }, 503, cors); }
+  }
+  return null;
+}
+
 async function handleTaskAdvance(request,env,cors,taskId){
   const advanceRequest=await readJsonLimited(request,1024);
       if(advanceRequest.tooLarge)return json({error:"Görev adımı isteği çok büyük."},413,cors);
@@ -699,6 +769,10 @@ export default {
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  if (url.pathname === "/api/agent/tasks" || url.pathname.startsWith("/api/agent/tasks/")) {
+    const agentTaskResponse = await handleAgentTaskApi(request, env, cors, url);
+    if (agentTaskResponse) return agentTaskResponse;
+  }
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
 

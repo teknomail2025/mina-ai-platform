@@ -11,11 +11,24 @@ const prioritySourceForTests = fs.readFileSync(path.join(workerDir, "src/instruc
 const priorityPolicyForTests = new Function(prioritySourceForTests + "\nreturn MINA_INSTRUCTION_PRIORITY_POLICY;")();
 const taskSafetySourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-safety.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
 const taskSafetyPolicyForTests = new Function(taskSafetySourceForTests + "\nreturn MINA_TASK_SAFETY_POLICY;")();
+const taskSafetyHelpersForTests = new Function(taskSafetySourceForTests + "\nreturn { validateAgentTaskIdempotency, validateAgentTaskApproval, evaluateAgentTaskRetry };")();
+const agentTaskStoreSourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-store.mjs"), "utf8")
+  .replace(/^import .*;\s*/m, "")
+  .replace(/^export function /gm, "function ");
+const createAgentTaskRepositoryForTests = new Function(
+  "validateAgentTaskIdempotency", "validateAgentTaskApproval", "evaluateAgentTaskRetry",
+  agentTaskStoreSourceForTests + "\nreturn createAgentTaskRepository;"
+)(taskSafetyHelpersForTests.validateAgentTaskIdempotency, taskSafetyHelpersForTests.validateAgentTaskApproval, taskSafetyHelpersForTests.evaluateAgentTaskRetry);
+const agentTaskPlannerSourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-planner.mjs"), "utf8")
+  .replace(/^export (async )?function /gm, "$1function ");
+const agentTaskPlannerForTests = new Function(agentTaskPlannerSourceForTests + "\nreturn { createAgentTask, transitionAgentTask };")();
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
+  .replace('import { createAgentTaskRepository } from "./agent-task-store.mjs";', "")
+  .replace('import { createAgentTask, transitionAgentTask } from "./agent-task-planner.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
   .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
@@ -328,7 +341,7 @@ function createWorker(fetchOverride) {
       return [];
     }
   };
-  const worker = new Function("minaTraining", "fetch", workerSource)(training, mockFetch);
+  const worker = new Function("minaTraining", "fetch", "createAgentTaskRepository", "createAgentTask", "transitionAgentTask", workerSource)(training, mockFetch, createAgentTaskRepositoryForTests, agentTaskPlannerForTests.createAgentTask, agentTaskPlannerForTests.transitionAgentTask);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
@@ -340,6 +353,7 @@ async function call(worker, endpoint, options = {}) {
   const headers = new Headers({ Origin: "https://teknomail2025.github.io" });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.token) headers.set("Authorization", "Bearer " + options.token);
+  if (options.headers) for (const [name, value] of Object.entries(options.headers)) headers.set(name, value);
   const request = new Request("https://mina-test.workers.dev" + endpoint, {
     method: options.method || (options.body === undefined ? "GET" : "POST"),
     headers,
@@ -348,6 +362,111 @@ async function call(worker, endpoint, options = {}) {
   const response = await worker.fetch(request, { ...env, ...(options.env || {}) });
   return { response, status: response.status, data: await response.json() };
 }
+
+test("agent task API persists owner-scoped tasks, enforces idempotency, and uses versioned transitions", async () => {
+  const { worker } = createWorker();
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  assert.equal(login.status, 200);
+  const payload = JSON.parse(Buffer.from(login.data.token.split(".")[0], "base64url").toString("utf8"));
+  const rows = new Map();
+  const sessions = new Map([[payload.jti, payload.exp]]);
+  const changed = count => ({ meta: { changes: count } });
+  const agentDb = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            sql, values,
+            async first() {
+              if (sql.includes("mina_admin_sessions")) return sessions.has(values[0]) && sessions.get(values[0]) > values[1] ? { jti: values[0] } : null;
+              if (sql.startsWith("SELECT id, request_fingerprint FROM mina_agent_work_items")) {
+                const row = [...rows.values()].find(item => item.owner_id === values[0] && item.idempotency_key === values[1]);
+                return row ? { id: row.id, request_fingerprint: row.request_fingerprint } : null;
+              }
+              if (sql.startsWith("SELECT * FROM mina_agent_work_items")) {
+                const row = rows.get(values[0]);
+                return row && row.owner_id === values[1] ? { ...row } : null;
+              }
+              return null;
+            },
+            async all() {
+              if (sql.startsWith("SELECT * FROM mina_agent_work_items")) {
+                return { results: [...rows.values()].filter(row => row.owner_id === values[0]).map(row => ({ ...row })) };
+              }
+              return { results: [] };
+            }
+          };
+        }
+      };
+    },
+    async batch(statements) {
+      const statement = statements[0];
+      const values = statement.values;
+      if (statement.sql.startsWith("INSERT INTO mina_agent_work_items")) {
+        const [id, ownerId, title, description, priority, dueAt, dependenciesJson, tagsJson, requiresApproval, idempotencyKey, requestFingerprint, createdAt, updatedAt] = values;
+        if ([...rows.values()].some(row => row.owner_id === ownerId && row.idempotency_key === idempotencyKey)) throw new Error("unique idempotency key");
+        rows.set(id, {
+          id, owner_id: ownerId, title, description, priority, status: "proposed", due_at: dueAt,
+          dependencies_json: dependenciesJson, tags_json: tagsJson, requires_approval: requiresApproval,
+          idempotency_key: idempotencyKey, request_fingerprint: requestFingerprint, checkpoint_json: null,
+          lease_token: null, lease_until: null, attempt_count: 0, retry_count: 0, next_attempt_at: null,
+          max_retries: 3, approved_at: null, approved_by: null, last_error: null, version: 1,
+          created_at: createdAt, updated_at: updatedAt
+        });
+        return [changed(1), changed(1)];
+      }
+      if (statement.sql.startsWith("UPDATE mina_agent_work_items SET status = ?")) {
+        const [status, note, now, id, ownerId, expectedVersion, fromStatus] = values;
+        const row = rows.get(id);
+        if (!row || row.owner_id !== ownerId || row.version !== expectedVersion || row.status !== fromStatus) return [changed(0), changed(0)];
+        Object.assign(row, { status, last_error: note, version: row.version + 1, updated_at: now });
+        return [changed(1), changed(1)];
+      }
+      throw new Error("Unexpected agent D1 batch: " + statement.sql);
+    }
+  };
+  const token = login.data.token;
+  const requestBody = { title: "Entegrasyon testi", description: "D1 görev akışını doğrula", priority: "high", requiresApproval: false };
+  const created = await call(worker, "/api/agent/tasks", {
+    method: "POST", body: requestBody, token, headers: { "Idempotency-Key": "integration-idempotency-001" }, env: { MINA_DB: agentDb }
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.task.status, "proposed");
+  assert.equal(created.data.task.requiresApproval, true);
+  assert.equal("ownerId" in created.data.task, false);
+  assert.equal("requestFingerprint" in created.data.task, false);
+  const taskId = created.data.task.id;
+
+  const listed = await call(worker, "/api/agent/tasks", { token, env: { MINA_DB: agentDb } });
+  assert.equal(listed.status, 200);
+  assert.equal(listed.data.tasks.length, 1);
+  assert.equal(listed.data.tasks[0].id, taskId);
+
+  const duplicate = await call(worker, "/api/agent/tasks", {
+    method: "POST", body: requestBody, token, headers: { "Idempotency-Key": "integration-idempotency-001" }, env: { MINA_DB: agentDb }
+  });
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.data.duplicate, true);
+  assert.equal(duplicate.data.task.id, taskId);
+
+  const conflict = await call(worker, "/api/agent/tasks", {
+    method: "POST", body: { ...requestBody, description: "Farklı istek gövdesi" }, token,
+    headers: { "Idempotency-Key": "integration-idempotency-001" }, env: { MINA_DB: agentDb }
+  });
+  assert.equal(conflict.status, 409);
+
+  const transitioned = await call(worker, "/api/agent/tasks/" + taskId + "/transition", {
+    method: "POST", body: { expectedVersion: 1, nextStatus: "planned", note: "Plan onay için hazır" }, token, env: { MINA_DB: agentDb }
+  });
+  assert.equal(transitioned.status, 200);
+  assert.equal(transitioned.data.task.status, "planned");
+  assert.equal(transitioned.data.task.version, 2);
+
+  const stale = await call(worker, "/api/agent/tasks/" + taskId + "/transition", {
+    method: "POST", body: { expectedVersion: 1, nextStatus: "cancelled" }, token, env: { MINA_DB: agentDb }
+  });
+  assert.equal(stale.status, 409);
+});
 
 test("durable tasks are owner-scoped, versioned, resumable, and bounded", async () => {
   const {worker,taskStore}=createWorker();

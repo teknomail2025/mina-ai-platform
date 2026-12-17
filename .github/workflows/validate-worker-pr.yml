@@ -40,6 +40,10 @@ jobs:
         working-directory: worker
         run: npm test
 
+      - name: Apply all D1 migrations to an isolated local database
+        working-directory: worker
+        run: npx wrangler d1 migrations apply mina-ai-db --local --config wrangler.production.toml
+
       - name: Validate production and Preview Wrangler configs without deploying
         working-directory: worker
         run: |

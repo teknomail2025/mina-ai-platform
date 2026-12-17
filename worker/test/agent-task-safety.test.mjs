@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyAgentTaskRequest, evaluateAgentTaskAuthority, validateAgentTaskApproval, evaluateAgentTaskRetry, evaluateAgentTaskRecovery, validateAgentTaskIdempotency } from "../src/agent-task-safety.mjs";
-import { decomposeAgentTask } from "../src/agent-task-planner.mjs";
+import { decomposeAgentTask, createAgentTask, transitionAgentTask, claimAgentTask } from "../src/agent-task-planner.mjs";
 
 const task = { id: "task-safe-001", status: "planned", requiresApproval: true };
 const validApproval = { approved: true, taskId: task.id, action: "execute", verified: true, approvalId: "approval-0001", approverId: "admin-two", requesterId: "admin-one", expiresAt: 5000 };
@@ -65,10 +65,15 @@ test("57 and 59: D1 repository scopes rows by owner and uses unique idempotency 
   const db = {
     prepare(sql) {
       return { bind(...values) { return {
+        sql, values,
         async run() { calls.push({ sql, values }); return { meta: { changes: 1 } }; },
         async first() { calls.push({ sql, values }); return null; },
         async all() { calls.push({ sql, values }); return { results: [] }; }
       }; } };
+    },
+    async batch(statements) {
+      calls.push(...statements.map(statement => ({ sql: statement.sql, values: statement.values })));
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
     }
   };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
@@ -115,4 +120,245 @@ test("the live Worker system prompt includes the task safety policy", async () =
   const workerSource = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
   assert.ok(workerSource.includes('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";'));
   assert.ok(workerSource.includes("$" + "{MINA_TASK_SAFETY_POLICY}"));
+});
+
+
+test("57: planner create uses the D1 repository input contract and delegates atomic event creation", async () => {
+  let received;
+  const store = { async create(input) { received = input; return { created: true }; } };
+  const result = await createAgentTask({
+    input: { id: "task-planner-001", title: "Persist safely", description: "Create durable task", priority: "high" },
+    store, ownerId: "admin-001", idempotencyKey: "idempotency-key-001", requestFingerprint: "c".repeat(64), now: 100
+  });
+  assert.equal(result.created, true);
+  assert.equal(received.task.id, "task-planner-001");
+  assert.equal(received.ownerId, "admin-001");
+  assert.equal(received.idempotencyKey, "idempotency-key-001");
+  assert.equal(received.requestFingerprint, "c".repeat(64));
+  assert.equal(typeof store.recordEvent, "undefined");
+});
+
+test("57: planner transition uses repository versioned transition contract without a second event write", async () => {
+  let received;
+  const task = { id: "task-planner-002", status: "planned", version: 4, updatedAt: 90, requiresApproval: true };
+  const store = { async transition(input) { received = input; return { updated: true, version: 5 }; } };
+  const result = await transitionAgentTask({ task, nextStatus: "blocked", store, ownerId: "admin-001", note: "waiting", now: 100 });
+  assert.equal(result.updated, true);
+  assert.equal(result.task.version, 5);
+  assert.equal(received.expectedVersion, 4);
+  assert.equal(received.fromStatus, "planned");
+  assert.equal(received.toStatus, "blocked");
+  assert.equal(typeof store.update, "undefined");
+  assert.equal(typeof store.recordEvent, "undefined");
+});
+
+test("57: repository transition writes audit event conditionally in the same D1 batch", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values }; } };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 2, fromStatus: "planned", toStatus: "blocked", note: "waiting", now: 100 });
+  assert.equal(result.updated, true);
+  assert.match(statements[1].sql, /INSERT INTO mina_agent_work_item_events.*SELECT/);
+  assert.match(statements[1].sql, /version = \?/);
+  assert.match(statements[1].sql, /status = \?/);
+});
+
+test("57: repository refuses non-atomic create and transition when D1 batch is unavailable", async () => {
+  const db = { prepare() { return { bind() { return { async run() { return { meta: { changes: 1 } }; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const created = await repo.create({
+    task: { id: "task-store-001", title: "Persist", description: "Task", priority: "normal" },
+    ownerId: "admin-001", idempotencyKey: "idempotency-key-001", requestFingerprint: "d".repeat(64), now: 100
+  });
+  const transitioned = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 1, fromStatus: "planned", toStatus: "blocked", now: 100 });
+  assert.equal(created.reason, "atomic_batch_required");
+  assert.equal(transitioned.reason, "atomic_batch_required");
+});
+
+
+test("57: execution must pass through the lease claim path, not a plain status update", async () => {
+  const task = { id: "task-planner-003", status: "planned", version: 1, requiresApproval: false, dependencies: [] };
+  let claimed;
+  const store = { async claim(input) { claimed = input; return { claimed: true, leaseUntil: input.now + input.leaseMs }; } };
+  const result = await claimAgentTask({ task, allTasks: [task], store, ownerId: "admin-001", leaseToken: "lease-token-000003", leaseMs: 30000, now: 100 });
+  assert.equal(result.claimed, true);
+  assert.equal(claimed.taskId, task.id);
+  assert.equal(claimed.leaseToken, "lease-token-000003");
+  const bypass = await transitionAgentTask({ task, nextStatus: "in_progress", allTasks: [task], store, ownerId: "admin-001" });
+  assert.equal(bypass.updated, false);
+  assert.equal(bypass.reason, "claim_required");
+});
+
+
+test("57: claim and completion audit events are conditional and atomic with lease transitions", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) { return { bind(...values) { return { sql, values, async first() { return { attempt_count: 0, max_retries: 3 }; } }; } }; },
+    async batch(items) { statements.push(...items); return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const claimed = await repo.claim({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", leaseMs: 30000, now: 100 });
+  assert.equal(claimed.claimed, true);
+  assert.match(statements[0].sql, /SET status = 'in_progress'/);
+  assert.match(statements[1].sql, /INSERT INTO mina_agent_work_item_events.*SELECT/);
+  assert.match(statements[1].sql, /lease_token = \?/);
+  statements.length = 0;
+  const completed = await repo.complete({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", expectedVersion: 2, now: 200 });
+  assert.equal(completed.completed, true);
+  assert.match(statements[1].sql, /'completed'/);
+  assert.match(statements[1].sql, /version = \?/);
+});
+
+test("57: lease claim fails closed when atomic D1 batch is unavailable", async () => {
+  const db = {
+    prepare() {
+      return {
+        bind() {
+          return {
+            async run() { return { meta: { changes: 1 } }; }
+          };
+        }
+      };
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.claim({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", now: 100 });
+  assert.equal(result.claimed, false);
+  assert.equal(result.reason, "atomic_batch_required");
+});
+
+
+test("57: an in-progress task cannot be completed or released through the generic transition API", async () => {
+  let called = false;
+  const store = { async transition() { called = true; return { updated: true, version: 3 }; } };
+  const task = { id: "task-planner-running", status: "in_progress", version: 2, requiresApproval: false };
+  const completed = await transitionAgentTask({ task, nextStatus: "completed", store, ownerId: "admin-001" });
+  const released = await transitionAgentTask({ task, nextStatus: "planned", store, ownerId: "admin-001" });
+  assert.equal(completed.reason, "lease_lifecycle_operation_required");
+  assert.equal(released.reason, "lease_lifecycle_operation_required");
+  assert.equal(called, false);
+});
+
+test("57: repository blocks completion and release without lease lifecycle methods", async () => {
+  const db = {
+    prepare() { return { bind() { return { async run() { return { meta: { changes: 1 } }; } }; } }; },
+    async batch() { throw new Error("must not reach D1 batch"); }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const completed = await repo.transition({ taskId: "task-store-running", ownerId: "admin-001", expectedVersion: 2, fromStatus: "in_progress", toStatus: "completed", now: 100 });
+  const released = await repo.transition({ taskId: "task-store-running", ownerId: "admin-001", expectedVersion: 2, fromStatus: "in_progress", toStatus: "planned", now: 100 });
+  assert.equal(completed.reason, "lease_lifecycle_operation_required");
+  assert.equal(released.reason, "lease_lifecycle_operation_required");
+});
+
+
+test("57: repository maps D1 snake_case rows into the planner camelCase contract", async () => {
+  const row = {
+    id: "task-map-0001", owner_id: "mina@example.com", title: "Mapped", description: "Description",
+    priority: "high", status: "planned", due_at: 1234, dependencies_json: '["task-parent-01"]',
+    tags_json: '["release"]', requires_approval: 1, idempotency_key: "idempotency-key-001",
+    request_fingerprint: "e".repeat(64), checkpoint_json: '{"step":2}', lease_token: null,
+    lease_until: null, attempt_count: 2, retry_count: 1, next_attempt_at: 2000, max_retries: 3,
+    approved_at: 900, approved_by: "reviewer", last_error: null, version: 4, created_at: 100, updated_at: 200
+  };
+  const db = { prepare() { return { bind() { return { async first() { return row; }, async all() { return { results: [row] }; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const one = await repo.get(row.id, row.owner_id);
+  const many = await repo.list(row.owner_id);
+  assert.equal(one.ownerId, row.owner_id);
+  assert.equal(one.dueAt, 1234);
+  assert.deepEqual(one.dependencies, ["task-parent-01"]);
+  assert.deepEqual(one.tags, ["release"]);
+  assert.equal(one.requiresApproval, true);
+  assert.deepEqual(one.checkpoint, { step: 2 });
+  assert.equal(one.retryCount, 1);
+  assert.equal(one.approvedAt, 900);
+  assert.deepEqual(many, [one]);
+});
+
+test("57: repository accepts a bounded authenticated username as owner without unsafe SQL interpolation", async () => {
+  let boundOwner;
+  const db = { prepare() { return { bind(...values) { boundOwner = values[1]; return { async first() { return null; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  await repo.get("task-map-0001", "mina@example.com");
+  assert.equal(boundOwner, "mina@example.com");
+  assert.equal(await repo.get("task-map-0001", " bad "), null);
+});
+
+
+test("57: Worker exposes the agent-task repository only behind the authenticated session gate", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.ok(source.includes('import { createAgentTaskRepository } from "./agent-task-store.mjs";'));
+  assert.ok(source.includes('import { createAgentTask, transitionAgentTask } from "./agent-task-planner.mjs";'));
+  assert.ok(source.includes('const payload = await readSessionPayload(request, env);'));
+  assert.ok(source.includes('const ownerId = payload?.sub;'));
+  assert.ok(source.includes('request.headers.get("Idempotency-Key")'));
+  assert.ok(source.includes('crypto.subtle.digest("SHA-256", bytes)'));
+  assert.ok(source.includes('"/api/agent/tasks"'));
+  assert.ok(source.includes('"/api/agent/tasks/"'));
+  assert.ok(source.includes('expectedVersion'));
+  assert.ok(source.includes('const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;'));
+});
+
+
+test("57: repository independently allowlists lifecycle transitions", async () => {
+  const db = { prepare() { return { bind() { return {}; } }; }, async batch() { throw new Error("invalid transitions must not reach D1"); } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 1, fromStatus: "proposed", toStatus: "blocked", now: 100 });
+  assert.equal(result.updated, false);
+  assert.equal(result.reason, "invalid_status_transition");
+});
+
+test("57: independent approval uses expected-version compare-and-swap and audits the new version", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) { return { bind(...values) { return { sql, values }; } }; },
+    async batch(items) { statements.push(...items); return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.approve({
+    taskId: task.id, ownerId: "admin-001", task: { ...task, version: 7 },
+    approval: validApproval, expectedVersion: 7, now: 1000
+  });
+  assert.equal(result.approved, true);
+  assert.match(statements[0].sql, /version = \?/);
+  assert.equal(statements[0].values.at(-1), 7);
+  assert.match(statements[1].sql, /version = \?/);
+  assert.equal(statements[1].values.at(-1), 8);
+});
+
+
+test("57: malformed persisted dependency, tag and checkpoint JSON fail closed", async () => {
+  const row = {
+    id: "task-map-bad-01", owner_id: "admin-001", title: "Malformed", description: "Stored data",
+    priority: "normal", status: "proposed", due_at: null, dependencies_json: '"not-an-array"',
+    tags_json: "{broken", requires_approval: 1, idempotency_key: "idempotency-key-001",
+    request_fingerprint: "f".repeat(64), checkpoint_json: '"not-an-object"', lease_token: null,
+    lease_until: null, attempt_count: 0, retry_count: 0, next_attempt_at: null, max_retries: 3,
+    approved_at: null, approved_by: null, last_error: null, version: 1, created_at: 1, updated_at: 1
+  };
+  const db = { prepare() { return { bind() { return { async first() { return row; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const mapped = await createAgentTaskRepository(db).get(row.id, row.owner_id);
+  assert.deepEqual(mapped.dependencies, []);
+  assert.deepEqual(mapped.tags, []);
+  assert.equal(mapped.checkpoint, null);
 });
