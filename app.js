@@ -1073,7 +1073,7 @@
     const reviewSelfHealingProposal=async(decision)=>{
       const proposalId=$("selfHealingProposalSelect").value;
       const status=$("selfHealingStatus");
-      if(!proposalId){status.textContent="Önce bir teşhis önerisi seç.";return;}
+      if(!proposalId){status.textContent="Önce bir teşhis önerisi seç.";$("selfHealingTotpCode").value="";return;}
       status.textContent="Öneri değerlendiriliyor…";
       try{
         const totpCode=readAdminTotpCode("selfHealingTotpCode");
