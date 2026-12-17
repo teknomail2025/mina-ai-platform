@@ -1,4 +1,7 @@
 import minaTraining from "./training.json";
+import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";
+import { verifyTotp } from "./admin-mfa.mjs";
+import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
 import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";
@@ -250,9 +253,9 @@ function corsHeaders(request, env) {
   const isNonProductionEnvironment = env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview";
   const allowLocalOrigins = isNonProductionEnvironment && env.ALLOW_LOCAL_ORIGINS === "true";
   const allowed = configured.includes(origin) && (!isLocalOrigin || allowLocalOrigins);
-  return {"Access-Control-Allow-Origin":allowed ? origin : (configured[0] || "null"),"Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-Request-ID","Access-Control-Expose-Headers":"X-Mina-Request-ID","Access-Control-Max-Age":"86400","Vary":"Origin"};
+  return {"Access-Control-Allow-Origin":allowed ? origin : "null","Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-TOTP","Access-Control-Max-Age":"86400","Vary":"Origin"};
 }
-function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...cors}});}
+function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...apiSecurityHeaders(),...cors}});}
 async function readJsonLimited(request,maxBytes){
   const declared=Number(request.headers.get("Content-Length")||0);
   if(declared>maxBytes)return {tooLarge:true};
@@ -404,114 +407,30 @@ async function readSessionPayload(request, env) {
     return payload;
   } catch { return null; }
 }
+async function verifyAdminStepUp(request, env) {
+  const secret = env.ADMIN_TOTP_SECRET;
+  const code = request.headers.get("X-Mina-TOTP") || "";
+  if (!secret || !env.MINA_DB || code.length !== 6 || !Array.from(code).every(character => character >= "0" && character <= "9")) return false;
+  try {
+    await env.MINA_DB.prepare("CREATE TABLE IF NOT EXISTS mina_admin_mfa_state (id INTEGER PRIMARY KEY CHECK (id = 1), last_accepted_step INTEGER NOT NULL DEFAULT -1, updated_at INTEGER NOT NULL)").run();
+    const current = await env.MINA_DB.prepare("SELECT last_accepted_step FROM mina_admin_mfa_state WHERE id = 1").first();
+    const result = await verifyTotp(secret, code, { lastAcceptedStep: Number(current?.last_accepted_step ?? -1), window: 1 });
+    if (!result.valid || !Number.isSafeInteger(result.matchedStep)) return false;
+    const consumed = await env.MINA_DB.prepare("INSERT INTO mina_admin_mfa_state (id, last_accepted_step, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET last_accepted_step = excluded.last_accepted_step, updated_at = excluded.updated_at WHERE mina_admin_mfa_state.last_accepted_step < excluded.last_accepted_step RETURNING last_accepted_step").bind(result.matchedStep, Date.now()).first();
+    return !!consumed;
+  } catch {
+    return false;
+  }
+}
 async function verifySession(request, env) {
   try {
     if (!env.MINA_DB) return false;
     const payload = await readSessionPayload(request, env);
-    if (!payload) return false;
+    if (!payload || !isAdminSessionPrincipal(payload, env.ADMIN_USERNAME)) return false;
     const session = await env.MINA_DB.prepare("SELECT jti FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL AND expires_at > ?").bind(payload.jti, Math.floor(Date.now()/1000)).first();
     return !!session;
   } catch { return false; }
 }
-async function getGitHubConnection(db) {
-  return db.prepare("SELECT access_token_enc, refresh_token_enc, token_expires_at, refresh_expires_at, github_user, github_user_id, scopes, updated_at, refresh_lock_token, refresh_lock_until, version FROM mina_github_connection WHERE id = 1").first();
-}
-function githubOAuthConfigured(env) {
-  return !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_TOKEN_ENCRYPTION_KEY
-    && env.GITHUB_REDIRECT_URI && isSafeGitHubRedirectUri(env.GITHUB_REDIRECT_URI)
-    && env.GITHUB_TOKEN_ENCRYPTION_KEY.length >= 32 && env.MINA_DB);
-}
-function validGitHubRepositoryCoordinates(owner, name) {
-  return typeof owner === "string" && /^[A-Za-z0-9-]{1,39}$/.test(owner)
-    && typeof name === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(name);
-}
-function validGitHubFilePath(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 500
-    && !/[\x00-\x1f\x7f]/.test(value) && !value.startsWith("/") && !value.includes("\\")
-    && !value.split("/").some(part => !part || part === "." || part === "..");
-}
-async function githubApiRequest(token, path, options = {}) {
-  return fetch("https://api.github.com" + path, {
-    ...options,
-    headers: {
-      "Accept": "application/vnd.github+json",
-      "Authorization": "Bearer " + token,
-      "X-GitHub-Api-Version": "2026-03-10",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers || {})
-    }
-  });
-}
-async function getGitHubAccessToken(env, db) {
-  const row = await getGitHubConnection(db);
-  if (!row?.access_token_enc) return null;
-  if (!githubOAuthConfigured(env)) throw new Error("github_oauth_configuration_incomplete");
-  const now = Math.floor(Date.now() / 1000);
-  if (Number.isSafeInteger(Number(row.token_expires_at)) && Number(row.token_expires_at) > now + 60) {
-    return { token: await decryptGitHubSecret(row.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row };
-  }
-  if (!row.refresh_token_enc || Number(row.refresh_expires_at) <= now) return null;
-
-  const leaseToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)));
-  const lease = await acquireGitHubRefreshLease(db, { leaseToken, now });
-  if (!lease) {
-    const latest = await getGitHubConnection(db);
-    if (latest?.access_token_enc && Number(latest.token_expires_at) > now + 60) {
-      return { token: await decryptGitHubSecret(latest.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row: latest };
-    }
-    return null;
-  }
-
-  try {
-    const refreshToken = await decryptGitHubSecret(lease.refresh_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY);
-    const response = await fetch("https://github.com/login/oauth/access_token", {
-      method: "POST",
-      headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: env.GITHUB_CLIENT_ID,
-        client_secret: env.GITHUB_CLIENT_SECRET,
-        grant_type: "refresh_token",
-        refresh_token: refreshToken
-      })
-    });
-    const data = await response.json().catch(() => ({}));
-    const accessExpiresIn = Number(data.expires_in);
-    const refreshExpiresIn = Number(data.refresh_token_expires_in);
-    if (!response.ok || typeof data.access_token !== "string" || !data.access_token || data.access_token.length > 4096
-      || typeof data.refresh_token !== "string" || !data.refresh_token || data.refresh_token.length > 4096
-      || !Number.isSafeInteger(accessExpiresIn) || accessExpiresIn < 60
-      || !Number.isSafeInteger(refreshExpiresIn) || refreshExpiresIn <= accessExpiresIn) {
-      await releaseGitHubRefreshLease(db, leaseToken);
-      return null;
-    }
-    const accessEnc = await encryptGitHubSecret(data.access_token, env.GITHUB_TOKEN_ENCRYPTION_KEY);
-    const refreshEnc = await encryptGitHubSecret(data.refresh_token, env.GITHUB_TOKEN_ENCRYPTION_KEY);
-    const saved = await commitGitHubRefresh(db, {
-      leaseToken, accessTokenEnc: accessEnc, refreshTokenEnc: refreshEnc,
-      tokenExpiresAt: now + accessExpiresIn,
-      refreshExpiresAt: now + refreshExpiresIn,
-      now
-    });
-    if (saved) return { token: data.access_token, row: { ...lease, ...saved } };
-    const latest = await getGitHubConnection(db);
-    if (latest?.access_token_enc && Number(latest.token_expires_at) > now + 60) {
-      return { token: await decryptGitHubSecret(latest.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row: latest };
-    }
-    return null;
-  } catch (error) {
-    await releaseGitHubRefreshLease(db, leaseToken).catch(() => false);
-    throw error;
-  }
-}
-function githubFrontendRedirect(result) {
-  const target = new URL("https://teknomail2025.github.io/");
-  target.searchParams.set("github", result);
-  return new Response(null, {
-    status: 302,
-    headers: { "Location": target.toString(), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }
-  });
-}
-
 function safeEqual(a, b) {
   const left = new TextEncoder().encode(String(a));
   const right = new TextEncoder().encode(String(b));
@@ -548,6 +467,7 @@ function decodeStoredFile(data,name) {
   if(!Object.hasOwn(STORED_FILE_TYPES,ext))return null;
   if(ext==="pdf"&&new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")return null;
   if(ext==="docx"&&(bytes.length<4||bytes[0]!==0x50||bytes[1]!==0x4b))return null;
+  if(ext!=="pdf"&&ext!=="docx"&&!isTextFilePayload(bytes))return null;
   return {bytes,mimeType:STORED_FILE_TYPES[ext]};
 }
 function storedFileKey(userId,id){return encodeURIComponent(userId)+"/"+id;}
@@ -832,9 +752,13 @@ export default {
   const requestStartedAt = Date.now();
   const correlation = createCorrelationContext(request, requestStartedAt);
   const cors=corsHeaders(request,env);
+  const origin = request.headers.get("Origin") || "";
+  const originAllowed = isAllowedRequestOrigin(origin, env);
   cors["X-Mina-Request-ID"] = correlation.requestId;
-  if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
+  if(request.method==="OPTIONS") return new Response(null,{status:originAllowed?204:403,headers:cors});
   const url=new URL(request.url);
+  if(!originAllowed) return json({error:"Bu kaynağın API erişimine izin verilmiyor."},403,cors);
+  if(["POST","PUT","PATCH","DELETE"].includes(request.method) && request.body && !isJsonContentType(request.headers.get("Content-Type"))) return json({error:"Değişiklik yapan API istekleri application/json içeriği kullanmalıdır."},415,cors);
   console.log(JSON.stringify(correlation.event("request_started", { method: request.method, path: url.pathname })));
   try {
 
@@ -848,12 +772,12 @@ export default {
     let loginLimit;
     try { loginLimit = await checkLoginRateLimit(env.MINA_DB, clientIp); }
     catch { return json({error:"Giriş güvenliği şu anda kullanılamıyor."},503,cors); }
-    if(loginLimit.blocked) return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"});
+    if(loginLimit.blocked) { if(!(await recordLoginSecurityEvent(env,request,"login_rate_limited","rate_limited",loginLimit.attempts||null))) return json({error:"Güvenlik olayı kaydedilemedi; giriş isteği reddedildi."},503,cors); return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"}); }
     const credentials=parsedLogin.value;
     if(!credentials||typeof credentials!=="object") return json({error:"Geçersiz giriş bilgileri."},400,cors);
     const username=typeof credentials.username==="string"?credentials.username.trim():"";
     const password=typeof credentials.password==="string"?credentials.password:"";
-    if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)) return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors);
+    if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)) { if(!(await recordLoginSecurityEvent(env,request,"login_failed","invalid_credentials"))) return json({error:"Güvenlik olayı kaydedilemedi; giriş reddedildi."},503,cors); return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors); }
     try { await clearLoginAttempts(env.MINA_DB, clientIp); } catch { return json({error:"Giriş güvenliği kaydı tamamlanamadı."},503,cors); }
     const now=Math.floor(Date.now()/1000);
     const rememberMe=credentials.rememberMe===true;
@@ -863,8 +787,9 @@ export default {
     try {
       await env.MINA_DB.prepare("INSERT INTO mina_admin_sessions (jti, expires_at, revoked_at, created_at) VALUES (?, ?, NULL, ?)").bind(jti,expiresAt,now).run();
     } catch { return json({error:"Güvenli oturum kaydı oluşturulamadı."},503,cors); }
-    const token=await signSession({sub:env.ADMIN_USERNAME,iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
-    return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
+    if(!(await recordLoginSecurityEvent(env,request,"login_succeeded","authenticated"))) { await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE jti = ?").bind(jti).run(); return json({error:"Güvenlik olayı kaydedilemedi; oturum açılmadı."},503,cors); }
+    const token=await signSession({sub:env.ADMIN_USERNAME,role:"admin",iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
+    return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME,role:"admin"}},200,{...cors,"Cache-Control":"no-store"});
   }
   if(url.pathname==="/api/auth/logout"&&request.method==="POST"){
     if(!env.MINA_DB)return json({error:"Oturum güvenliği veritabanı yapılandırılmamış."},503,cors);
@@ -928,7 +853,11 @@ export default {
   }
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
-  if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  if(!(await verifySession(request,env))) { if(request.headers.has("Authorization")) await recordLoginSecurityEvent(env,request,"invalid_session","invalid_session"); return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors); }
+  const pathParts = url.pathname.split("/");
+  const isSensitiveProposalAction = pathParts.length === 7 && pathParts[1] === "api" && pathParts[2] === "admin" && pathParts[3] === "self-healing" && pathParts[4] === "proposals" && pathParts[5].length === 36 && ["review","generate-patch"].includes(pathParts[6]);
+  const stepUpRequired = request.method==="POST" && (url.pathname==="/api/admin/discipline/review" || isSensitiveProposalAction);
+  if(stepUpRequired && !(await verifyAdminStepUp(request,env))) return json({error:"Bu hassas işlem için geçerli, kullanılmamış yönetici TOTP kodu gerekli. ADMIN_TOTP_SECRET tanımlanmalıdır."},403,cors);
   if (url.pathname === "/api/agent/tasks" || url.pathname.startsWith("/api/agent/tasks/")) {
     const agentTaskResponse = await handleAgentTaskApi(request, env, cors, url);
     if (agentTaskResponse) return agentTaskResponse;
