@@ -321,7 +321,7 @@ test("57: repository independently allowlists lifecycle transitions", async () =
   const db = { prepare() { return { bind() { return {}; } }; }, async batch() { throw new Error("invalid transitions must not reach D1"); } };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
-  const result = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 1, fromStatus: "proposed", toStatus: "completed", now: 100 });
+  const result = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 1, fromStatus: "proposed", toStatus: "blocked", now: 100 });
   assert.equal(result.updated, false);
   assert.equal(result.reason, "invalid_status_transition");
 });
