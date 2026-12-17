@@ -929,6 +929,10 @@ export default {
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  if (url.pathname === "/api/agent/tasks" || url.pathname.startsWith("/api/agent/tasks/")) {
+    const agentTaskResponse = await handleAgentTaskApi(request, env, cors, url);
+    if (agentTaskResponse) return agentTaskResponse;
+  }
   if(url.pathname==="/api/admin/data/export"&&request.method==="POST"){
     const parsed=await readJsonLimited(request,1024);
     if(parsed.tooLarge)return json({error:"Dışa aktarma isteği çok büyük."},413,cors);
