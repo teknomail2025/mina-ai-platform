@@ -104,15 +104,21 @@ test("GitHub authorization URL is fixed-host HTTPS and requests identity only", 
   assert.equal(url.searchParams.get("allow_signup"), "false");
 });
 
-test("redirect URI validation rejects insecure, untrusted, altered, or credential-bearing callbacks", () => {
-  assert.equal(isSafeGitHubRedirectUri("https://mina-ai-api.teknomail2025.workers.dev/api/github/callback"), true);
-  assert.equal(isSafeGitHubRedirectUri("https://mina-ai-api.teknomail2025.workers.dev:443/api/github/callback"), false);
-  assert.equal(isSafeGitHubRedirectUri("https://MINA-ai-api.teknomail2025.workers.dev/api/github/callback"), false);
-  assert.equal(isSafeGitHubRedirectUri("http://mina-ai-api.teknomail2025.workers.dev/api/github/callback"), false);
-  assert.equal(isSafeGitHubRedirectUri("https://evil.example/api/github/callback"), false);
-  assert.equal(isSafeGitHubRedirectUri("https://user:pass@mina-ai-api.teknomail2025.workers.dev/api/github/callback"), false);
-  assert.equal(isSafeGitHubRedirectUri("https://mina-ai-api.teknomail2025.workers.dev/api/github/callback?next=https://evil.example"), false);
-  assert.equal(isSafeGitHubRedirectUri("https://mina-ai-api.teknomail2025.workers.dev/other"), false);
+test("redirect URI validation pins production and narrowly permits canonical Worker Preview callbacks", () => {
+  const production = "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback";
+  const preview = "https://oauth-test-mina-ai-platform.account.workers.dev/api/github/callback";
+  assert.equal(isSafeGitHubRedirectUri(production), true);
+  assert.equal(isSafeGitHubRedirectUri(production, "preview"), false);
+  assert.equal(isSafeGitHubRedirectUri(preview, "preview"), true);
+  assert.equal(isSafeGitHubRedirectUri(preview), false);
+  assert.equal(isSafeGitHubRedirectUri("https://oauth-test-mina-ai-platform.account.workers.dev:443/api/github/callback", "preview"), false);
+  assert.equal(isSafeGitHubRedirectUri("https://OAUTH-test-mina-ai-platform.account.workers.dev/api/github/callback", "preview"), false);
+  assert.equal(isSafeGitHubRedirectUri("http://oauth-test-mina-ai-platform.account.workers.dev/api/github/callback", "preview"), false);
+  assert.equal(isSafeGitHubRedirectUri("https://evil.example/api/github/callback", "preview"), false);
+  assert.equal(isSafeGitHubRedirectUri("https://user:pass@oauth-test-mina-ai-platform.account.workers.dev/api/github/callback", "preview"), false);
+  assert.equal(isSafeGitHubRedirectUri("https://oauth-test-mina-ai-platform.account.workers.dev/api/github/callback?next=https://evil.example", "preview"), false);
+  assert.equal(isSafeGitHubRedirectUri("https://oauth-test-mina-ai-platform.account.workers.dev/other", "preview"), false);
+  assert.equal(isSafeGitHubRedirectUri(preview, "development"), false);
 });
 
 test("OAuth state is consumed atomically and cannot be replayed by concurrent callbacks", async () => {
