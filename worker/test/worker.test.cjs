@@ -54,7 +54,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
     'const verifyTotp = async (secret, code, options = {}) => ({ valid: code === "123456", matchedStep: Number(options.lastAcceptedStep ?? -1) + 1 });',
     'const recordAdminSecurityEvent = async (db) => { if (db.failSecurityEvent) throw new Error("audit unavailable"); return { id: "test-event", severity: "info" }; };',
     'const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {'
-  ].join("\\n"))
+  ].join("\n"))
   .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
 const MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyForTests)};
 const MINA_TASK_SAFETY_POLICY = ${JSON.stringify(taskSafetyPolicyForTests)};
