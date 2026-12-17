@@ -42,3 +42,25 @@ test("mutating route validation and success response contracts are documented", 
     "/api/admin/data/export", "/api/github/connect", "/api/live-token"
   ]) assert.ok(catalogue.includes(route), `Missing request/response contract: ${route}`);
 });
+
+test("API catalogue covers dynamic identifier routes and supported methods", () => {
+  const dynamicRoutes = [
+    { method: "DELETE", path: "/api/auth/sessions/{sessionId}", source: /sessionRevokeMatch=url\.pathname\.match[\s\S]{0,100}request\.method==="DELETE"/ },
+    { method: "GET", path: "/api/tasks/{taskId}", source: /if\(taskMatch&&request\.method==="GET"&&!taskMatch\[2\]\)/ },
+    { method: "POST", path: "/api/tasks/{taskId}/reopen", source: /taskMatch&&taskMatch\[2\]==="reopen"&&request\.method==="POST"/ },
+    { method: "POST", path: "/api/tasks/{taskId}/advance", source: /taskMatch&&taskMatch\[2\]==="advance"&&request\.method==="POST"/ },
+    { method: "POST", path: "/api/tasks/{taskId}/run", source: /taskMatch&&taskMatch\[2\]==="run"&&request\.method==="POST"/ },
+    { method: "PUT", path: "/api/tasks/{taskId}/checkpoint", source: /taskMatch&&taskMatch\[2\]==="checkpoint"&&request\.method==="PUT"/ },
+    { method: "GET", path: "/api/files/{fileId}", source: /storedFileMatch&&request\.method==="GET"/ },
+    { method: "DELETE", path: "/api/files/{fileId}", source: /storedFileMatch&&request\.method==="DELETE"/ },
+    { method: "GET", path: "/api/agent/tasks/{taskId}", source: /if \(!action && request\.method === "GET"\)/ },
+    { method: "POST", path: "/api/agent/tasks/{taskId}/transition", source: /if \(action === "transition" && request\.method === "POST"\)/ }
+  ];
+  for (const route of dynamicRoutes) {
+    assert.ok(catalogue.includes(`| ${route.method} | \`${route.path}\` |`), `Missing dynamic API contract: ${route.method} ${route.path}`);
+    assert.match(worker, route.source, `Worker handler changed for ${route.method} ${route.path}`);
+  }
+  assert.ok(worker.includes(String.raw`url.pathname.match(/^\/api\/agent\/tasks\/([A-Za-z0-9._:-]{8,128})(?:\/(transition))?$/)`), "Agent-task identifier matcher changed");
+  assert.ok(worker.includes(String.raw`url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})(?:\/(checkpoint|advance|run|reopen))?$/i)`), "Task identifier matcher changed");
+  assert.ok(worker.includes(String.raw`url.pathname.match(/^\/api\/files\/([0-9a-f-]{36})$/i)`), "File identifier matcher changed");
+});
