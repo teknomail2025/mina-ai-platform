@@ -45,7 +45,7 @@ test("65: export is owner-scoped and removes secret-like fields", () => {
   ] } });
   assert.equal(result.valid, true);
   assert.equal(result.data.tasks.length, 1);
-  assert.equal(result.data.tasks[0].api_token, undefined);
+  assert.equal(result.data.tasks[0].api_token, "[REDACTED]");
 });
 
 test("66: deletion requires exact confirmation, same owner and independent verified approval", () => {
@@ -84,7 +84,7 @@ test("65: D1 export gathers only the authenticated admin scope and excludes encr
     "mina_agent_work_items": [{ id: "work-1", owner_id: "admin-001", title: "work" }],
     "mina_agent_work_item_events": [],
     "mina_admin_memory": { memory_text: "project memory", updated_at: 10 },
-    "mina_admin_preferences": { preferences_json: "{\\"theme\\":\\"dark\\",\\"apiToken\\":\\"hidden\\"}", updated_at: 11 },
+    "mina_admin_preferences": { preferences_json: '{"theme":"dark","apiToken":"hidden"}', updated_at: 11 },
     "mina_admin_workspace": { data_json: "{}", version: 2, updated_at: 12 }
   };
   const db = {
