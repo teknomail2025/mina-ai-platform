@@ -4,6 +4,7 @@ import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";
 import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";
 import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";
+import { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } from "./github-oauth-security.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -409,6 +410,105 @@ async function verifySession(request, env) {
     return !!session;
   } catch { return false; }
 }
+async function getGitHubConnection(db) {
+  return db.prepare("SELECT access_token_enc, refresh_token_enc, token_expires_at, refresh_expires_at, github_user, github_user_id, scopes, updated_at, refresh_lock_token, refresh_lock_until, version FROM mina_github_connection WHERE id = 1").first();
+}
+function githubOAuthConfigured(env) {
+  return !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_TOKEN_ENCRYPTION_KEY
+    && env.GITHUB_REDIRECT_URI && isSafeGitHubRedirectUri(env.GITHUB_REDIRECT_URI)
+    && env.GITHUB_TOKEN_ENCRYPTION_KEY.length >= 32 && env.MINA_DB);
+}
+function validGitHubRepositoryCoordinates(owner, name) {
+  return typeof owner === "string" && /^[A-Za-z0-9-]{1,39}$/.test(owner)
+    && typeof name === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(name);
+}
+function validGitHubFilePath(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 500
+    && !/[\x00-\x1f\x7f]/.test(value) && !value.startsWith("/") && !value.includes("\\")
+    && !value.split("/").some(part => !part || part === "." || part === "..");
+}
+async function githubApiRequest(token, path, options = {}) {
+  return fetch("https://api.github.com" + path, {
+    ...options,
+    headers: {
+      "Accept": "application/vnd.github+json",
+      "Authorization": "Bearer " + token,
+      "X-GitHub-Api-Version": "2026-03-10",
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {})
+    }
+  });
+}
+async function getGitHubAccessToken(env, db) {
+  const row = await getGitHubConnection(db);
+  if (!row?.access_token_enc) return null;
+  if (!githubOAuthConfigured(env)) throw new Error("github_oauth_configuration_incomplete");
+  const now = Math.floor(Date.now() / 1000);
+  if (Number.isSafeInteger(Number(row.token_expires_at)) && Number(row.token_expires_at) > now + 60) {
+    return { token: await decryptGitHubSecret(row.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row };
+  }
+  if (!row.refresh_token_enc || Number(row.refresh_expires_at) <= now) return null;
+
+  const leaseToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)));
+  const lease = await acquireGitHubRefreshLease(db, { leaseToken, now });
+  if (!lease) {
+    const latest = await getGitHubConnection(db);
+    if (latest?.access_token_enc && Number(latest.token_expires_at) > now + 60) {
+      return { token: await decryptGitHubSecret(latest.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row: latest };
+    }
+    return null;
+  }
+
+  try {
+    const refreshToken = await decryptGitHubSecret(lease.refresh_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY);
+    const response = await fetch("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: env.GITHUB_CLIENT_ID,
+        client_secret: env.GITHUB_CLIENT_SECRET,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken
+      })
+    });
+    const data = await response.json().catch(() => ({}));
+    const accessExpiresIn = Number(data.expires_in);
+    const refreshExpiresIn = Number(data.refresh_token_expires_in);
+    if (!response.ok || typeof data.access_token !== "string" || !data.access_token || data.access_token.length > 4096
+      || typeof data.refresh_token !== "string" || !data.refresh_token || data.refresh_token.length > 4096
+      || !Number.isSafeInteger(accessExpiresIn) || accessExpiresIn < 60
+      || !Number.isSafeInteger(refreshExpiresIn) || refreshExpiresIn <= accessExpiresIn) {
+      await releaseGitHubRefreshLease(db, leaseToken);
+      return null;
+    }
+    const accessEnc = await encryptGitHubSecret(data.access_token, env.GITHUB_TOKEN_ENCRYPTION_KEY);
+    const refreshEnc = await encryptGitHubSecret(data.refresh_token, env.GITHUB_TOKEN_ENCRYPTION_KEY);
+    const saved = await commitGitHubRefresh(db, {
+      leaseToken, accessTokenEnc: accessEnc, refreshTokenEnc: refreshEnc,
+      tokenExpiresAt: now + accessExpiresIn,
+      refreshExpiresAt: now + refreshExpiresIn,
+      now
+    });
+    if (saved) return { token: data.access_token, row: { ...lease, ...saved } };
+    const latest = await getGitHubConnection(db);
+    if (latest?.access_token_enc && Number(latest.token_expires_at) > now + 60) {
+      return { token: await decryptGitHubSecret(latest.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row: latest };
+    }
+    return null;
+  } catch (error) {
+    await releaseGitHubRefreshLease(db, leaseToken).catch(() => false);
+    throw error;
+  }
+}
+function githubFrontendRedirect(result) {
+  const target = new URL("https://teknomail2025.github.io/");
+  target.searchParams.set("github", result);
+  return new Response(null, {
+    status: 302,
+    headers: { "Location": target.toString(), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }
+  });
+}
+
 function safeEqual(a, b) {
   const left = new TextEncoder().encode(String(a));
   const right = new TextEncoder().encode(String(b));
@@ -704,10 +804,140 @@ export default {
       return json({loggedOut:true},200,{...cors,"Cache-Control":"no-store"});
     } catch { return json({error:"Oturum güvenli biçimde kapatılamadı."},503,cors); }
   }
+  if(url.pathname==="/api/github/callback"&&request.method==="GET"){
+    const state=url.searchParams.get("state")||"";
+    const code=url.searchParams.get("code")||"";
+    if(!state||state.length>128||!env.MINA_DB||!githubOAuthConfigured(env))return githubFrontendRedirect("failed");
+    try{
+      const stateHash=await sha256Base64Url(state);
+      const consumed=await consumeGitHubOAuthState(env.MINA_DB,stateHash,Math.floor(Date.now()/1000));
+      if(!consumed)return githubFrontendRedirect("failed");
+      if(url.searchParams.has("error"))return githubFrontendRedirect("denied");
+      if(!code||code.length>512)return githubFrontendRedirect("failed");
+      const verifier=await decryptGitHubSecret(consumed.verifierEnc,env.GITHUB_TOKEN_ENCRYPTION_KEY);
+      const tokenResponse=await fetch("https://github.com/login/oauth/access_token",{
+        method:"POST",
+        headers:{"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},
+        body:new URLSearchParams({
+          client_id:env.GITHUB_CLIENT_ID,
+          client_secret:env.GITHUB_CLIENT_SECRET,
+          code,
+          redirect_uri:env.GITHUB_REDIRECT_URI,
+          code_verifier:verifier
+        })
+      });
+      const tokenData=await tokenResponse.json().catch(()=>({}));
+      const accessExpiresIn=Number(tokenData.expires_in);
+      const refreshExpiresIn=Number(tokenData.refresh_token_expires_in);
+      if(!tokenResponse.ok||typeof tokenData.access_token!=="string"||!tokenData.access_token||tokenData.access_token.length>4096
+        ||typeof tokenData.refresh_token!=="string"||!tokenData.refresh_token||tokenData.refresh_token.length>4096
+        ||!Number.isSafeInteger(accessExpiresIn)||accessExpiresIn<60
+        ||!Number.isSafeInteger(refreshExpiresIn)||refreshExpiresIn<=accessExpiresIn)return githubFrontendRedirect("failed");
+      const userResponse=await fetch("https://api.github.com/user",{
+        headers:{"Accept":"application/vnd.github+json","Authorization":"Bearer "+tokenData.access_token,"X-GitHub-Api-Version":"2026-03-10"}
+      });
+      const githubUser=await userResponse.json().catch(()=>({}));
+      if(!userResponse.ok||!Number.isSafeInteger(githubUser.id)||typeof githubUser.login!=="string"
+        ||!githubUser.login||githubUser.login.length>39)return githubFrontendRedirect("failed");
+      const accessEnc=await encryptGitHubSecret(tokenData.access_token,env.GITHUB_TOKEN_ENCRYPTION_KEY);
+      const refreshEnc=await encryptGitHubSecret(tokenData.refresh_token,env.GITHUB_TOKEN_ENCRYPTION_KEY);
+      const now=Math.floor(Date.now()/1000);
+      await env.MINA_DB.prepare(
+        "INSERT INTO mina_github_connection (id, access_token_enc, refresh_token_enc, token_expires_at, refresh_expires_at, github_user, github_user_id, scopes, updated_at, refresh_lock_token, refresh_lock_until, version) " +
+        "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1) " +
+        "ON CONFLICT(id) DO UPDATE SET access_token_enc=excluded.access_token_enc, refresh_token_enc=excluded.refresh_token_enc, " +
+        "token_expires_at=excluded.token_expires_at, refresh_expires_at=excluded.refresh_expires_at, github_user=excluded.github_user, " +
+        "github_user_id=excluded.github_user_id, scopes=excluded.scopes, updated_at=excluded.updated_at, refresh_lock_token=NULL, refresh_lock_until=NULL, version=mina_github_connection.version+1"
+      ).bind(accessEnc,refreshEnc,now+accessExpiresIn,now+refreshExpiresIn,githubUser.login,githubUser.id,typeof tokenData.scope==="string"?tokenData.scope:"",now).run();
+      return githubFrontendRedirect("connected");
+    }catch(error){
+      console.error(JSON.stringify(correlation.event("github_oauth_callback_failed", { reason: "callback_validation_or_exchange_failed" })));
+      return githubFrontendRedirect("failed");
+    }
+  }
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
+  if(url.pathname==="/api/github/status"&&request.method==="GET"){
+    if(!githubOAuthConfigured(env))return json({configured:false,connected:false,message:"GitHub App ayarları henüz tamamlanmadı."},200,{...cors,"Cache-Control":"no-store"});
+    try{
+      const row=await getGitHubConnection(env.MINA_DB);
+      if(!row)return json({configured:true,connected:false,message:"GitHub hesabı bağlanmayı bekliyor."},200,{...cors,"Cache-Control":"no-store"});
+      const auth=await getGitHubAccessToken(env,env.MINA_DB);
+      return json({configured:true,connected:!!auth,username:auth?row.github_user:null,expiresAt:auth?Number(row.token_expires_at):null,message:auth?"GitHub hesabı güvenli biçimde bağlandı.":"GitHub bağlantısı süresi dolmuş; yeniden bağlan."},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({configured:false,connected:false,message:"GitHub bağlantı durumu okunamadı."},503,cors);}
+  }
+  if(url.pathname==="/api/github/connect"&&request.method==="POST"){
+    if(!githubOAuthConfigured(env))return json({error:"GitHub App yapılandırması eksik."},503,cors);
+    try{
+      const attempt=await createGitHubOAuthAttempt();
+      const verifierEnc=await encryptGitHubSecret(attempt.verifier,env.GITHUB_TOKEN_ENCRYPTION_KEY);
+      const stateHash=await sha256Base64Url(attempt.state);
+      const now=Math.floor(Date.now()/1000);
+      await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE expires_at <= ?").bind(now).run();
+      await env.MINA_DB.prepare("INSERT INTO mina_github_oauth_states (state_hash, verifier_enc, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(stateHash,verifierEnc,now+attempt.expiresIn,now).run();
+      const authorizationUrl=buildGitHubAuthorizationUrl({clientId:env.GITHUB_CLIENT_ID,redirectUri:env.GITHUB_REDIRECT_URI,state:attempt.state,challenge:attempt.challenge});
+      return json({authorizationUrl,expiresIn:attempt.expiresIn},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub bağlantısı güvenli biçimde başlatılamadı."},503,cors);}
+  }
+  if(url.pathname==="/api/github/repos"&&request.method==="GET"){
+    try{
+      const auth=await getGitHubAccessToken(env,env.MINA_DB);
+      if(!auth)return json({error:"GitHub bağlantısı yok veya süresi dolmuş. Yeniden bağlan."},401,cors);
+      const response=await githubApiRequest(auth.token,"/user/repos?sort=updated&per_page=100&affiliation=owner%2Ccollaborator%2Corganization_member");
+      const data=await response.json().catch(()=>[]);
+      if(!response.ok||!Array.isArray(data))return json({error:response.status===401?"GitHub yetkilendirmesi geçersiz. Yeniden bağlan.":"GitHub depoları alınamadı."},response.status===401?401:502,cors);
+      const repositories=data.filter(item=>item&&Number.isSafeInteger(item.id)&&typeof item.full_name==="string")
+        .map(item=>({id:item.id,name:item.name,full_name:item.full_name,private:!!item.private,default_branch:item.default_branch||"main",html_url:item.html_url,updated_at:item.updated_at,permissions:{push:!!item.permissions?.push,pull:!!item.permissions?.pull}}));
+      return json({repositories,truncated:data.length===100},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub depoları okunamadı."},502,cors);}
+  }
+  if(url.pathname==="/api/github/repo/contents"&&request.method==="GET"){
+    const owner=url.searchParams.get("owner")||"";
+    const name=url.searchParams.get("repo")||"";
+    const filePath=url.searchParams.get("path")||"";
+    if(!validGitHubRepositoryCoordinates(owner,name)||filePath.length>500||(filePath&&!validGitHubFilePath(filePath)))return json({error:"Depo veya dosya yolu geçersiz."},400,cors);
+    try{
+      const auth=await getGitHubAccessToken(env,env.MINA_DB);
+      if(!auth)return json({error:"GitHub bağlantısı yok veya süresi dolmuş. Yeniden bağlan."},401,cors);
+      const endpoint="/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(name)+"/contents"+(filePath?"/"+filePath.split("/").map(encodeURIComponent).join("/"):"");
+      const response=await githubApiRequest(auth.token,endpoint);
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)return json({error:response.status===404?"Depo veya dosya bulunamadı.":"GitHub dosya içeriği alınamadı."},response.status===404?404:502,cors);
+      if(Array.isArray(data))return json({items:data.slice(0,200).map(item=>({name:item.name,path:item.path,type:item.type,size:item.size,html_url:item.html_url})),truncated:data.length>200},200,{...cors,"Cache-Control":"no-store"});
+      if(data.type!=="file"||typeof data.content!=="string"||!Number.isSafeInteger(Number(data.size))||Number(data.size)<0||Number(data.size)>1_000_000||data.content.length>1_400_000)return json({error:"Yalnızca 1 MB'a kadar metin dosyaları görüntülenebilir."},413,cors);
+      try{
+        const compactContent=data.content.replace(/\s/g,"");
+        if(compactContent.length>1_400_000)return json({error:"Dosya boyutu sınırı aşıldı."},413,cors);
+        const binary=atob(compactContent);
+        const bytes=Uint8Array.from(binary,character=>character.charCodeAt(0));
+        if(bytes.byteLength!==Number(data.size))return json({error:"GitHub dosya boyutu doğrulanamadı."},502,cors);
+        const decoded=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+        return json({file:{name:data.name,path:data.path,size:data.size,content:decoded,sha:data.sha,html_url:data.html_url}},200,{...cors,"Cache-Control":"no-store"});
+      }catch{return json({error:"Dosya UTF-8 metin olarak çözümlenemedi."},415,cors);}
+    }catch(error){return json({error:"GitHub dosya içeriği okunamadı."},502,cors);}
+  }
+  if(url.pathname==="/api/github/disconnect"&&request.method==="POST"){
+    if(!githubOAuthConfigured(env))return json({error:"GitHub App yapılandırması eksik."},503,cors);
+    try{
+      const row=await getGitHubConnection(env.MINA_DB);
+      if(!row)return json({disconnected:true,revoked:false},200,{...cors,"Cache-Control":"no-store"});
+      const auth=await getGitHubAccessToken(env,env.MINA_DB);
+      if(!auth)return json({error:"GitHub token yenilenemedi; bağlantı kaydı güvenlik için korundu."},503,cors);
+      const credentials=btoa(env.GITHUB_CLIENT_ID+":"+env.GITHUB_CLIENT_SECRET);
+      const response=await fetch("https://api.github.com/applications/"+encodeURIComponent(env.GITHUB_CLIENT_ID)+"/grant",{
+        method:"DELETE",
+        headers:{"Accept":"application/vnd.github+json","Authorization":"Basic "+credentials,"Content-Type":"application/json","X-GitHub-Api-Version":"2026-03-10"},
+        body:JSON.stringify({access_token:auth.token})
+      });
+      if(response.status!==204&&response.status!==404)return json({error:"GitHub yetkilendirmesi iptal edilemedi; yerel bağlantı korundu."},502,cors);
+      await env.MINA_DB.prepare("DELETE FROM mina_github_connection WHERE id = 1").run();
+      await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states").run();
+      return json({disconnected:true,revoked:response.status===204},200,{...cors,"Cache-Control":"no-store"});
+    }catch(error){return json({error:"GitHub bağlantısı güvenli biçimde kaldırılamadı."},503,cors);}
+  }
+
   if(selfHealingResponse) return selfHealingResponse;
 
   if(url.pathname==="/api/tasks/plan"&&request.method==="POST"){

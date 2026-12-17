@@ -14,18 +14,26 @@ const taskSafetyPolicyForTests = new Function(taskSafetySourceForTests + "\nretu
 // Remove ESM export prefixes while preserving async function declarations for the CJS harness.
 const observabilitySourceForTests = fs.readFileSync(path.join(workerDir, "src/performance-observability.mjs"), "utf8").replace(/^export (async )?function /gm, "$1function ").replace(/^export const /gm, "const ");
 const observabilityForTests = new Function(observabilitySourceForTests + "\nreturn { createCorrelationContext, classifyProviderFailure };")();
+
+const githubOAuthSourceForTests = fs.readFileSync(path.join(workerDir, "src/github-oauth-security.mjs"), "utf8")
+  .replace(/^export async function /gm, "async function ")
+  .replace(/^export function /gm, "function ");
+const githubOAuthForTests = new Function(githubOAuthSourceForTests + "\nreturn { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease };")();
+
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
   .replace('import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";', "")
+  .replace('import { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } from "./github-oauth-security.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
   .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
 const MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyForTests)};
 const MINA_TASK_SAFETY_POLICY = ${JSON.stringify(taskSafetyPolicyForTests)};
 const { createCorrelationContext, classifyProviderFailure } = observabilityForTests;
+const { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } = githubOAuthForTests;
 const DEFAULT_MODEL =`);
 
 const env = {
@@ -76,6 +84,7 @@ function createWorker(fetchOverride) {
   const usageRefunds = new Map();
   const taskStore = new Map();
   const loginAttempts = new Map();
+  const githubStore = { states: new Map(), connection: null };
   const adminSessions = new Map();
   const r2Objects = new Map();
   const mockR2 = {
@@ -103,6 +112,13 @@ function createWorker(fetchOverride) {
           return {
             sql, values,
             first: async () => {
+              if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE state_hash = ? RETURNING")) {
+                const row=githubStore.states.get(values[0]);
+                if(!row)return null;
+                githubStore.states.delete(values[0]);
+                return {verifier_enc:row.verifier_enc,expires_at:row.expires_at};
+              }
+              if (sql.startsWith("SELECT access_token_enc") && sql.includes("mina_github_connection")) return githubStore.connection ? {...githubStore.connection} : null;
               if (sql.startsWith("SELECT id,version FROM mina_tasks WHERE execution_mode='background'")) {
                 const now=values[0];
                 return [...taskStore.values()].filter(row=>row.execution_mode==="background"&&row.status==="queued"&&(!row.next_attempt_at||row.next_attempt_at<=now)).sort((a,b)=>(a.next_attempt_at||0)-(b.next_attempt_at||0)||a.created_at-b.created_at).slice(0,1).map(row=>({id:row.id,version:row.version}))[0]||null;
@@ -200,6 +216,21 @@ function createWorker(fetchOverride) {
             },
             all: async () => sql.includes("FROM mina_tasks") ? ({ results: [...taskStore.values()].filter(row=>row.owner_id===values[0]).sort((a,b)=>b.updated_at-a.updated_at).slice(0,50).map(row=>({...row})) }) : sql.includes("FROM mina_admin_sessions") ? ({ results: [...adminSessions.entries()].filter(([,row])=>row.revoked_at===null&&row.expires_at>values[0]).sort((a,b)=>b[1].created_at-a[1].created_at).slice(0,25).map(([jti,row])=>({jti,expires_at:row.expires_at,created_at:row.created_at})) }) : ({ results: disciplineStore.events.slice().reverse() }),
             run: async () => {
+              if (sql.startsWith("INSERT INTO mina_github_oauth_states")) {
+                githubStore.states.set(values[0], {state_hash:values[0],verifier_enc:values[1],expires_at:values[2],created_at:values[3]});
+                return {success:true,meta:{changes:1}};
+              } else if (sql.startsWith("INSERT INTO mina_github_connection")) {
+                const previous=githubStore.connection;
+                githubStore.connection={id:1,access_token_enc:values[0],refresh_token_enc:values[1],token_expires_at:values[2],refresh_expires_at:values[3],github_user:values[4],github_user_id:values[5],scopes:values[6],updated_at:values[7],refresh_lock_token:null,refresh_lock_until:null,version:previous?(previous.version||1)+1:1};
+                return {success:true,meta:{changes:1}};
+              } else if (sql.startsWith("DELETE FROM mina_github_oauth_states WHERE expires_at")) {
+                let changes=0;for(const [key,row] of githubStore.states)if(row.expires_at<=values[0]){githubStore.states.delete(key);changes++;}
+                return {success:true,meta:{changes}};
+              } else if (sql.startsWith("DELETE FROM mina_github_oauth_states")) {
+                const changes=githubStore.states.size;githubStore.states.clear();return {success:true,meta:{changes}};
+              } else if (sql.startsWith("DELETE FROM mina_github_connection")) {
+                const existed=!!githubStore.connection;githubStore.connection=null;return {success:true,meta:{changes:existed?1:0}};
+              }
               if (sql.startsWith("UPDATE mina_tasks SET status=CASE WHEN execution_mode='background'")) {
                 const [retryAt,expiresAt,updatedAt,now]=values;let changes=0;
                 for(const row of taskStore.values())if(row.status==="running"&&(row.lease_until===null||row.lease_until<=now)){
@@ -312,8 +343,11 @@ function createWorker(fetchOverride) {
             }
           };
         },
-        first: async () => sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row,
-        run: async () => ({ success: true })
+        first: async () => sql.startsWith("SELECT access_token_enc") && sql.includes("mina_github_connection") ? (githubStore.connection ? {...githubStore.connection} : null) : sql.startsWith("SELECT used FROM mina_daily_usage") ? usageStore.get(usageKey(...values))||null : sql.includes("mina_admin_memory") ? memoryStore.row : sql.includes("mina_admin_preferences") ? preferencesStore.row : sql.includes("mina_admin_workspace") ? workspaceStore.row : disciplineStore.row,
+        run: async () => {
+          if (sql.startsWith("DELETE FROM mina_github_connection")) { const existed=!!githubStore.connection; githubStore.connection=null; return {success:true,meta:{changes:existed?1:0}}; }
+          return { success: true };
+        }
       };
     },
     async batch(statements) {
@@ -333,12 +367,12 @@ function createWorker(fetchOverride) {
       return [];
     }
   };
-  const worker = new Function("minaTraining", "fetch", "observabilityForTests", workerSource)(training, mockFetch, observabilityForTests);
+  const worker = new Function("minaTraining", "fetch", "observabilityForTests", "githubOAuthForTests", workerSource)(training, mockFetch, observabilityForTests, githubOAuthForTests);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
   };
-  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, taskStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore };
+  return { worker, requestedModels, requestedPayloads, liveTokenRequests, mockDb, disciplineStore, usageStore, usageRefunds, taskStore, usageKey, mockR2, r2Objects, adminSessions, loginAttempts, workspaceStore, preferencesStore, githubStore };
 }
 
 async function call(worker, endpoint, options = {}) {
@@ -3190,4 +3224,95 @@ test("deterministic memory relevance fails closed for empty or unrelated context
   assert.equal(select(memory, []), "");
   assert.equal(select(memory, [{ role: "assistant", content: "Mina Türkçe konuşur." }]), "");
   assert.equal(select(memory, [{ role: "user", content: "Mina Türkçe konuşacak mı?" }], 8), "");
+});
+
+
+test("GitHub OAuth routes require Mina admin auth, consume callback state once, and expose read-only repositories", async () => {
+  const githubEnv = {
+    ...env,
+    GITHUB_CLIENT_ID: "Iv1.test-client-id",
+    GITHUB_CLIENT_SECRET: "test-github-client-secret",
+    GITHUB_TOKEN_ENCRYPTION_KEY: "test-github-token-encryption-key-with-32-plus-characters",
+    GITHUB_REDIRECT_URI: "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback"
+  };
+  const githubRequests=[];
+  const {worker,githubStore,mockDb}=createWorker(async(target,options={})=>{
+    githubRequests.push({target,options});
+    if(target==="https://github.com/login/oauth/access_token") {
+      const form=new URLSearchParams(options.body||"");
+      assert.equal(form.get("client_id"),githubEnv.GITHUB_CLIENT_ID);
+      assert.ok(form.get("code_verifier"));
+      return new Response(JSON.stringify({
+        access_token:"ghu_test_access_token",
+        refresh_token:"ghr_test_refresh_token",
+        expires_in:3600,
+        refresh_token_expires_in:86400,
+        scope:"read:user"
+      }),{status:200,headers:{"Content-Type":"application/json"}});
+    }
+    if(target==="https://api.github.com/user") {
+      assert.equal(options.headers.Authorization,"Bearer ghu_test_access_token");
+      return new Response(JSON.stringify({id:12345,login:"mina-test-user"}),{status:200,headers:{"Content-Type":"application/json"}});
+    }
+    if(target.startsWith("https://api.github.com/user/repos?")) {
+      assert.equal(options.headers.Authorization,"Bearer ghu_test_access_token");
+      return new Response(JSON.stringify([{
+        id:77,name:"mina-demo",full_name:"mina-test-user/mina-demo",private:true,
+        default_branch:"main",permissions:{push:false,pull:true}
+      }]),{status:200,headers:{"Content-Type":"application/json"}});
+    }
+    if(target==="https://api.github.com/repos/mina-test-user/mina-demo/contents/README.md") {
+      const raw=Buffer.from("Mina Türkçe dosya");
+      const encoded=raw.toString("base64");
+      return new Response(JSON.stringify({type:"file",name:"README.md",path:"README.md",size:raw.length,content:encoded,sha:"a".repeat(40)}),{status:200,headers:{"Content-Type":"application/json"}});
+    }
+    if(target==="https://api.github.com/repos/mina-test-user/mina-demo/contents/oversized.txt") {
+      return new Response(JSON.stringify({type:"file",name:"oversized.txt",path:"oversized.txt",size:1_000_001,content:"AAAA",sha:"b".repeat(40)}),{status:200,headers:{"Content-Type":"application/json"}});
+    }
+    if(target.includes("/applications/")&&options.method==="DELETE") return new Response(null,{status:204});
+    throw new Error("Unexpected GitHub request: "+target);
+  });
+  const guest=await call(worker,"/api/github/connect",{method:"POST",body:{},env:githubEnv});
+  assert.equal(guest.status,401);
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  assert.equal(login.status,200);
+  const token=login.data.token;
+  const started=await call(worker,"/api/github/connect",{token,method:"POST",body:{},env:githubEnv});
+  assert.equal(started.status,200);
+  const authorization=new URL(started.data.authorizationUrl);
+  assert.equal(authorization.origin,"https://github.com");
+  assert.equal(authorization.searchParams.get("code_challenge_method"),"S256");
+  assert.equal(githubStore.states.size,1);
+  const state=authorization.searchParams.get("state");
+  const callbackRequest=new Request("https://mina-test.workers.dev/api/github/callback?code=temporary-code&state="+encodeURIComponent(state));
+  const callback=await worker.fetch(callbackRequest,{...githubEnv,MINA_DB:mockDb});
+  assert.equal(callback.status,302);
+  assert.match(callback.headers.get("Location"),/github=connected/);
+  assert.equal(githubStore.states.size,0);
+  assert.ok(githubStore.connection.access_token_enc);
+  assert.doesNotMatch(githubStore.connection.access_token_enc,/ghu_test_access_token/);
+  const replay=await worker.fetch(callbackRequest,{...githubEnv,MINA_DB:mockDb});
+  assert.match(replay.headers.get("Location"),/github=failed/);
+
+  const status=await call(worker,"/api/github/status",{token,env:githubEnv});
+  assert.equal(status.status,200);
+  assert.equal(status.data.connected,true);
+  assert.equal(status.data.username,"mina-test-user");
+  const repos=await call(worker,"/api/github/repos",{token,env:githubEnv});
+  assert.equal(repos.status,200);
+  assert.equal(repos.data.repositories[0].full_name,"mina-test-user/mina-demo");
+  const file=await call(worker,"/api/github/repo/contents?owner=mina-test-user&repo=mina-demo&path=README.md",{token,env:githubEnv});
+  assert.equal(file.status,200);
+  assert.equal(file.data.file.content,"Mina Türkçe dosya");
+  const oversized=await call(worker,"/api/github/repo/contents?owner=mina-test-user&repo=mina-demo&path=oversized.txt",{token,env:githubEnv});
+  assert.equal(oversized.status,413);
+  const traversal=await call(worker,"/api/github/repo/contents?owner=mina-test-user&repo=mina-demo&path=..%2Fsecrets.txt",{token,env:githubEnv});
+  assert.equal(traversal.status,400);
+  const noAuth=await call(worker,"/api/github/repos",{env:githubEnv});
+  assert.equal(noAuth.status,401);
+  const disconnected=await call(worker,"/api/github/disconnect",{token,method:"POST",body:{},env:githubEnv});
+  assert.equal(disconnected.status,200);
+  assert.equal(disconnected.data.disconnected,true);
+  assert.equal(githubStore.connection,null);
+  assert.ok(githubRequests.some(item=>item.target==="https://api.github.com/user"));
 });
