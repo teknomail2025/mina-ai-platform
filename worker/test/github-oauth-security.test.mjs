@@ -102,6 +102,14 @@ test("GitHub authorization URL is fixed-host HTTPS and requests identity only", 
   assert.equal(url.searchParams.get("state"), attempt.state);
   assert.equal(url.searchParams.get("scope"), "read:user");
   assert.equal(url.searchParams.get("allow_signup"), "false");
+  const previewUrl = buildGitHubAuthorizationUrl({
+    clientId: "Iv1.test-client",
+    redirectUri: "https://oauth-test-mina-ai-platform.account.workers.dev/api/github/callback",
+    state: attempt.state,
+    challenge: attempt.challenge,
+    deploymentEnv: "preview"
+  });
+  assert.equal(new URL(previewUrl).searchParams.get("redirect_uri"), "https://oauth-test-mina-ai-platform.account.workers.dev/api/github/callback");
 });
 
 test("redirect URI validation pins production and narrowly permits canonical Worker Preview callbacks", () => {
