@@ -1,5 +1,8 @@
 import minaTraining from "./training.json";
 import { buildTurkishVoiceInstructions } from "./turkish-voice-profile.mjs";
+import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";
+import { verifyTotp } from "./admin-mfa.mjs";
+import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
@@ -264,9 +267,9 @@ function corsHeaders(request, env) {
   const isNonProductionEnvironment = env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview";
   const allowLocalOrigins = isNonProductionEnvironment && env.ALLOW_LOCAL_ORIGINS === "true";
   const allowed = configured.includes(origin) && (!isLocalOrigin || allowLocalOrigins);
-  return {"Access-Control-Allow-Origin":allowed ? origin : (configured[0] || "null"),"Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization","Access-Control-Max-Age":"86400","Vary":"Origin"};
+  return {"Access-Control-Allow-Origin":allowed ? origin : "null","Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-TOTP","Access-Control-Max-Age":"86400","Vary":"Origin"};
 }
-function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...cors}});}
+function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...apiSecurityHeaders(),...cors}});}
 async function readJsonLimited(request,maxBytes){
   const declared=Number(request.headers.get("Content-Length")||0);
   if(declared>maxBytes)return {tooLarge:true};
@@ -393,7 +396,7 @@ async function checkLoginRateLimit(db, ip, now = Math.floor(Date.now()/1000)) {
   const row = await db.prepare("SELECT window_started_at, attempts FROM mina_admin_login_attempts WHERE ip_hash = ?").bind(ipHash).first();
   const blocked = Number(row?.attempts || 0) > LOGIN_RATE_LIMIT_MAX_ATTEMPTS;
   const retryAfter = blocked ? Math.max(1, LOGIN_RATE_LIMIT_WINDOW_SECONDS - (now - Number(row.window_started_at))) : 0;
-  return { blocked, retryAfter };
+  return { blocked, retryAfter, attempts: Number(row?.attempts || 0) };
 }
 async function clearLoginAttempts(db, ip) {
   const ipHash = await hashLoginIp(ip);
@@ -411,7 +414,7 @@ async function readSessionPayload(request, env) {
     const valid = await crypto.subtle.verify("HMAC", key, base64UrlDecode(parts[1]), new TextEncoder().encode(parts[0]));
     if (!valid) return null;
     const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
-    if (payload.sub !== env.ADMIN_USERNAME || typeof payload.remembered !== "boolean" || !/^[0-9a-f-]{36}$/i.test(payload.jti || "") || !Number.isFinite(payload.exp) || payload.exp <= Math.floor(Date.now()/1000)) return null;
+    if (!isAdminSessionPrincipal(payload, env.ADMIN_USERNAME) || typeof payload.remembered !== "boolean" || !/^[0-9a-f-]{36}$/i.test(payload.jti || "") || !Number.isFinite(payload.exp) || payload.exp <= Math.floor(Date.now()/1000)) return null;
     return payload;
   } catch { return null; }
 }
@@ -423,6 +426,32 @@ async function verifySession(request, env) {
     const session = await env.MINA_DB.prepare("SELECT jti FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL AND expires_at > ?").bind(payload.jti, Math.floor(Date.now()/1000)).first();
     return !!session;
   } catch { return false; }
+}
+async function verifyAdminStepUp(request, env) {
+  const secret = env.ADMIN_TOTP_SECRET;
+  const code = request.headers.get("X-Mina-TOTP") || "";
+  if (!secret || !env.MINA_DB || code.length !== 6 || !Array.from(code).every(character => character >= "0" && character <= "9")) return false;
+  try {
+    await env.MINA_DB.prepare("CREATE TABLE IF NOT EXISTS mina_admin_mfa_state (id INTEGER PRIMARY KEY CHECK (id = 1), last_accepted_step INTEGER NOT NULL DEFAULT -1, updated_at INTEGER NOT NULL)").run();
+    const current = await env.MINA_DB.prepare("SELECT last_accepted_step FROM mina_admin_mfa_state WHERE id = 1").first();
+    const result = await verifyTotp(secret, code, { lastAcceptedStep: Number(current?.last_accepted_step ?? -1), window: 1 });
+    if (!result.valid || !Number.isSafeInteger(result.matchedStep)) return false;
+    const consumed = await env.MINA_DB.prepare("INSERT INTO mina_admin_mfa_state (id, last_accepted_step, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET last_accepted_step = excluded.last_accepted_step, updated_at = excluded.updated_at WHERE mina_admin_mfa_state.last_accepted_step < excluded.last_accepted_step RETURNING last_accepted_step").bind(result.matchedStep, Date.now()).first();
+    return !!consumed;
+  } catch {
+    return false;
+  }
+}
+async function recordLoginSecurityEvent(env, request, type, reasonCode, attemptCount = null) {
+  try {
+    await recordAdminSecurityEvent(env.MINA_DB, {
+      ip: request.headers.get("CF-Connecting-IP") || "unknown",
+      type, reasonCode, attemptCount
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 function safeEqual(a, b) {
   const left = new TextEncoder().encode(String(a));
@@ -460,6 +489,7 @@ function decodeStoredFile(data,name) {
   if(!Object.hasOwn(STORED_FILE_TYPES,ext))return null;
   if(ext==="pdf"&&new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")return null;
   if(ext==="docx"&&(bytes.length<4||bytes[0]!==0x50||bytes[1]!==0x4b))return null;
+  if(ext!=="pdf"&&ext!=="docx"&&!isTextFilePayload(bytes))return null;
   return {bytes,mimeType:STORED_FILE_TYPES[ext]};
 }
 function storedFileKey(userId,id){return encodeURIComponent(userId)+"/"+id;}
@@ -674,8 +704,14 @@ export default {
  },
  async fetch(request,env){
   const cors=corsHeaders(request,env);
-  if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
+  const origin = request.headers.get("Origin") || "";
+  const originAllowed = isAllowedRequestOrigin(origin, env);
+  if(request.method==="OPTIONS") return new Response(null,{status:originAllowed?204:403,headers:cors});
   const url=new URL(request.url);
+  if(!originAllowed) return json({error:"Bu kaynağın API erişimine izin verilmiyor."},403,cors);
+  if(["POST","PUT","PATCH","DELETE"].includes(request.method) && request.body && !isJsonContentType(request.headers.get("Content-Type"))) {
+    return json({error:"Değişiklik yapan API istekleri application/json içeriği kullanmalıdır."},415,cors);
+  }
   try {
 
   if(url.pathname==="/api/auth/login"&&request.method==="POST"){
@@ -688,12 +724,12 @@ export default {
     let loginLimit;
     try { loginLimit = await checkLoginRateLimit(env.MINA_DB, clientIp); }
     catch { return json({error:"Giriş güvenliği şu anda kullanılamıyor."},503,cors); }
-    if(loginLimit.blocked) return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"});
+    if(loginLimit.blocked) { if(!(await recordLoginSecurityEvent(env,request,"login_rate_limited","rate_limited",loginLimit.attempts||null))) return json({error:"Güvenlik olayı kaydedilemedi; giriş isteği reddedildi."},503,cors); return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"}); }
     const credentials=parsedLogin.value;
     if(!credentials||typeof credentials!=="object") return json({error:"Geçersiz giriş bilgileri."},400,cors);
     const username=typeof credentials.username==="string"?credentials.username.trim():"";
     const password=typeof credentials.password==="string"?credentials.password:"";
-    if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)) return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors);
+    if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)) { if(!(await recordLoginSecurityEvent(env,request,"login_failed","invalid_credentials"))) return json({error:"Güvenlik olayı kaydedilemedi; giriş reddedildi."},503,cors); return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors); }
     try { await clearLoginAttempts(env.MINA_DB, clientIp); } catch { return json({error:"Giriş güvenliği kaydı tamamlanamadı."},503,cors); }
     const now=Math.floor(Date.now()/1000);
     const rememberMe=credentials.rememberMe===true;
@@ -703,8 +739,9 @@ export default {
     try {
       await env.MINA_DB.prepare("INSERT INTO mina_admin_sessions (jti, expires_at, revoked_at, created_at) VALUES (?, ?, NULL, ?)").bind(jti,expiresAt,now).run();
     } catch { return json({error:"Güvenli oturum kaydı oluşturulamadı."},503,cors); }
-    const token=await signSession({sub:env.ADMIN_USERNAME,iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
-    return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
+    if(!(await recordLoginSecurityEvent(env,request,"login_succeeded","authenticated"))) { await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE jti = ?").bind(jti).run(); return json({error:"Güvenlik olayı kaydedilemedi; oturum açılmadı."},503,cors); }
+    const token=await signSession({sub:env.ADMIN_USERNAME,role:"admin",iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
+    return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME,role:"admin"}},200,{...cors,"Cache-Control":"no-store"});
   }
   if(url.pathname==="/api/auth/logout"&&request.method==="POST"){
     if(!env.MINA_DB)return json({error:"Oturum güvenliği veritabanı yapılandırılmamış."},503,cors);
@@ -717,7 +754,11 @@ export default {
   }
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
-  if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  if(!(await verifySession(request,env))) { if(request.headers.has("Authorization")) await recordLoginSecurityEvent(env,request,"invalid_session","invalid_session"); return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors); }
+  const pathParts = url.pathname.split("/");
+  const isSensitiveProposalAction = pathParts.length === 7 && pathParts[1] === "api" && pathParts[2] === "admin" && pathParts[3] === "self-healing" && pathParts[4] === "proposals" && pathParts[5].length === 36 && ["review","generate-patch"].includes(pathParts[6]);
+  const stepUpRequired = request.method==="POST" && (url.pathname==="/api/admin/discipline/review" || isSensitiveProposalAction);
+  if(stepUpRequired && !(await verifyAdminStepUp(request,env))) return json({error:"Bu hassas işlem için geçerli, kullanılmamış yönetici TOTP kodu gerekli. ADMIN_TOTP_SECRET tanımlanmalıdır."},403,cors);
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
 

@@ -34,7 +34,7 @@ jobs:
 
       - name: Check Worker syntax
         working-directory: worker
-        run: npm run check
+        run: npm run check && node --check ../app.js
 
       - name: Run all Worker tests (CJS and ESM)
         working-directory: worker

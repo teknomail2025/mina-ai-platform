@@ -886,6 +886,8 @@
         <textarea id="disciplineAppealText" class="settings-textarea" rows="3" maxlength="2000" placeholder="Kısıtlamaya neden itiraz ettiğini açıkla…"></textarea>
         <button type="button" class="settings-action" id="submitDisciplineAppeal">İtiraz gönder</button>
         <div id="disciplineReviewPanel" hidden>
+          <label class="settings-control-label" for="disciplineTotpCode">Yönetici TOTP doğrulama kodu</label>
+          <input id="disciplineTotpCode" class="settings-select" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Authenticator uygulamasındaki 6 haneli kod">
           <label class="settings-control-label" for="disciplineReviewNote">Yönetici değerlendirme notu</label>
           <textarea id="disciplineReviewNote" class="settings-textarea" rows="2" maxlength="1000" placeholder="Değerlendirme notu (isteğe bağlı)"></textarea>
           <div class="settings-actions"><button type="button" class="settings-action" id="approveDisciplineAppeal">İtirazı kabul et ve kısıtlamayı kaldır</button><button type="button" class="settings-action secondary" id="rejectDisciplineAppeal">İtirazı reddet</button></div>
@@ -927,6 +929,8 @@
         <div class="settings-info-row"><strong>Hata yakalama</strong><span id="selfHealingCaptureStatus">Kontrol ediliyor…</span></div>
         <div class="settings-info-row"><strong>AI teşhisi</strong><span id="selfHealingAiStatus">Kontrol ediliyor…</span></div>
         <div class="settings-info-row"><strong>Otomatik kod değişikliği</strong><span id="selfHealingPatchStatus">Kapalı</span></div>
+        <label class="settings-control-label" for="selfHealingTotpCode">Yönetici TOTP doğrulama kodu · Her işlem için yeni kod</label>
+        <input id="selfHealingTotpCode" class="settings-select" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Authenticator uygulamasındaki 6 haneli kod">
         <label class="settings-control-label" for="selfHealingIncidentSelect">Hata kayıtları</label>
         <select id="selfHealingIncidentSelect" class="settings-select"><option value="">Hata kayıtları yükleniyor…</option></select>
         <div class="settings-info-row"><strong>Seçili hata</strong><span id="selfHealingIncidentDetails">Henüz kayıt yok.</span></div>
@@ -1061,18 +1065,24 @@
         $("selfHealingProposalSelect").dispatchEvent(new Event("change"));
       }catch(error){status.textContent=error.message||"AI teşhisi tamamlanamadı.";}
     });
+    const readAdminTotpCode=inputId=>{
+      const code=$(inputId).value.trim();
+      if(!/^[0-9]{6}$/.test(code))throw new Error("Hassas yönetici işlemi için geçerli 6 haneli TOTP kodunu gir.");
+      return code;
+    };
     const reviewSelfHealingProposal=async(decision)=>{
       const proposalId=$("selfHealingProposalSelect").value;
       const status=$("selfHealingStatus");
-      if(!proposalId){status.textContent="Önce bir teşhis önerisi seç.";return;}
+      if(!proposalId){status.textContent="Önce bir teşhis önerisi seç.";$("selfHealingTotpCode").value="";return;}
       status.textContent="Öneri değerlendiriliyor…";
       try{
-        const response=await fetch(API_BASE+"/api/admin/self-healing/proposals/"+encodeURIComponent(proposalId)+"/review",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({decision})});
+        const totpCode=readAdminTotpCode("selfHealingTotpCode");
+        const response=await fetch(API_BASE+"/api/admin/self-healing/proposals/"+encodeURIComponent(proposalId)+"/review",{method:"POST",headers:{"Content-Type":"application/json","X-Mina-TOTP":totpCode},body:JSON.stringify({decision})});
         const data=await response.json().catch(()=>({}));
         if(!response.ok)throw new Error(data.error||"Öneri değerlendirilemedi.");
         status.textContent=data.message||"Değerlendirme kaydedildi.";
         await refreshSelfHealing();
-      }catch(error){status.textContent=error.message||"Öneri değerlendirilemedi.";}
+      }catch(error){status.textContent=error.message||"Öneri değerlendirilemedi.";}finally{$("selfHealingTotpCode").value="";}
     };
     $("generateSelfHealingPatch").addEventListener("click",async()=>{
       const proposalId=$("selfHealingProposalSelect").value;
@@ -1081,12 +1091,13 @@
       if(!window.confirm("Mina bu öneri için düzeltme üretecek ve kodu izole GitHub test ortamına gönderecek. Canlı kod değiştirilmeyecek. Devam edilsin mi?"))return;
       status.textContent="AI düzeltme hazırlıyor ve izole test sürecini başlatıyor…";
       try{
-        const response=await fetch(API_BASE+"/api/admin/self-healing/proposals/"+encodeURIComponent(proposalId)+"/generate-patch",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+        const totpCode=readAdminTotpCode("selfHealingTotpCode");
+        const response=await fetch(API_BASE+"/api/admin/self-healing/proposals/"+encodeURIComponent(proposalId)+"/generate-patch",{method:"POST",headers:{"Content-Type":"application/json","X-Mina-TOTP":totpCode},body:"{}"});
         const data=await response.json().catch(()=>({}));
         if(!response.ok)throw new Error(data.error||"İzole test süreci başlatılamadı.");
         status.textContent=data.message||"İzole test süreci başlatıldı. Canlı kod değiştirilmedi.";
         await refreshSelfHealing();
-      }catch(error){status.textContent=error.message||"İzole test süreci başlatılamadı.";}
+      }catch(error){status.textContent=error.message||"İzole test süreci başlatılamadı.";}finally{$("selfHealingTotpCode").value="";}
     });
         $("approveSelfHealingProposal").addEventListener("click",()=>reviewSelfHealingProposal("approve"));
     $("rejectSelfHealingProposal").addEventListener("click",()=>reviewSelfHealingProposal("reject"));
@@ -1104,12 +1115,13 @@
     });
     const reviewDiscipline=async(action)=>{
       try{
-        const response=await fetch(API_BASE+"/api/admin/discipline/review",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,note:$("disciplineReviewNote").value.trim()})});
+        const totpCode=readAdminTotpCode("disciplineTotpCode");
+        const response=await fetch(API_BASE+"/api/admin/discipline/review",{method:"POST",headers:{"Content-Type":"application/json","X-Mina-TOTP":totpCode},body:JSON.stringify({action,note:$("disciplineReviewNote").value.trim()})});
         const data=await response.json().catch(()=>({}));
         if(!response.ok)throw new Error(data.error||"Değerlendirme kaydedilemedi.");
         $("disciplineStatus").textContent=action==="approve"?uiText("İtiraz kabul edildi; sohbet kısıtlaması kaldırıldı."):uiText("İtiraz reddedildi.");
         await refreshDiscipline();
-      }catch(error){$("disciplineStatus").textContent=error.message||"Değerlendirme kaydedilemedi.";}
+      }catch(error){$("disciplineStatus").textContent=error.message||"Değerlendirme kaydedilemedi.";}finally{$("disciplineTotpCode").value="";}
     };
     $("approveDisciplineAppeal").addEventListener("click",()=>reviewDiscipline("approve"));
     $("rejectDisciplineAppeal").addEventListener("click",()=>reviewDiscipline("reject"));

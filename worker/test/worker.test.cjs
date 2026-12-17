@@ -7,9 +7,21 @@ const workerDir = path.resolve(__dirname, "..");
 const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.json"), "utf8"));
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
+  .replace('import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";', "")
+  .replace('import { verifyTotp } from "./admin-mfa.mjs";', "")
+  .replace('import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace('import { buildTurkishVoiceInstructions } from "./turkish-voice-profile.mjs";', 'const buildTurkishVoiceInstructions = () => "Türkiye Türkçesi; sıcak, doğal, sakin ve güvenli konuşma profili.";')
-  .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");
+  .replace("export default {", [
+    'const isAllowedRequestOrigin = (origin, env) => !origin || String(env.ALLOWED_ORIGINS || "").split(",").map(v => v.trim()).includes(origin) && (!(origin === "http://localhost:8000" || origin === "http://127.0.0.1:8000") || (env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview") && env.ALLOW_LOCAL_ORIGINS === "true");',
+    'const isJsonContentType = value => { const type = typeof value === "string" ? value.split(";", 1)[0].trim().toLowerCase() : ""; return type === "application/json" || (type.startsWith("application/") && type.endsWith("+json")); };',
+    'const isAdminSessionPrincipal = (payload, admin) => !!payload && payload.sub === admin && (payload.role === undefined || payload.role === "admin");',
+    'const isTextFilePayload = bytes => bytes instanceof Uint8Array && bytes.length > 0 && !bytes.includes(0) && (() => { try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; } })();',
+    'const apiSecurityHeaders = () => ({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });',
+    'const verifyTotp = async (secret, code, options = {}) => ({ valid: code === "123456", matchedStep: Number(options.lastAcceptedStep ?? -1) + 1 });',
+    'const recordAdminSecurityEvent = async (db) => { if (db.failSecurityEvent) throw new Error("audit unavailable"); return { id: "test-event", severity: "info" }; };',
+    'const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {',
+  ].join("\n"));
 
 const env = {
   ALLOWED_ORIGINS: "https://teknomail2025.github.io",
@@ -328,6 +340,7 @@ async function call(worker, endpoint, options = {}) {
   const headers = new Headers({ Origin: "https://teknomail2025.github.io" });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.token) headers.set("Authorization", "Bearer " + options.token);
+  if (options.totp) headers.set("X-Mina-TOTP", options.totp);
   const request = new Request("https://mina-test.workers.dev" + endpoint, {
     method: options.method || (options.body === undefined ? "GET" : "POST"),
     headers,
@@ -997,6 +1010,18 @@ test("admin login is throttled after five attempts from the same IP", async () =
   });
   assert.equal(blocked.status, 429);
   assert.ok(Number(blocked.response.headers.get("Retry-After")) > 0);
+});
+
+test("rate-limited login fails closed when its security audit event cannot be persisted", async () => {
+  const { worker, mockDb } = createWorker();
+  for (let i = 0; i < 5; i++) {
+    const failed = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: "wrong-password" } });
+    assert.equal(failed.status, 401);
+  }
+  mockDb.failSecurityEvent = true;
+  const blocked = await call(worker, "/api/auth/login", { method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD } });
+  assert.equal(blocked.status, 503);
+  assert.equal(blocked.data.token, undefined);
 });
 
 test("admin can log in and access protected endpoints", async () => {
@@ -2429,7 +2454,7 @@ test("Mina discipline appeals can be reviewed and an approved appeal clears chat
   const pending = await call(worker, "/api/admin/discipline", { token: login.data.token });
   assert.equal(pending.status, 200);
   assert.equal(pending.data.state.appeal_text, "İtiraz ediyorum; bağlam yanlış değerlendirildi.");
-  const review = await call(worker, "/api/admin/discipline/review", { token: login.data.token, body: { action: "approve", note: "İtiraz kabul edildi." } });
+  const review = await call(worker, "/api/admin/discipline/review", { token: login.data.token, body: { action: "approve", note: "İtiraz kabul edildi." }, totp: "123456", env: { ADMIN_TOTP_SECRET: "JBSWY3DPEHPK3PXP" } });
   assert.equal(review.status, 200);
   assert.equal(review.data.restrictionCleared, true);
   assert.equal(disciplineStore.row.restricted_until, null);
