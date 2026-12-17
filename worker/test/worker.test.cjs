@@ -30,9 +30,12 @@ const githubOAuthSourceForTests = fs.readFileSync(path.join(workerDir, "src/gith
   .replace(/^export async function /gm, "async function ")
   .replace(/^export function /gm, "function ");
 const githubOAuthForTests = new Function(githubOAuthSourceForTests + "\nreturn { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease };")();
+const apiContractsSourceForTests = fs.readFileSync(path.join(workerDir, "src/api-contracts.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
+const apiContractsForTests = new Function(apiContractsSourceForTests + "\nreturn { MINA_API_VERSION, createApiErrorEnvelope, isSupportedApiVersion, validateLoginApiPayload, validateAgentTaskCreateApiPayload, validateAgentTaskTransitionApiPayload };")();
 
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
+  .replace('import { MINA_API_VERSION, createApiErrorEnvelope, isSupportedApiVersion, validateLoginApiPayload, validateAgentTaskCreateApiPayload, validateAgentTaskTransitionApiPayload } from "./api-contracts.mjs";', "const { MINA_API_VERSION, createApiErrorEnvelope, isSupportedApiVersion, validateLoginApiPayload, validateAgentTaskCreateApiPayload, validateAgentTaskTransitionApiPayload } = apiContractsForTests;")
   .replace('import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";', "")
   .replace('import { verifyTotp } from "./admin-mfa.mjs";', "")
   .replace('import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";', "")
@@ -401,7 +404,7 @@ function createWorker(fetchOverride) {
       return [];
     }
   };
-  const worker = new Function("minaTraining", "fetch", "observabilityForTests", "githubOAuthForTests", "createAgentTaskRepository", "createAgentTask", "transitionAgentTask", workerSource)(training, mockFetch, observabilityForTests, githubOAuthForTests, createAgentTaskRepositoryForTests, agentTaskPlannerForTests.createAgentTask, agentTaskPlannerForTests.transitionAgentTask);
+  const worker = new Function("minaTraining", "fetch", "observabilityForTests", "githubOAuthForTests", "createAgentTaskRepository", "createAgentTask", "transitionAgentTask", "apiContractsForTests", workerSource)(training, mockFetch, observabilityForTests, githubOAuthForTests, createAgentTaskRepositoryForTests, agentTaskPlannerForTests.createAgentTask, agentTaskPlannerForTests.transitionAgentTask, apiContractsForTests);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
@@ -422,6 +425,16 @@ async function call(worker, endpoint, options = {}) {
   const response = await worker.fetch(request, { ...env, ...(options.env || {}) });
   return { response, status: response.status, data: await response.json() };
 }
+
+test("API version header is additive for legacy clients and rejects unsupported generations", async () => {
+  const { worker } = createWorker();
+  const legacy = await call(worker, "/api/health");
+  assert.equal(legacy.response.headers.get("X-Mina-API-Version"), "1");
+  const unsupported = await call(worker, "/api/health", { headers: { "X-Mina-API-Version": "2" } });
+  assert.equal(unsupported.status, 426);
+  assert.equal(unsupported.data.code, "UNSUPPORTED_API_VERSION");
+  assert.equal(unsupported.response.headers.get("X-Mina-API-Version"), "1");
+});
 
 test("agent task API persists owner-scoped tasks, enforces idempotency, and uses versioned transitions", async () => {
   const { worker } = createWorker();
