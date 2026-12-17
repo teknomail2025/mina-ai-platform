@@ -42,8 +42,8 @@ The following routes already enforce bounded JSON reads and route-local field/do
 |---|---|---|
 | POST `/api/tasks/plan` | title 1–200, goal 1–12,000, maxSteps 1–20, executionMode manual/background, maxAttempts 1–5; optional allowWeb boolean | task, plan, quota, model |
 | POST `/api/tasks` | same title/goal/step/execution/retry bounds | task |
-| POST `/api/tasks/{taskId}/reopen` | positive expectedVersion; only failed tasks may reopen | reopened, taskId, status, version, updatedAt |
-| POST `/api/tasks/{taskId}/run` | positive expectedVersion and maxAdvances 1–3 | ran, taskId, steps, status, currentStep, version, done |
+| POST `/api/tasks/{taskId}/reopen` | integer expectedVersion; only failed tasks may reopen | reopened, taskId, status, version, updatedAt |
+| POST `/api/tasks/{taskId}/run` | integer expectedVersion and maxAdvances 1–3 | ran, taskId, steps, status, currentStep, version, done |
 | PUT `/api/tasks/{taskId}/checkpoint` | expectedVersion/currentStep integers, allowed status, plain-object checkpoint, bounded summary and checkpoint bytes | saved, taskId, status, version, updatedAt |
 | POST `/api/files` | bounded JSON, safe filename, supported file signature/type, decoded byte limit and daily quota | saved, id, name, size, uploadedAt, expiresAt, downloadPath, fileQuota |
 | PUT `/api/preferences` | theme dark/light, language auto/tr/en, interfaceLanguage tr/en | saved, preferences, updatedAt |
