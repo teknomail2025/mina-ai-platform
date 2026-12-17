@@ -3338,7 +3338,7 @@ test("admin data export requires authentication and exact confirmation, then wri
   const exported = await call(worker, "/api/admin/data/export", { method: "POST", token: login.data.token, body: { confirmation: "EXPORT MY DATA" } });
   assert.equal(exported.status, 200);
   assert.equal(exported.data.ownerId, env.ADMIN_USERNAME);
-  assert.equal(exported.headers.get("cache-control"), "no-store");
+  assert.equal(exported.response.headers.get("cache-control"), "no-store");
   assert.equal(lifecycleAudit.size, 1);
   assert.equal([...lifecycleAudit.values()][0].status, "completed");
 });
