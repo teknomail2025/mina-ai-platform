@@ -396,7 +396,7 @@ async function checkLoginRateLimit(db, ip, now = Math.floor(Date.now()/1000)) {
   const row = await db.prepare("SELECT window_started_at, attempts FROM mina_admin_login_attempts WHERE ip_hash = ?").bind(ipHash).first();
   const blocked = Number(row?.attempts || 0) > LOGIN_RATE_LIMIT_MAX_ATTEMPTS;
   const retryAfter = blocked ? Math.max(1, LOGIN_RATE_LIMIT_WINDOW_SECONDS - (now - Number(row.window_started_at))) : 0;
-  return { blocked, retryAfter };
+  return { blocked, retryAfter, attempts: Number(row?.attempts || 0) };
 }
 async function clearLoginAttempts(db, ip) {
   const ipHash = await hashLoginIp(ip);
@@ -724,7 +724,7 @@ export default {
     let loginLimit;
     try { loginLimit = await checkLoginRateLimit(env.MINA_DB, clientIp); }
     catch { return json({error:"Giriş güvenliği şu anda kullanılamıyor."},503,cors); }
-    if(loginLimit.blocked) { await recordLoginSecurityEvent(env,request,"login_rate_limited","rate_limited",loginLimit.attempts||null); return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"}); }
+    if(loginLimit.blocked) { if(!(await recordLoginSecurityEvent(env,request,"login_rate_limited","rate_limited",loginLimit.attempts||null))) return json({error:"Güvenlik olayı kaydedilemedi; giriş isteği reddedildi."},503,cors); return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"}); }
     const credentials=parsedLogin.value;
     if(!credentials||typeof credentials!=="object") return json({error:"Geçersiz giriş bilgileri."},400,cors);
     const username=typeof credentials.username==="string"?credentials.username.trim():"";
