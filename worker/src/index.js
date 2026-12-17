@@ -1,8 +1,13 @@
 import minaTraining from "./training.json";
+import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";
+import { verifyTotp } from "./admin-mfa.mjs";
+import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
 import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";
 import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";
+import { createAgentTaskRepository } from "./agent-task-store.mjs";
+import { createAgentTask, transitionAgentTask } from "./agent-task-planner.mjs";
 import { collectAdminDataExport } from "./data-governance.mjs";
 import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";
 import { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } from "./github-oauth-security.mjs";
@@ -248,9 +253,9 @@ function corsHeaders(request, env) {
   const isNonProductionEnvironment = env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview";
   const allowLocalOrigins = isNonProductionEnvironment && env.ALLOW_LOCAL_ORIGINS === "true";
   const allowed = configured.includes(origin) && (!isLocalOrigin || allowLocalOrigins);
-  return {"Access-Control-Allow-Origin":allowed ? origin : (configured[0] || "null"),"Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-Request-ID","Access-Control-Expose-Headers":"X-Mina-Request-ID","Access-Control-Max-Age":"86400","Vary":"Origin"};
+  return {"Access-Control-Allow-Origin":allowed ? origin : "null","Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Mina-TOTP, X-Mina-Request-ID","Access-Control-Expose-Headers":"X-Mina-Request-ID","Access-Control-Max-Age":"86400","Vary":"Origin"};
 }
-function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...cors}});}
+function json(data,status,cors){return new Response(JSON.stringify(data),{status,headers:{...JSON_HEADERS,...apiSecurityHeaders(),...cors}});}
 async function readJsonLimited(request,maxBytes){
   const declared=Number(request.headers.get("Content-Length")||0);
   if(declared>maxBytes)return {tooLarge:true};
@@ -402,22 +407,8 @@ async function readSessionPayload(request, env) {
     return payload;
   } catch { return null; }
 }
-async function verifySession(request, env) {
-  try {
-    if (!env.MINA_DB) return false;
-    const payload = await readSessionPayload(request, env);
-    if (!payload) return false;
-    const session = await env.MINA_DB.prepare("SELECT jti FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL AND expires_at > ?").bind(payload.jti, Math.floor(Date.now()/1000)).first();
-    return !!session;
-  } catch { return false; }
-}
 async function getGitHubConnection(db) {
   return db.prepare("SELECT access_token_enc, refresh_token_enc, token_expires_at, refresh_expires_at, github_user, github_user_id, scopes, updated_at, refresh_lock_token, refresh_lock_until, version FROM mina_github_connection WHERE id = 1").first();
-}
-function githubOAuthConfigured(env) {
-  return !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_TOKEN_ENCRYPTION_KEY
-    && env.GITHUB_REDIRECT_URI && isSafeGitHubRedirectUri(env.GITHUB_REDIRECT_URI)
-    && env.GITHUB_TOKEN_ENCRYPTION_KEY.length >= 32 && env.MINA_DB);
 }
 function validGitHubRepositoryCoordinates(owner, name) {
   return typeof owner === "string" && /^[A-Za-z0-9-]{1,39}$/.test(owner)
@@ -501,15 +492,74 @@ async function getGitHubAccessToken(env, db) {
     throw error;
   }
 }
-function githubFrontendRedirect(result) {
-  const target = new URL("https://teknomail2025.github.io/");
-  target.searchParams.set("github", result);
+function githubFrontendRedirect(status) {
+  const outcome = ["connected", "denied", "failed"].includes(status) ? status : "failed";
+  const destination = new URL("https://teknomail2025.github.io/");
+  destination.searchParams.set("github", outcome);
   return new Response(null, {
     status: 302,
-    headers: { "Location": target.toString(), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }
+    headers: {
+      "Location": destination.toString(),
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer"
+    }
   });
 }
 
+function githubOAuthConfigured(env) {
+  return !!env
+    && typeof env.GITHUB_CLIENT_ID === "string"
+    && env.GITHUB_CLIENT_ID.length >= 8
+    && env.GITHUB_CLIENT_ID.length <= 128
+    && typeof env.GITHUB_CLIENT_SECRET === "string"
+    && env.GITHUB_CLIENT_SECRET.length >= 16
+    && env.GITHUB_CLIENT_SECRET.length <= 512
+    && typeof env.GITHUB_TOKEN_ENCRYPTION_KEY === "string"
+    && env.GITHUB_TOKEN_ENCRYPTION_KEY.length >= 32
+    && env.GITHUB_TOKEN_ENCRYPTION_KEY.length <= 512
+    && isSafeGitHubRedirectUri(env.GITHUB_REDIRECT_URI, env.DEPLOYMENT_ENV);
+}
+
+async function recordLoginSecurityEvent(env, request, type, reasonCode, attemptCount = null) {
+  try {
+    if (!env?.MINA_DB) return false;
+    await recordAdminSecurityEvent(env.MINA_DB, {
+      ip: request?.headers?.get("CF-Connecting-IP") || "unknown",
+      type,
+      reasonCode,
+      attemptCount,
+      now: Math.floor(Date.now() / 1000)
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function verifyAdminStepUp(request, env) {
+  const secret = env.ADMIN_TOTP_SECRET;
+  const code = request.headers.get("X-Mina-TOTP") || "";
+  if (!secret || !env.MINA_DB || code.length !== 6 || !Array.from(code).every(character => character >= "0" && character <= "9")) return false;
+  try {
+    await env.MINA_DB.prepare("CREATE TABLE IF NOT EXISTS mina_admin_mfa_state (id INTEGER PRIMARY KEY CHECK (id = 1), last_accepted_step INTEGER NOT NULL DEFAULT -1, updated_at INTEGER NOT NULL)").run();
+    const current = await env.MINA_DB.prepare("SELECT last_accepted_step FROM mina_admin_mfa_state WHERE id = 1").first();
+    const result = await verifyTotp(secret, code, { lastAcceptedStep: Number(current?.last_accepted_step ?? -1), window: 1 });
+    if (!result.valid || !Number.isSafeInteger(result.matchedStep)) return false;
+    const consumed = await env.MINA_DB.prepare("INSERT INTO mina_admin_mfa_state (id, last_accepted_step, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET last_accepted_step = excluded.last_accepted_step, updated_at = excluded.updated_at WHERE mina_admin_mfa_state.last_accepted_step < excluded.last_accepted_step RETURNING last_accepted_step").bind(result.matchedStep, Date.now()).first();
+    return !!consumed;
+  } catch {
+    return false;
+  }
+}
+async function verifySession(request, env) {
+  try {
+    if (!env.MINA_DB) return false;
+    const payload = await readSessionPayload(request, env);
+    if (!payload || !isAdminSessionPrincipal(payload, env.ADMIN_USERNAME)) return false;
+    const session = await env.MINA_DB.prepare("SELECT jti FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL AND expires_at > ?").bind(payload.jti, Math.floor(Date.now()/1000)).first();
+    return !!session;
+  } catch { return false; }
+}
 function safeEqual(a, b) {
   const left = new TextEncoder().encode(String(a));
   const right = new TextEncoder().encode(String(b));
@@ -546,6 +596,7 @@ function decodeStoredFile(data,name) {
   if(!Object.hasOwn(STORED_FILE_TYPES,ext))return null;
   if(ext==="pdf"&&new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")return null;
   if(ext==="docx"&&(bytes.length<4||bytes[0]!==0x50||bytes[1]!==0x4b))return null;
+  if(ext!=="pdf"&&ext!=="docx"&&!isTextFilePayload(bytes))return null;
   return {bytes,mimeType:STORED_FILE_TYPES[ext]};
 }
 function storedFileKey(userId,id){return encodeURIComponent(userId)+"/"+id;}
@@ -614,6 +665,74 @@ async function cleanupExpiredDailyUsage(db,now=Date.now()) {
    refundRows:Number(refundResult.meta?.changes??refundResult.changes??0)
  };
 }
+function publicAgentTask(task) {
+  if (!task) return null;
+  const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;
+  return safe;
+}
+async function fingerprintAgentTaskRequest(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function handleAgentTaskApi(request, env, cors, url) {
+  const payload = await readSessionPayload(request, env);
+  const ownerId = payload?.sub;
+  if (typeof ownerId !== "string" || !ownerId || ownerId !== env.ADMIN_USERNAME) return json({ error: "Authenticated task owner could not be resolved." }, 401, cors);
+  const repository = createAgentTaskRepository(env.MINA_DB);
+  if (url.pathname === "/api/agent/tasks" && request.method === "GET") {
+    try {
+      const tasks = await repository.list(ownerId, { limit: 100 });
+      return json({ tasks: tasks.map(publicAgentTask) }, 200, { ...cors, "Cache-Control": "no-store" });
+    } catch { return json({ error: "Agent tasks are unavailable; apply migration 0015 first." }, 503, cors); }
+  }
+  if (url.pathname === "/api/agent/tasks" && request.method === "POST") {
+    const parsed = await readJsonLimited(request, 12000);
+    if (parsed.tooLarge) return json({ error: "Task request is too large." }, 413, cors);
+    if (parsed.invalid || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return json({ error: "Invalid task request." }, 400, cors);
+    const body = parsed.value;
+    const idempotencyKey = request.headers.get("Idempotency-Key") || "";
+    const fingerprintInput = { title: body.title, description: body.description, priority: body.priority ?? "normal", dueAt: body.dueAt ?? null, dependencies: body.dependencies ?? [], tags: body.tags ?? [], requiresApproval: true };
+    const requestFingerprint = await fingerprintAgentTaskRequest(fingerprintInput);
+    const result = await createAgentTask({
+      input: { ...fingerprintInput, id: crypto.randomUUID() }, store: repository, ownerId,
+      idempotencyKey, requestFingerprint, now: Date.now()
+    });
+    if (result.created) return json({ created: true, task: publicAgentTask(result.task) }, 201, { ...cors, "Cache-Control": "no-store" });
+    if (result.reason === "duplicate_task" && result.taskId) {
+      const existing = await repository.get(result.taskId, ownerId);
+      return json({ created: false, duplicate: true, task: publicAgentTask(existing) }, 200, { ...cors, "Cache-Control": "no-store" });
+    }
+    const status = result.reason === "idempotency_conflict" ? 409 : result.reason === "invalid_idempotency_key" ? 400 : 422;
+    return json({ created: false, error: result.reason }, status, cors);
+  }
+  const match = url.pathname.match(/^\/api\/agent\/tasks\/([A-Za-z0-9._:-]{8,128})(?:\/(transition))?$/);
+  if (!match) return null;
+  const [, taskId, action] = match;
+  if (!action && request.method === "GET") {
+    try {
+      const task = await repository.get(taskId, ownerId);
+      return task ? json({ task: publicAgentTask(task) }, 200, { ...cors, "Cache-Control": "no-store" }) : json({ error: "Task not found." }, 404, cors);
+    } catch { return json({ error: "Task store is unavailable." }, 503, cors); }
+  }
+  if (action === "transition" && request.method === "POST") {
+    const parsed = await readJsonLimited(request, 2048);
+    if (parsed.tooLarge || parsed.invalid || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return json({ error: "Invalid transition request." }, 400, cors);
+    const body = parsed.value;
+    if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 1 || typeof body.nextStatus !== "string") return json({ error: "expectedVersion and nextStatus are required." }, 400, cors);
+    try {
+      const task = await repository.get(taskId, ownerId);
+      if (!task) return json({ error: "Task not found." }, 404, cors);
+      if (task.version !== body.expectedVersion) return json({ error: "Task version conflict.", conflict: true, currentVersion: task.version }, 409, cors);
+      const result = await transitionAgentTask({ task, nextStatus: body.nextStatus, store: repository, ownerId, note: typeof body.note === "string" ? body.note : "", now: Date.now() });
+      return result.updated
+        ? json({ updated: true, task: publicAgentTask(result.task) }, 200, { ...cors, "Cache-Control": "no-store" })
+        : json({ updated: false, error: result.reason }, result.reason === "concurrent_update" ? 409 : 422, cors);
+    } catch { return json({ error: "Task transition failed safely." }, 503, cors); }
+  }
+  return null;
+}
+
 async function handleTaskAdvance(request,env,cors,taskId){
   const advanceRequest=await readJsonLimited(request,1024);
       if(advanceRequest.tooLarge)return json({error:"Görev adımı isteği çok büyük."},413,cors);
@@ -762,9 +881,13 @@ export default {
   const requestStartedAt = Date.now();
   const correlation = createCorrelationContext(request, requestStartedAt);
   const cors=corsHeaders(request,env);
+  const origin = request.headers.get("Origin") || "";
+  const originAllowed = isAllowedRequestOrigin(origin, env);
   cors["X-Mina-Request-ID"] = correlation.requestId;
-  if(request.method==="OPTIONS") return new Response(null,{status:204,headers:cors});
+  if(request.method==="OPTIONS") return new Response(null,{status:originAllowed?204:403,headers:cors});
   const url=new URL(request.url);
+  if(!originAllowed) return json({error:"Bu kaynağın API erişimine izin verilmiyor."},403,cors);
+  if(["POST","PUT","PATCH","DELETE"].includes(request.method) && request.body && !isJsonContentType(request.headers.get("Content-Type"))) return json({error:"Değişiklik yapan API istekleri application/json içeriği kullanmalıdır."},415,cors);
   console.log(JSON.stringify(correlation.event("request_started", { method: request.method, path: url.pathname })));
   try {
 
@@ -778,12 +901,12 @@ export default {
     let loginLimit;
     try { loginLimit = await checkLoginRateLimit(env.MINA_DB, clientIp); }
     catch { return json({error:"Giriş güvenliği şu anda kullanılamıyor."},503,cors); }
-    if(loginLimit.blocked) return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"});
+    if(loginLimit.blocked) { if(!(await recordLoginSecurityEvent(env,request,"login_rate_limited","rate_limited",loginLimit.attempts||null))) return json({error:"Güvenlik olayı kaydedilemedi; giriş isteği reddedildi."},503,cors); return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"}); }
     const credentials=parsedLogin.value;
     if(!credentials||typeof credentials!=="object") return json({error:"Geçersiz giriş bilgileri."},400,cors);
     const username=typeof credentials.username==="string"?credentials.username.trim():"";
     const password=typeof credentials.password==="string"?credentials.password:"";
-    if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)) return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors);
+    if(username.length>64||password.length>256||!safeEqual(username,env.ADMIN_USERNAME)||!safeEqual(password,env.ADMIN_PASSWORD)) { if(!(await recordLoginSecurityEvent(env,request,"login_failed","invalid_credentials"))) return json({error:"Güvenlik olayı kaydedilemedi; giriş reddedildi."},503,cors); return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors); }
     try { await clearLoginAttempts(env.MINA_DB, clientIp); } catch { return json({error:"Giriş güvenliği kaydı tamamlanamadı."},503,cors); }
     const now=Math.floor(Date.now()/1000);
     const rememberMe=credentials.rememberMe===true;
@@ -793,8 +916,9 @@ export default {
     try {
       await env.MINA_DB.prepare("INSERT INTO mina_admin_sessions (jti, expires_at, revoked_at, created_at) VALUES (?, ?, NULL, ?)").bind(jti,expiresAt,now).run();
     } catch { return json({error:"Güvenli oturum kaydı oluşturulamadı."},503,cors); }
-    const token=await signSession({sub:env.ADMIN_USERNAME,iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
-    return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
+    if(!(await recordLoginSecurityEvent(env,request,"login_succeeded","authenticated"))) { await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE jti = ?").bind(jti).run(); return json({error:"Güvenlik olayı kaydedilemedi; oturum açılmadı."},503,cors); }
+    const token=await signSession({sub:env.ADMIN_USERNAME,role:"admin",iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
+    return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME,role:"admin"}},200,{...cors,"Cache-Control":"no-store"});
   }
   if(url.pathname==="/api/auth/logout"&&request.method==="POST"){
     if(!env.MINA_DB)return json({error:"Oturum güvenliği veritabanı yapılandırılmamış."},503,cors);
@@ -858,7 +982,15 @@ export default {
   }
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
-  if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  if(!(await verifySession(request,env))) { if(request.headers.has("Authorization")) await recordLoginSecurityEvent(env,request,"invalid_session","invalid_session"); return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors); }
+  const pathParts = url.pathname.split("/");
+  const isSensitiveProposalAction = pathParts.length === 7 && pathParts[1] === "api" && pathParts[2] === "admin" && pathParts[3] === "self-healing" && pathParts[4] === "proposals" && pathParts[5].length === 36 && ["review","generate-patch"].includes(pathParts[6]);
+  const stepUpRequired = request.method==="POST" && (url.pathname==="/api/admin/discipline/review" || isSensitiveProposalAction);
+  if(stepUpRequired && !(await verifyAdminStepUp(request,env))) return json({error:"Bu hassas işlem için geçerli, kullanılmamış yönetici TOTP kodu gerekli. ADMIN_TOTP_SECRET tanımlanmalıdır."},403,cors);
+  if (url.pathname === "/api/agent/tasks" || url.pathname.startsWith("/api/agent/tasks/")) {
+    const agentTaskResponse = await handleAgentTaskApi(request, env, cors, url);
+    if (agentTaskResponse) return agentTaskResponse;
+  }
   if(url.pathname==="/api/admin/data/export"&&request.method==="POST"){
     const parsed=await readJsonLimited(request,1024);
     if(parsed.tooLarge)return json({error:"Dışa aktarma isteği çok büyük."},413,cors);
@@ -908,7 +1040,7 @@ export default {
       const now=Math.floor(Date.now()/1000);
       await env.MINA_DB.prepare("DELETE FROM mina_github_oauth_states WHERE expires_at <= ?").bind(now).run();
       await env.MINA_DB.prepare("INSERT INTO mina_github_oauth_states (state_hash, verifier_enc, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(stateHash,verifierEnc,now+attempt.expiresIn,now).run();
-      const authorizationUrl=buildGitHubAuthorizationUrl({clientId:env.GITHUB_CLIENT_ID,redirectUri:env.GITHUB_REDIRECT_URI,state:attempt.state,challenge:attempt.challenge});
+      const authorizationUrl=buildGitHubAuthorizationUrl({clientId:env.GITHUB_CLIENT_ID,redirectUri:env.GITHUB_REDIRECT_URI,state:attempt.state,challenge:attempt.challenge,deploymentEnv:env.DEPLOYMENT_ENV});
       return json({authorizationUrl,expiresIn:attempt.expiresIn},200,{...cors,"Cache-Control":"no-store"});
     }catch(error){return json({error:"GitHub bağlantısı güvenli biçimde başlatılamadı."},503,cors);}
   }

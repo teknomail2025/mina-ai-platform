@@ -27,6 +27,24 @@ Configure these Worker values:
 
 Never commit secrets, send them in chat, or put them in browser storage. Do not reuse SESSION_SECRET as the token encryption key.
 
+## Isolated Preview OAuth test
+
+Production callbacks remain pinned to the exact production Worker URL. Preview callbacks are accepted only when `DEPLOYMENT_ENV=preview` and the URI is canonical HTTPS on the expected Worker Preview hostname pattern, with the fixed `/api/github/callback` path. Development and arbitrary hosts are rejected.
+
+For an isolated OAuth test:
+
+1. Create a dedicated GitHub App for testing; do not repoint the production App. Set its callback URL to the exact callback URL returned by the dedicated Cloudflare Worker Preview deployment:
+   `https://<preview-name>-mina-ai-platform.<account-subdomain>.workers.dev/api/github/callback`.
+2. Create/update the Preview with `npx wrangler preview --name <preview-name> --config wrangler.toml`. This creates or updates a remote Preview deployment; do not run it until the owner explicitly authorizes that deployment.
+3. In that Preview's Cloudflare Settings, set the non-secret `GITHUB_CLIENT_ID` and exact `GITHUB_REDIRECT_URI` Preview variables. Set `GITHUB_CLIENT_SECRET` and `GITHUB_TOKEN_ENCRYPTION_KEY` as Preview secrets, not as vars or source files. Use a unique test encryption key, separate from production.
+4. Set the Preview's `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`, and `ADMIN_TOTP_SECRET` through secure Preview secret provisioning if the test needs authenticated admin routes. Never reuse production session/TOTP secrets for Preview.
+5. Confirm `MINA_DB` and `MINA_FILES` resolve to the isolated Preview resources. Apply migration 0017 only to the Preview D1 database, using the dedicated migration config:
+   `npx wrangler d1 migrations list mina-ai-db-preview --remote --config wrangler.preview-migrations.toml`
+   `npx wrangler d1 migrations apply mina-ai-db-preview --remote --config wrangler.preview-migrations.toml`
+6. Test connect, callback, status, repository listing, text-file browsing, refresh, and disconnect against the Preview Worker URL. Do not point this test App at production data.
+
+The repository CI only validates Wrangler syntax/configuration and applies migrations to an isolated local D1 database. It does not create a Cloudflare Preview, apply remote migrations, provision secrets, or perform live OAuth.
+
 ## OAuth and token handling
 
 - Generate 256-bit random state and a 384-bit PKCE verifier.

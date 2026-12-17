@@ -32,9 +32,22 @@ export function isValidGitHubPkceChallenge(value) {
   return typeof value === "string" && PKCE_CHALLENGE_PATTERN.test(value);
 }
 
-export function isSafeGitHubRedirectUri(value) {
-  return typeof value === "string"
-    && value === "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback";
+export function isSafeGitHubRedirectUri(value, deploymentEnv = "production") {
+  if (typeof value !== "string") return false;
+  const productionCallback = "https://mina-ai-api.teknomail2025.workers.dev/api/github/callback";
+  if (deploymentEnv === "production") return value === productionCallback;
+  if (deploymentEnv !== "preview") return false;
+  try {
+    const url = new URL(value);
+    return value === url.toString()
+      && url.protocol === "https:"
+      && !url.username && !url.password
+      && !url.port && !url.search && !url.hash
+      && /^[a-z0-9-]+-mina-ai-platform\.[a-z0-9-]+\.workers\.dev$/.test(url.hostname)
+      && url.pathname === "/api/github/callback";
+  } catch {
+    return false;
+  }
 }
 
 export async function sha256Base64Url(value) {
@@ -50,9 +63,9 @@ export async function createGitHubOAuthAttempt() {
   return { state, verifier, challenge, expiresIn: STATE_TTL_SECONDS };
 }
 
-export function buildGitHubAuthorizationUrl({ clientId, redirectUri, state, challenge } = {}) {
+export function buildGitHubAuthorizationUrl({ clientId, redirectUri, state, challenge, deploymentEnv = "production" } = {}) {
   if (typeof clientId !== "string" || !clientId.trim() || clientId.length > 128) throw new TypeError("github_client_id_required");
-  if (!isSafeGitHubRedirectUri(redirectUri)) throw new TypeError("unsafe_github_redirect_uri");
+  if (!isSafeGitHubRedirectUri(redirectUri, deploymentEnv)) throw new TypeError("unsafe_github_redirect_uri");
   if (!isValidGitHubOAuthState(state) || !isValidGitHubPkceChallenge(challenge)) throw new TypeError("invalid_github_oauth_proof");
   const url = new URL("https://github.com/login/oauth/authorize");
   url.searchParams.set("client_id", clientId);

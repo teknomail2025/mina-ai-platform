@@ -1,0 +1,45 @@
+# Mina security boundary baseline (roadmap 11–20)
+
+**Audited base:** PR #216 architecture audit, branch `docs/architecture-audit-20261216`.
+
+## Identity and authorization
+
+- The current Worker is a single-administrator service, not a multi-user identity provider. Every non-public API route passes through the central session verification gate.
+- Newly issued sessions carry `role: "admin"`; a token must have the configured `ADMIN_USERNAME` subject and either the explicit admin role or be a legacy server-signed admin token. A `user`, unknown, or mismatched role is rejected.
+- No normal-user login/session issuance is implemented in this branch. Do not expose user registration or issue user tokens until a separate user identity store and per-resource ownership model are implemented. This is an explicit remaining scope item, not a claim of multi-user support.
+
+## Session and sensitive-action protection
+
+- Admin sessions remain HMAC-signed, expire, and are checked against the D1 session registry on protected requests.
+- Sensitive admin review actions (discipline appeal review and self-healing proposal review/patch generation) require a fresh TOTP in `X-Mina-TOTP`.
+- Configure `ADMIN_TOTP_SECRET` as a Cloudflare Worker secret using a securely provisioned Base32 TOTP seed. Never put the seed in source control, frontend configuration, D1 plaintext, or logs.
+- TOTP accepts a narrow clock window and persists the last accepted step in D1 using a conditional update, preventing replay. Missing secret, invalid code, unavailable D1, and replay all fail closed.
+- The admin UI now collects a six-digit TOTP and sends `X-Mina-TOTP` for discipline review and self-healing proposal review/patch generation. The code is cleared after each attempt; a fresh authenticator code is required for every protected action. Secret provisioning remains an out-of-band Cloudflare Worker Secret operation.
+
+## Browser request boundaries and payloads
+
+- Requests with an `Origin` header are accepted only when the exact origin is in `ALLOWED_ORIGINS`. Localhost is accepted only in development/Preview with `ALLOW_LOCAL_ORIGINS=true`.
+- Native clients without an `Origin` header remain supported and still require the signed admin bearer session.
+- Mutating requests with a body must use `application/json` or an `application/*+json` media type; other content types are rejected with 415.
+- JSON parsing remains stream-bounded by route-specific byte limits. Declared content length is not trusted as the only limit.
+- API JSON responses carry `nosniff`, frame denial, no-referrer and no-store headers.
+- File uploads retain extension allowlisting, size limits, PDF signature checks and DOCX ZIP signature checks. Other supported text/code files must be valid UTF-8 and contain no NUL bytes.
+
+## Security event audit
+
+- Login failures, successful logins, rate-limited attempts and invalid bearer sessions are written to the D1 security event table.
+- Client IPs are SHA-256 hashed before storage. Event details are restricted to reason codes and bounded counters; credentials and raw tokens are not recorded.
+- If a login event cannot be recorded, the login is denied and a newly created session is removed.
+
+## Automated scans
+
+- `.github/workflows/security-scan.yml` runs npm dependency audits for both root and Worker manifests and a verified-secret scan on pull requests and pushes to main.
+- High/critical npm advisories fail the security job. Findings must be fixed or explicitly reviewed; do not suppress the job merely to obtain a green check.
+- Secret scanning complements, but does not replace, Cloudflare secret storage and secret rotation.
+
+## Remaining verification and deployment prerequisites
+
+1. Provision `ADMIN_TOTP_SECRET` out-of-band and add TOTP input/header support to the admin UI.
+2. Confirm `ALLOWED_ORIGINS` lists every legitimate production and Preview web origin exactly; do not add wildcard origins.
+3. This codebase still has no ordinary-user identity/role subsystem. A future multi-user rollout must add user authentication, per-user resource ownership, and tests proving user tokens cannot access admin or another user's data.
+4. Run the security workflow and all Worker tests on the final PR head. No merge or production deployment is performed by this change.
