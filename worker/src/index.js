@@ -538,7 +538,7 @@ async function handleAgentTaskApi(request, env, cors, url) {
     if (parsed.invalid || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return json({ error: "Invalid task request." }, 400, cors);
     const body = parsed.value;
     const idempotencyKey = request.headers.get("Idempotency-Key") || "";
-    const fingerprintInput = { title: body.title, description: body.description, priority: body.priority ?? "normal", dueAt: body.dueAt ?? null, dependencies: body.dependencies ?? [], tags: body.tags ?? [], requiresApproval: body.requiresApproval !== false };
+    const fingerprintInput = { title: body.title, description: body.description, priority: body.priority ?? "normal", dueAt: body.dueAt ?? null, dependencies: body.dependencies ?? [], tags: body.tags ?? [], requiresApproval: true };
     const requestFingerprint = await fingerprintAgentTaskRequest(fingerprintInput);
     const result = await createAgentTask({
       input: { ...fingerprintInput, id: crypto.randomUUID() }, store: repository, ownerId,
