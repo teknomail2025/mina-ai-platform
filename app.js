@@ -992,7 +992,7 @@
       </section>
       <section class="settings-section" data-settings-key="data">
         <h3>Sohbetler ve veriler</h3><p>Sohbetler, projeler ve kitaplık bu tarayıcıda saklanır; MinaData hafızası yönetici hesabınla güvenli şekilde eşitlenir. Tarayıcı verilerini temizlemeden önce yerel verileri dışa aktar.</p>
-        <div class="settings-actions"><button type="button" class="settings-action" id="exportMinaData">Mina verilerini dışa aktar</button><button type="button" class="settings-action secondary" id="openClearChats">Sohbet geçmişini yönet</button></div>
+        <div class="settings-actions"><button type="button" class="settings-action" id="exportMinaData">Bu cihazdaki verileri dışa aktar</button><button type="button" class="settings-action secondary" id="exportServerMinaData">MinaData sunucu kayıtlarını dışa aktar</button><button type="button" class="settings-action secondary" id="openClearChats">Sohbet geçmişini yönet</button></div>
         <small class="settings-status" id="dataExportStatus" aria-live="polite"></small>
       </section>
       <section class="settings-section" data-settings-key="notifications">
@@ -1232,6 +1232,23 @@
         const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="mina-ai-verilerim.json";link.click();URL.revokeObjectURL(url);
         $("dataExportStatus").textContent=uiText("Mina'nın yerel verileri dışa aktarıldı.");
       }catch{$("dataExportStatus").textContent=uiText("Veriler dışa aktarılamadı.");}
+    });
+    $("exportServerMinaData").addEventListener("click",async()=>{
+      const confirmation=window.prompt(uiText('Sunucudaki MinaData kayıtlarını indirmek için EXPORT MY DATA yaz. Hassas alanlar maskelenir; sohbet geçmişi ve R2 dosya içerikleri bu dışa aktarmaya dahil değildir.'));
+      if(confirmation===null)return;
+      if(confirmation!=="EXPORT MY DATA"){$("dataExportStatus").textContent=uiText("Onay metni eşleşmedi; sunucu dışa aktarımı yapılmadı.");return;}
+      const button=$("exportServerMinaData");button.disabled=true;
+      $("dataExportStatus").textContent=uiText("Sunucu kayıtları güvenli biçimde hazırlanıyor…");
+      try{
+        const response=await fetch(API_BASE+"/api/admin/data/export",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmation})});
+        if(!response.ok){let message="Sunucu verileri dışa aktarılamadı.";try{message=(await response.json()).error||message;}catch{}throw new Error(message);}
+        const blob=await response.blob();
+        const url=URL.createObjectURL(blob),link=document.createElement("a");
+        link.href=url;link.download="mina-ai-sunucu-verileri.json";link.click();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
+        $("dataExportStatus").textContent=uiText("MinaData sunucu kayıtları denetim kaydıyla dışa aktarıldı.");
+      }catch(error){$("dataExportStatus").textContent=uiText(error.message||"Sunucu verileri dışa aktarılamadı.");}
+      finally{button.disabled=false;}
     });
     $("openClearChats").addEventListener("click",()=>{$("workspaceDialog").hidden=true;$("clearChatsBtn").click();});
     const notificationStatus=$("notificationPermissionStatus");
