@@ -48,7 +48,7 @@ test("Mina data lifecycle controls: roadmap 61–69", async (t) => {
     ] } });
     assert.equal(result.valid, true);
     assert.equal(result.data.tasks.length, 1);
-    assert.equal(result.data.tasks[0].api_token, undefined);
+    assert.equal(result.data.tasks[0].api_token, "[REDACTED]");
   });
 
   await t.test("66: deletion requires exact confirmation, matching owner and independent approval", () => {
