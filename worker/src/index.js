@@ -407,6 +407,91 @@ async function readSessionPayload(request, env) {
     return payload;
   } catch { return null; }
 }
+async function getGitHubConnection(db) {
+  return db.prepare("SELECT access_token_enc, refresh_token_enc, token_expires_at, refresh_expires_at, github_user, github_user_id, scopes, updated_at, refresh_lock_token, refresh_lock_until, version FROM mina_github_connection WHERE id = 1").first();
+}
+function validGitHubRepositoryCoordinates(owner, name) {
+  return typeof owner === "string" && /^[A-Za-z0-9-]{1,39}$/.test(owner)
+    && typeof name === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(name);
+}
+function validGitHubFilePath(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 500
+    && !/[\x00-\x1f\x7f]/.test(value) && !value.startsWith("/") && !value.includes("\\")
+    && !value.split("/").some(part => !part || part === "." || part === "..");
+}
+async function githubApiRequest(token, path, options = {}) {
+  return fetch("https://api.github.com" + path, {
+    ...options,
+    headers: {
+      "Accept": "application/vnd.github+json",
+      "Authorization": "Bearer " + token,
+      "X-GitHub-Api-Version": "2026-03-10",
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {})
+    }
+  });
+}
+async function getGitHubAccessToken(env, db) {
+  const row = await getGitHubConnection(db);
+  if (!row?.access_token_enc) return null;
+  if (!githubOAuthConfigured(env)) throw new Error("github_oauth_configuration_incomplete");
+  const now = Math.floor(Date.now() / 1000);
+  if (Number.isSafeInteger(Number(row.token_expires_at)) && Number(row.token_expires_at) > now + 60) {
+    return { token: await decryptGitHubSecret(row.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row };
+  }
+  if (!row.refresh_token_enc || Number(row.refresh_expires_at) <= now) return null;
+
+  const leaseToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)));
+  const lease = await acquireGitHubRefreshLease(db, { leaseToken, now });
+  if (!lease) {
+    const latest = await getGitHubConnection(db);
+    if (latest?.access_token_enc && Number(latest.token_expires_at) > now + 60) {
+      return { token: await decryptGitHubSecret(latest.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row: latest };
+    }
+    return null;
+  }
+
+  try {
+    const refreshToken = await decryptGitHubSecret(lease.refresh_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY);
+    const response = await fetch("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: env.GITHUB_CLIENT_ID,
+        client_secret: env.GITHUB_CLIENT_SECRET,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken
+      })
+    });
+    const data = await response.json().catch(() => ({}));
+    const accessExpiresIn = Number(data.expires_in);
+    const refreshExpiresIn = Number(data.refresh_token_expires_in);
+    if (!response.ok || typeof data.access_token !== "string" || !data.access_token || data.access_token.length > 4096
+      || typeof data.refresh_token !== "string" || !data.refresh_token || data.refresh_token.length > 4096
+      || !Number.isSafeInteger(accessExpiresIn) || accessExpiresIn < 60
+      || !Number.isSafeInteger(refreshExpiresIn) || refreshExpiresIn <= accessExpiresIn) {
+      await releaseGitHubRefreshLease(db, leaseToken);
+      return null;
+    }
+    const accessEnc = await encryptGitHubSecret(data.access_token, env.GITHUB_TOKEN_ENCRYPTION_KEY);
+    const refreshEnc = await encryptGitHubSecret(data.refresh_token, env.GITHUB_TOKEN_ENCRYPTION_KEY);
+    const saved = await commitGitHubRefresh(db, {
+      leaseToken, accessTokenEnc: accessEnc, refreshTokenEnc: refreshEnc,
+      tokenExpiresAt: now + accessExpiresIn,
+      refreshExpiresAt: now + refreshExpiresIn,
+      now
+    });
+    if (saved) return { token: data.access_token, row: { ...lease, ...saved } };
+    const latest = await getGitHubConnection(db);
+    if (latest?.access_token_enc && Number(latest.token_expires_at) > now + 60) {
+      return { token: await decryptGitHubSecret(latest.access_token_enc, env.GITHUB_TOKEN_ENCRYPTION_KEY), row: latest };
+    }
+    return null;
+  } catch (error) {
+    await releaseGitHubRefreshLease(db, leaseToken).catch(() => false);
+    throw error;
+  }
+}
 function githubFrontendRedirect(status) {
   const outcome = ["connected", "denied", "failed"].includes(status) ? status : "failed";
   const destination = new URL("https://teknomail2025.github.io/");
