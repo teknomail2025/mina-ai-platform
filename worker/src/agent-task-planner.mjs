@@ -57,6 +57,7 @@ export async function claimAgentTask({task,allTasks,approval,store,ownerId,lease
 export async function transitionAgentTask({task,nextStatus,allTasks,approval,store,ownerId,note="",now=Date.now()}) {
  if(!task||!STATUS.has(task.status)||!TRANSITIONS[task.status]?.has(nextStatus))return {updated:false,reason:"invalid_status_transition"};
  if(nextStatus==="in_progress")return {updated:false,reason:"claim_required"};
+ if(task.status==="in_progress"||nextStatus==="completed")return {updated:false,reason:"lease_lifecycle_operation_required"};
  if(typeof store?.transition!=="function")return {updated:false,reason:"task_store_unavailable"};
  if(typeof ownerId!=="string"||!ownerId.trim()||!Number.isInteger(task.version)||task.version<1)return {updated:false,reason:"invalid_owner_or_task_version"};
  const updated={...task,status:nextStatus,updatedAt:now,lastNote:cleanText(note,500),version:task.version+1};
