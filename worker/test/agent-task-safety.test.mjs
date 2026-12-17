@@ -238,3 +238,28 @@ test("57: lease claim fails closed when atomic D1 batch is unavailable", async (
   assert.equal(result.claimed, false);
   assert.equal(result.reason, "atomic_batch_required");
 });
+
+
+test("57: an in-progress task cannot be completed or released through the generic transition API", async () => {
+  let called = false;
+  const store = { async transition() { called = true; return { updated: true, version: 3 }; } };
+  const task = { id: "task-planner-running", status: "in_progress", version: 2, requiresApproval: false };
+  const completed = await transitionAgentTask({ task, nextStatus: "completed", store, ownerId: "admin-001" });
+  const released = await transitionAgentTask({ task, nextStatus: "planned", store, ownerId: "admin-001" });
+  assert.equal(completed.reason, "lease_lifecycle_operation_required");
+  assert.equal(released.reason, "lease_lifecycle_operation_required");
+  assert.equal(called, false);
+});
+
+test("57: repository blocks completion and release without lease lifecycle methods", async () => {
+  const db = {
+    prepare() { return { bind() { return { async run() { return { meta: { changes: 1 } }; } }; } }; },
+    async batch() { throw new Error("must not reach D1 batch"); }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const completed = await repo.transition({ taskId: "task-store-running", ownerId: "admin-001", expectedVersion: 2, fromStatus: "in_progress", toStatus: "completed", now: 100 });
+  const released = await repo.transition({ taskId: "task-store-running", ownerId: "admin-001", expectedVersion: 2, fromStatus: "in_progress", toStatus: "planned", now: 100 });
+  assert.equal(completed.reason, "lease_lifecycle_operation_required");
+  assert.equal(released.reason, "lease_lifecycle_operation_required");
+});
