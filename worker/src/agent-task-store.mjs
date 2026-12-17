@@ -6,7 +6,7 @@ const REPOSITORY_TRANSITIONS = {
   planned: new Set(["blocked", "cancelled"]),
   blocked: new Set(["planned", "cancelled"])
 };
-function safeOwner(ownerId) { return typeof ownerId === "string" && ownerId.trim() === ownerId && ownerId.length >= 1 && ownerId.length <= 128 && !/[\\u0000-\\u001f\\u007f]/.test(ownerId); }
+function safeOwner(ownerId) { return typeof ownerId === "string" && ownerId.trim() === ownerId && ownerId.length >= 1 && ownerId.length <= 128 && !Array.from(ownerId).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127); }
 function parseJson(value, fallback) { try { const parsed = JSON.parse(value); return parsed ?? fallback; } catch { return fallback; } }
 function parseArray(value) { const parsed = parseJson(value, []); return Array.isArray(parsed) ? parsed : []; }
 function parseCheckpoint(value) { const parsed = parseJson(value, null); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null; }
