@@ -221,7 +221,7 @@ test("57: claim and completion audit events are conditional and atomic with leas
 });
 
 test("57: lease claim fails closed when atomic D1 batch is unavailable", async () => {
-  const db = { prepare() { return { bind() { return { async run() { return { meta: { changes: 1 }; } }; } }; } };
+  const db = { prepare() { return { bind() { return { async run() { return { meta: { changes: 1 } } }; } }; } };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
   const result = await repo.claim({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", now: 100 });
