@@ -32,20 +32,30 @@ export function evaluateAgentTaskStart(task, allTasks, approval = null) {
  if (task.requiresApproval !== false && (!approval || approval.approved !== true || approval.taskId !== task.id || approval.used === true)) return { allowed:false, reason:"approval_required" };
  return { allowed:true };
 }
-export async function createAgentTask({input,store,now=Date.now()}) {
+export async function createAgentTask({input,store,ownerId,idempotencyKey,requestFingerprint,now=Date.now()}) {
  const v=validateAgentTask(input,now);
  if(!v.valid)return {created:false,reason:v.reason};
- if(typeof store?.create!=="function"||typeof store?.recordEvent!=="function")return {created:false,reason:"task_store_unavailable"};
+ if(typeof store?.create!=="function")return {created:false,reason:"task_store_unavailable"};
  if(typeof input.id!=="string"||!SAFE_ID.test(input.id))return {created:false,reason:"invalid_task_id"};
- const task={...v.task,id:input.id,createdAt:now,updatedAt:now};
- try { const r=await store.create(task); if(r?.created!==true)return {created:false,reason:"task_already_exists"}; await store.recordEvent({taskId:task.id,event:"created",status:"proposed",at:now}); return {created:true,task}; } catch { return {created:false,reason:"task_store_error"}; }
+ if(typeof ownerId!=="string"||!ownerId.trim())return {created:false,reason:"invalid_owner"};
+ const task={...v.task,id:input.id,createdAt:now,updatedAt:now,version:1};
+ try {
+  const r=await store.create({task,ownerId,idempotencyKey,requestFingerprint,now});
+  if(r?.created!==true)return {created:false,reason:r?.reason|| (r?.duplicate?"duplicate_task":"task_already_exists"),taskId:r?.taskId};
+  return {created:true,task};
+ } catch { return {created:false,reason:"task_store_error"}; }
 }
-export async function transitionAgentTask({task,nextStatus,allTasks,approval,store,note="",now=Date.now()}) {
+export async function transitionAgentTask({task,nextStatus,allTasks,approval,store,ownerId,note="",now=Date.now()}) {
  if(!task||!STATUS.has(task.status)||!TRANSITIONS[task.status]?.has(nextStatus))return {updated:false,reason:"invalid_status_transition"};
  if(nextStatus==="in_progress"){const g=evaluateAgentTaskStart(task,allTasks,approval);if(!g.allowed)return {updated:false,reason:g.reason,dependencies:g.dependencies};}
- if(typeof store?.update!=="function"||typeof store?.recordEvent!=="function")return {updated:false,reason:"task_store_unavailable"};
- const updated={...task,status:nextStatus,updatedAt:now,lastNote:cleanText(note,500)};
- try {const r=await store.update(updated,task.updatedAt);if(r?.updated!==true)return {updated:false,reason:"concurrent_update"};await store.recordEvent({taskId:task.id,event:"status_changed",from:task.status,to:nextStatus,note:updated.lastNote,at:now});return {updated:true,task:updated};}catch{return {updated:false,reason:"task_store_error"};}
+ if(typeof store?.transition!=="function")return {updated:false,reason:"task_store_unavailable"};
+ if(typeof ownerId!=="string"||!ownerId.trim()||!Number.isInteger(task.version)||task.version<1)return {updated:false,reason:"invalid_owner_or_task_version"};
+ const updated={...task,status:nextStatus,updatedAt:now,lastNote:cleanText(note,500),version:task.version+1};
+ try {
+  const r=await store.transition({taskId:task.id,ownerId,expectedVersion:task.version,fromStatus:task.status,toStatus:nextStatus,note:updated.lastNote,now});
+  if(r?.updated!==true)return {updated:false,reason:r?.reason==="concurrent_update"?"concurrent_update":(r?.reason||"task_store_error")};
+  return {updated:true,task:{...updated,version:r.version??updated.version}};
+ } catch { return {updated:false,reason:"task_store_error"}; }
 }
 export function summarizeAgentTasks(tasks,now=Date.now()) {
  const list=Array.isArray(tasks)?tasks:[];
