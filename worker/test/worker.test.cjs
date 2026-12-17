@@ -33,6 +33,9 @@ const githubOAuthForTests = new Function(githubOAuthSourceForTests + "\nreturn {
 
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
+  .replace('import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";', "")
+  .replace('import { verifyTotp } from "./admin-mfa.mjs";', "")
+  .replace('import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
@@ -42,7 +45,16 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { createCorrelationContext, classifyProviderFailure } from "./performance-observability.mjs";', "")
   .replace('import { createGitHubOAuthAttempt, buildGitHubAuthorizationUrl, sha256Base64Url, consumeGitHubOAuthState, encryptGitHubSecret, decryptGitHubSecret, isSafeGitHubRedirectUri, acquireGitHubRefreshLease, commitGitHubRefresh, releaseGitHubRefreshLease } from "./github-oauth-security.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
-  .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
+  .replace("export default {", [
+    'const isAllowedRequestOrigin = (origin, env) => !origin || String(env.ALLOWED_ORIGINS || "").split(",").map(v => v.trim()).includes(origin) && (!(origin === "http://localhost:8000" || origin === "http://127.0.0.1:8000") || (env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview") && env.ALLOW_LOCAL_ORIGINS === "true");',
+    'const isJsonContentType = value => { const type = typeof value === "string" ? value.split(";", 1)[0].trim().toLowerCase() : ""; return type === "application/json" || /^application\\/[a-z0-9!#  .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")^_.+-]+\\+json$/.test(type); };',
+    'const isAdminSessionPrincipal = (payload, admin) => !!payload && payload.sub === admin && (payload.role === undefined || payload.role === "admin");',
+    'const isTextFilePayload = bytes => bytes instanceof Uint8Array && bytes.length > 0 && !bytes.some(byte => byte === 0 || byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) && (() => { try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; } })();',
+    'const apiSecurityHeaders = () => ({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });',
+    'const verifyTotp = async (secret, code, options = {}) => ({ valid: code === "123456", matchedStep: Number(options.lastAcceptedStep ?? -1) + 1 });',
+    'const recordAdminSecurityEvent = async (db) => { if (db.failSecurityEvent) throw new Error("audit unavailable"); return { id: "test-event", severity: "info" }; };',
+    'const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {'
+  ].join("\\n"))
   .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
 const MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyForTests)};
 const MINA_TASK_SAFETY_POLICY = ${JSON.stringify(taskSafetyPolicyForTests)};
@@ -2566,7 +2578,7 @@ test("Mina discipline appeals can be reviewed and an approved appeal clears chat
   const pending = await call(worker, "/api/admin/discipline", { token: login.data.token });
   assert.equal(pending.status, 200);
   assert.equal(pending.data.state.appeal_text, "İtiraz ediyorum; bağlam yanlış değerlendirildi.");
-  const review = await call(worker, "/api/admin/discipline/review", { token: login.data.token, body: { action: "approve", note: "İtiraz kabul edildi." } });
+  const review = await call(worker, "/api/admin/discipline/review", { token: login.data.token, body: { action: "approve", note: "İtiraz kabul edildi." }, headers: { "X-Mina-TOTP": "123456" }, env: { ADMIN_TOTP_SECRET: "JBSWY3DPEHPK3PXP" } });
   assert.equal(review.status, 200);
   assert.equal(review.data.restrictionCleared, true);
   assert.equal(disciplineStore.row.restricted_until, null);
