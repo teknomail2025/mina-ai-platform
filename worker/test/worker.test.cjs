@@ -13,15 +13,15 @@ const taskSafetySourceForTests = fs.readFileSync(path.join(workerDir, "src/agent
 const taskSafetyPolicyForTests = new Function(taskSafetySourceForTests + "\nreturn MINA_TASK_SAFETY_POLICY;")();
 const taskSafetyHelpersForTests = new Function(taskSafetySourceForTests + "\nreturn { validateAgentTaskIdempotency, validateAgentTaskApproval, evaluateAgentTaskRetry };")();
 const agentTaskStoreSourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-store.mjs"), "utf8")
-  .replace(/^import .*;\\s*/m, "")
+  .replace(/^import .*;\s*/m, "")
   .replace(/^export function /gm, "function ");
 const createAgentTaskRepositoryForTests = new Function(
   "validateAgentTaskIdempotency", "validateAgentTaskApproval", "evaluateAgentTaskRetry",
-  agentTaskStoreSourceForTests + "\\nreturn createAgentTaskRepository;"
+  agentTaskStoreSourceForTests + "\nreturn createAgentTaskRepository;"
 )(taskSafetyHelpersForTests.validateAgentTaskIdempotency, taskSafetyHelpersForTests.validateAgentTaskApproval, taskSafetyHelpersForTests.evaluateAgentTaskRetry);
 const agentTaskPlannerSourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-planner.mjs"), "utf8")
   .replace(/^export (async )?function /gm, "$1function ");
-const agentTaskPlannerForTests = new Function(agentTaskPlannerSourceForTests + "\\nreturn { createAgentTask, transitionAgentTask };")();
+const agentTaskPlannerForTests = new Function(agentTaskPlannerSourceForTests + "\nreturn { createAgentTask, transitionAgentTask };")();
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
