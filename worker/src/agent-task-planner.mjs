@@ -45,9 +45,18 @@ export async function createAgentTask({input,store,ownerId,idempotencyKey,reques
   return {created:true,task};
  } catch { return {created:false,reason:"task_store_error"}; }
 }
+export async function claimAgentTask({task,allTasks,approval,store,ownerId,leaseToken,leaseMs=60000,now=Date.now()}) {
+ if(!task||task.status!=="planned")return {claimed:false,reason:"invalid_task_state"};
+ const gate=evaluateAgentTaskStart(task,allTasks,approval);
+ if(!gate.allowed)return {claimed:false,reason:gate.reason,dependencies:gate.dependencies};
+ if(typeof store?.claim!=="function")return {claimed:false,reason:"task_store_unavailable"};
+ if(typeof ownerId!=="string"||!ownerId.trim())return {claimed:false,reason:"invalid_owner"};
+ try { return await store.claim({taskId:task.id,ownerId,leaseToken,leaseMs,now}); }
+ catch { return {claimed:false,reason:"task_store_error"}; }
+}
 export async function transitionAgentTask({task,nextStatus,allTasks,approval,store,ownerId,note="",now=Date.now()}) {
  if(!task||!STATUS.has(task.status)||!TRANSITIONS[task.status]?.has(nextStatus))return {updated:false,reason:"invalid_status_transition"};
- if(nextStatus==="in_progress"){const g=evaluateAgentTaskStart(task,allTasks,approval);if(!g.allowed)return {updated:false,reason:g.reason,dependencies:g.dependencies};}
+ if(nextStatus==="in_progress")return {updated:false,reason:"claim_required"};
  if(typeof store?.transition!=="function")return {updated:false,reason:"task_store_unavailable"};
  if(typeof ownerId!=="string"||!ownerId.trim()||!Number.isInteger(task.version)||task.version<1)return {updated:false,reason:"invalid_owner_or_task_version"};
  const updated={...task,status:nextStatus,updatedAt:now,lastNote:cleanText(note,500),version:task.version+1};
