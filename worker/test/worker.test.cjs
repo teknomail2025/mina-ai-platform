@@ -11,6 +11,17 @@ const prioritySourceForTests = fs.readFileSync(path.join(workerDir, "src/instruc
 const priorityPolicyForTests = new Function(prioritySourceForTests + "\nreturn MINA_INSTRUCTION_PRIORITY_POLICY;")();
 const taskSafetySourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-safety.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
 const taskSafetyPolicyForTests = new Function(taskSafetySourceForTests + "\nreturn MINA_TASK_SAFETY_POLICY;")();
+const taskSafetyHelpersForTests = new Function(taskSafetySourceForTests + "\nreturn { validateAgentTaskIdempotency, validateAgentTaskApproval, evaluateAgentTaskRetry };")();
+const agentTaskStoreSourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-store.mjs"), "utf8")
+  .replace(/^import .*;\\s*/m, "")
+  .replace(/^export function /gm, "function ");
+const createAgentTaskRepositoryForTests = new Function(
+  "validateAgentTaskIdempotency", "validateAgentTaskApproval", "evaluateAgentTaskRetry",
+  agentTaskStoreSourceForTests + "\\nreturn createAgentTaskRepository;"
+)(taskSafetyHelpersForTests.validateAgentTaskIdempotency, taskSafetyHelpersForTests.validateAgentTaskApproval, taskSafetyHelpersForTests.evaluateAgentTaskRetry);
+const agentTaskPlannerSourceForTests = fs.readFileSync(path.join(workerDir, "src/agent-task-planner.mjs"), "utf8")
+  .replace(/^export (async )?function /gm, "$1function ");
+const agentTaskPlannerForTests = new Function(agentTaskPlannerSourceForTests + "\\nreturn { createAgentTask, transitionAgentTask };")();
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace('import minaTraining from "./training.json";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
@@ -330,7 +341,7 @@ function createWorker(fetchOverride) {
       return [];
     }
   };
-  const worker = new Function("minaTraining", "fetch", workerSource)(training, mockFetch);
+  const worker = new Function("minaTraining", "fetch", "createAgentTaskRepository", "createAgentTask", "transitionAgentTask", workerSource)(training, mockFetch, createAgentTaskRepositoryForTests, agentTaskPlannerForTests.createAgentTask, agentTaskPlannerForTests.transitionAgentTask);
   const originalFetch = worker.fetch.bind(worker);
   worker.fetch = (request, bindings = {}) => {
     return originalFetch(request, { MINA_DB: mockDb, MINA_FILES: mockR2, ...bindings });
@@ -342,6 +353,7 @@ async function call(worker, endpoint, options = {}) {
   const headers = new Headers({ Origin: "https://teknomail2025.github.io" });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.token) headers.set("Authorization", "Bearer " + options.token);
+  if (options.headers) for (const [name, value] of Object.entries(options.headers)) headers.set(name, value);
   const request = new Request("https://mina-test.workers.dev" + endpoint, {
     method: options.method || (options.body === undefined ? "GET" : "POST"),
     headers,
