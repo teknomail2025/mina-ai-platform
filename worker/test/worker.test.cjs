@@ -3812,7 +3812,7 @@ test("independent approver console is isolated, session-only, accessible and avo
   const revokeCall = logoutHandler.indexOf('"/api/auth/logout"');
   const clearToken = logoutHandler.indexOf('setToken("")');
   assert.ok(revokeCall >= 0 && clearToken > revokeCall, "server revocation must be attempted before local token removal");
-  assert.match(logoutHandler, /cache:\\s*"no-store"/);
+  assert.match(logoutHandler, /cache:\s*"no-store"/);
   assert.match(styles, /@media\(max-width:680px\)/);
   assert.match(serviceWorker, /\.\/approver\.html/);
   assert.match(serviceWorker, /\.\/approver\.js/);
