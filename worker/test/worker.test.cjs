@@ -4058,12 +4058,18 @@ test("approval repository rejects malformed stored fingerprints before any appro
   assert.equal(batchCalls, 0);
 });
 
-test("approval transaction audit guard is constrained to an exact matching audit event", () => {
+test("approval transaction guards roll back when any conditional write misses", () => {
   const source = fs.readFileSync(path.resolve(workerDir, "src/agent-task-store.mjs"), "utf8");
+  const migration = fs.readFileSync(path.resolve(workerDir, "migrations/0018_agent_task_approvals.sql"), "utf8");
   assert.match(source, /event = 'independent_approval_consumed'/);
-  assert.match(source, /details_json = \?/);
+  assert.match(source, /details_json = \\?/);
   assert.match(source, /ELSE 'audit_missing' END/);
-  assert.match(source, /db\.batch\(\[mfa, ledger, update, audit, auditGuard\]\)/);
+  assert.match(source, /ELSE -2 END/);
+  assert.match(source, /db\\.batch\\(\\[mfa, ledger, update, audit, auditGuard, transactionGuard\\]\\)/);
+  assert.match(migration, /last_accepted_step INTEGER NOT NULL DEFAULT -1 CHECK \\(last_accepted_step >= -1\\)/);
+  assert.match(source, /approval\\.expires_at > \\?/);
+  assert.match(source, /task\\.version = \\?/);
+  assert.match(source, /event\\.details_json = \\?/);
 });
 
 
