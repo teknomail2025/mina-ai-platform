@@ -530,6 +530,20 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
   const approverPayload = JSON.parse(Buffer.from(approverLogin.data.token.split(".")[0], "base64url").toString("utf8"));
   sessions.set(approverPayload.jti, approverPayload.exp);
 
+  const reviewList = await call(worker, "/api/approver/tasks", { token: approverLogin.data.token, env: { MINA_DB: agentDb, ...approverEnv } });
+  assert.equal(reviewList.status, 200);
+  assert.equal(reviewList.data.tasks.length, 1);
+  assert.equal(reviewList.data.tasks[0].title, "Entegrasyon testi");
+  assert.equal(reviewList.data.tasks[0].status, "planned");
+  assert.equal("ownerId" in reviewList.data.tasks[0], false);
+  assert.equal("requestFingerprint" in reviewList.data.tasks[0], false);
+  assert.equal("approvalId" in reviewList.data.tasks[0], false);
+  const reviewDetail = await call(worker, "/api/approver/tasks/" + taskId, { token: approverLogin.data.token, env: { MINA_DB: agentDb, ...approverEnv } });
+  assert.equal(reviewDetail.status, 200);
+  assert.equal(reviewDetail.data.task.description, "D1 görev akışını doğrula");
+  const adminCannotReview = await call(worker, "/api/approver/tasks", { token, env: { MINA_DB: agentDb, ...approverEnv } });
+  assert.equal(adminCannotReview.status, 401);
+
   const missingTotp = await call(worker, "/api/approver/tasks/" + taskId + "/approve", { token: approverLogin.data.token, body: { expectedVersion: 2, actionScope: "execute" }, env: { MINA_DB: agentDb, ...approverEnv } });
   assert.equal(missingTotp.status, 403);
   const approved = await call(worker, "/api/approver/tasks/" + taskId + "/approve", { token: approverLogin.data.token, body: { expectedVersion: 2, actionScope: "execute" }, headers: { "X-Mina-TOTP": "123456" }, env: { MINA_DB: agentDb, ...approverEnv } });

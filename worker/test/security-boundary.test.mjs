@@ -82,6 +82,20 @@ test("admin routes require admin sessions while approver routes use an isolated 
   assert.match(workerSource, /isAdminSessionPrincipal/);
 });
 
+test("approver task review reads are role-scoped and redact internal task identifiers", () => {
+  const fetchStart = workerSource.indexOf("async fetch(request,env)");
+  const listRoute = workerSource.indexOf('if(url.pathname==="/api/approver/tasks"&&request.method==="GET")', fetchStart);
+  const detailRoute = workerSource.indexOf("approverTaskReviewMatch", fetchStart);
+  const adminGate = workerSource.indexOf("if(!(await verifySession(request,env)))", fetchStart);
+  assert.ok(listRoute > fetchStart && detailRoute > listRoute && adminGate > detailRoute);
+  const routes = workerSource.slice(listRoute, adminGate);
+  assert.match(routes, /verifyTaskApproverSession/);
+  assert.match(routes, /repository\.list\(env\.ADMIN_USERNAME/);
+  assert.match(routes, /repository\.get\(approverTaskReviewMatch\[1\],env\.ADMIN_USERNAME\)/);
+  assert.match(routes, /publicAgentTask/);
+  assert.match(workerSource, /approvalId, \.\.\.safe/);
+});
+
 test("task approval is isolated to the approver role and requires its own replay-protected TOTP", () => {
   const fetchStart = workerSource.indexOf("async fetch(request,env)");
   const approvalRoute = workerSource.indexOf("approverTaskApprovalMatch", fetchStart);
