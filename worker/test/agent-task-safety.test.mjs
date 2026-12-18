@@ -469,3 +469,29 @@ test("58 and 60: lease recovery and retry always restore the fresh approval requ
   await repo.recordFailure({ taskId: "task-approval-atomic-03", ownerId: "admin-owner", leaseToken: "lease-token-000001", failureCode: "provider_429", expectedVersion: 4, now: 6000 });
   assert.match(statements[0].sql, /requires_approval = 1/);
 });
+
+
+test("55: approver review queue returns only owner-scoped tasks still requiring approval", async () => {
+  let query = "", boundValues = [];
+  const row = {
+    id: "task-review-queue-01", owner_id: "admin-owner", title: "Review this",
+    description: "Inspect the exact proposed work.", priority: "high", status: "planned",
+    due_at: null, dependencies_json: "[]", tags_json: '["review"]', requires_approval: 1,
+    idempotency_key: "private-idempotency", request_fingerprint: "a".repeat(64),
+    checkpoint_json: null, lease_token: null, lease_until: null, attempt_count: 0,
+    retry_count: 0, next_attempt_at: null, max_retries: 3, approved_at: null, approved_by: null,
+    last_error: null, version: 2, created_at: 100, updated_at: 200
+  };
+  const db = {
+    prepare(sql) { query = sql; return { bind(...values) { boundValues = values; return { async all() { return { results: [row] }; } }; } }; }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const tasks = await createAgentTaskRepository(db).listPendingApprovals("admin-owner", { limit: 500 });
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].requiresApproval, true);
+  assert.equal(tasks[0].requestFingerprint, row.request_fingerprint);
+  assert.match(query, /owner_id = \?/);
+  assert.match(query, /requires_approval = 1/);
+  assert.match(query, /status IN \('proposed','planned','blocked'\)/);
+  assert.deepEqual(boundValues, ["admin-owner", 100]);
+});
