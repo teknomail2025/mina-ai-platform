@@ -1,7 +1,7 @@
 import minaTraining from "./training.json";
 import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";
 import { verifyTotp } from "./admin-mfa.mjs";
-import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";
+import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTaskApproverSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
 import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";
 import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";
@@ -403,7 +403,9 @@ async function readSessionPayload(request, env) {
     const valid = await crypto.subtle.verify("HMAC", key, base64UrlDecode(parts[1]), new TextEncoder().encode(parts[0]));
     if (!valid) return null;
     const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
-    if (payload.sub !== env.ADMIN_USERNAME || typeof payload.remembered !== "boolean" || !/^[0-9a-f-]{36}$/i.test(payload.jti || "") || !Number.isFinite(payload.exp) || payload.exp <= Math.floor(Date.now()/1000)) return null;
+    const adminPrincipal = payload.sub === env.ADMIN_USERNAME && (payload.role === undefined || payload.role === "admin");
+    const approverPrincipal = isTaskApproverSessionPrincipal(payload, env.TASK_APPROVER_USERNAME, env.ADMIN_USERNAME);
+    if ((!adminPrincipal && !approverPrincipal) || typeof payload.remembered !== "boolean" || !/^[0-9a-f-]{36}$/i.test(payload.jti || "") || !Number.isFinite(payload.exp) || payload.exp <= Math.floor(Date.now()/1000)) return null;
     return payload;
   } catch { return null; }
 }
@@ -556,6 +558,15 @@ async function verifySession(request, env) {
     if (!env.MINA_DB) return false;
     const payload = await readSessionPayload(request, env);
     if (!payload || !isAdminSessionPrincipal(payload, env.ADMIN_USERNAME)) return false;
+    const session = await env.MINA_DB.prepare("SELECT jti FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL AND expires_at > ?").bind(payload.jti, Math.floor(Date.now()/1000)).first();
+    return !!session;
+  } catch { return false; }
+}
+async function verifyTaskApproverSession(request, env) {
+  try {
+    if (!env.MINA_DB || !env.TASK_APPROVER_USERNAME || env.TASK_APPROVER_USERNAME === env.ADMIN_USERNAME) return false;
+    const payload = await readSessionPayload(request, env);
+    if (!isTaskApproverSessionPrincipal(payload, env.TASK_APPROVER_USERNAME, env.ADMIN_USERNAME)) return false;
     const session = await env.MINA_DB.prepare("SELECT jti FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL AND expires_at > ?").bind(payload.jti, Math.floor(Date.now()/1000)).first();
     return !!session;
   } catch { return false; }
@@ -893,6 +904,35 @@ export default {
   console.log(JSON.stringify(correlation.event("request_started", { method: request.method, path: url.pathname })));
   try {
 
+  if(url.pathname==="/api/approver/login"&&request.method==="POST"){
+    if(!env.TASK_APPROVER_USERNAME||!env.TASK_APPROVER_PASSWORD||env.TASK_APPROVER_PASSWORD.length<12||env.TASK_APPROVER_USERNAME===env.ADMIN_USERNAME||!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return json({error:"Bağımsız görev onaylayıcı kimliği güvenli biçimde yapılandırılmadı."},503,cors);
+    const parsedLogin=await readJsonLimited(request,8192);
+    if(parsedLogin.tooLarge)return json({error:"Giriş isteği çok büyük."},413,cors);
+    if(parsedLogin.invalid)return json({error:"Geçersiz giriş isteği."},400,cors);
+    if(!env.MINA_DB)return json({error:"Giriş güvenliği veritabanı yapılandırılmamış."},503,cors);
+    const clientIp=request.headers.get("CF-Connecting-IP")||"unknown";
+    let loginLimit;
+    try{loginLimit=await checkLoginRateLimit(env.MINA_DB,clientIp);}catch{return json({error:"Giriş güvenliği şu anda kullanılamıyor."},503,cors);}
+    if(loginLimit.blocked){if(!(await recordLoginSecurityEvent(env,request,"login_rate_limited","task_approver_rate_limited",loginLimit.attempts||null)))return json({error:"Güvenlik olayı kaydedilemedi; giriş isteği reddedildi."},503,cors);return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"});}
+    const credentials=parsedLogin.value;
+    if(!credentials||typeof credentials!=="object"||Array.isArray(credentials))return json({error:"Geçersiz giriş bilgileri."},400,cors);
+    const username=typeof credentials.username==="string"?credentials.username.trim():"";
+    const password=typeof credentials.password==="string"?credentials.password:"";
+    if(username.length>64||password.length>256||!safeEqual(username,env.TASK_APPROVER_USERNAME)||!safeEqual(password,env.TASK_APPROVER_PASSWORD)){
+      if(!(await recordLoginSecurityEvent(env,request,"login_failed","task_approver_invalid_credentials")))return json({error:"Güvenlik olayı kaydedilemedi; giriş reddedildi."},503,cors);
+      return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors);
+    }
+    try{await clearLoginAttempts(env.MINA_DB,clientIp);}catch{return json({error:"Giriş güvenliği kaydı tamamlanamadı."},503,cors);}
+    const now=Math.floor(Date.now()/1000),expiresIn=AUTH_TOKEN_TTL_SECONDS,jti=crypto.randomUUID(),expiresAt=now+expiresIn;
+    try{await env.MINA_DB.prepare("INSERT INTO mina_admin_sessions (jti, expires_at, revoked_at, created_at) VALUES (?, ?, NULL, ?)").bind(jti,expiresAt,now).run();}
+    catch{return json({error:"Güvenli onaylayıcı oturumu oluşturulamadı."},503,cors);}
+    if(!(await recordLoginSecurityEvent(env,request,"login_succeeded","task_approver_authenticated"))){
+      await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE jti = ?").bind(jti).run();
+      return json({error:"Güvenlik olayı kaydedilemedi; oturum açılmadı."},503,cors);
+    }
+    const token=await signSession({sub:env.TASK_APPROVER_USERNAME,role:"task_approver",iat:now,exp:expiresAt,remembered:false,jti},env.SESSION_SECRET);
+    return json({token,expires_in:expiresIn,remembered:false,user:{username:env.TASK_APPROVER_USERNAME,role:"task_approver"}},200,{...cors,"Cache-Control":"no-store"});
+  }
   if(url.pathname==="/api/auth/login"&&request.method==="POST"){
     if(!env.ADMIN_USERNAME||!env.ADMIN_PASSWORD||env.ADMIN_PASSWORD.length<12||!env.SESSION_SECRET||env.SESSION_SECRET.length<32) return json({error:"Yönetici girişi henüz güvenli biçimde yapılandırılmadı. Cloudflare Secrets ayarları bekleniyor."},503,cors);
     const parsedLogin=await readJsonLimited(request,8192);
@@ -921,6 +961,10 @@ export default {
     if(!(await recordLoginSecurityEvent(env,request,"login_succeeded","authenticated"))) { await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE jti = ?").bind(jti).run(); return json({error:"Güvenlik olayı kaydedilemedi; oturum açılmadı."},503,cors); }
     const token=await signSession({sub:env.ADMIN_USERNAME,role:"admin",iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
     return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME,role:"admin"}},200,{...cors,"Cache-Control":"no-store"});
+  }
+  if(url.pathname==="/api/approver/me"&&request.method==="GET"){
+    if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
+    return json({authenticated:true,user:{username:env.TASK_APPROVER_USERNAME,role:"task_approver"}},200,{...cors,"Cache-Control":"no-store"});
   }
   if(url.pathname==="/api/auth/logout"&&request.method==="POST"){
     if(!env.MINA_DB)return json({error:"Oturum güvenliği veritabanı yapılandırılmamış."},503,cors);
