@@ -1,10 +1,10 @@
-const CACHE_NAME = "mina-shell-v8";
+const CACHE_NAME = "mina-shell-v9";
 const SHELL_FILES = [
   "./",
   "./index.html",
   "./approver.html",
-  "./approver.css?v=20261218-1",
-  "./approver.js?v=20261218-1",
+  "./approver.css?v=20261218-2",
+  "./approver.js?v=20261218-2",
   "./styles.css?v=mina-20261218-3",
   "./assets/mina-avatar.webp",
   "./app.js",
