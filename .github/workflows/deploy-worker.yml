@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   deploy:
+    environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -27,9 +28,9 @@ jobs:
         run: |
           node --check worker/src/index.js
           node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)
-          npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.production.toml
-          npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.toml
-          npx --yes wrangler@4 deploy --dry-run --config wrangler.toml
+          npx --yes wrangler@4.175.0 deploy --dry-run --config worker/wrangler.production.toml
+          npx --yes wrangler@4.175.0 deploy --dry-run --config worker/wrangler.toml
+          npx --yes wrangler@4.175.0 deploy --dry-run --config wrangler.toml
       - name: Deploy Worker to Cloudflare
         uses: cloudflare/wrangler-action@v3
         with:
@@ -37,4 +38,4 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
           command: deploy --config wrangler.production.toml
-          wranglerVersion: "4"
+          wranglerVersion: "4.175.0"
