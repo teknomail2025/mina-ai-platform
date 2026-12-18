@@ -339,7 +339,7 @@ test("57: repository independently allowlists lifecycle transitions", async () =
   assert.equal(result.reason, "invalid_status_transition");
 });
 
-test("57: task approval fails closed until a distinct approver identity and one-time ledger exist", async () => {
+test("55: task approval rejects self-approval before touching D1", async () => {
   let prepared = 0, batches = 0;
   const db = {
     prepare() { prepared++; return { bind() { return {}; } }; },
@@ -348,14 +348,14 @@ test("57: task approval fails closed until a distinct approver identity and one-
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
   const result = await repo.approve({
-    taskId: task.id, ownerId: "admin-001", task: { ...task, version: 7 },
-    approval: validApproval, expectedVersion: 7, now: 1000
+    taskId: "task-self-approval-01", ownerId: "admin-001", approverId: "admin-001",
+    expectedVersion: 7, approvalId: "123e4567-e89b-42d3-a456-426614174002",
+    totpStep: 100, now: 1000, expiresAt: 2000
   });
-  assert.deepEqual(result, { approved: false, reason: "independent_approver_identity_unavailable" });
-  assert.equal(prepared, 0, "unverified approval must not reach D1");
-  assert.equal(batches, 0, "unverified approval must not mutate task state");
+  assert.deepEqual(result, { approved: false, reason: "invalid_approval_request" });
+  assert.equal(prepared, 0, "self-approval must not reach D1");
+  assert.equal(batches, 0, "self-approval must not mutate task state");
 });
-
 
 test("57: malformed persisted dependency, tag and checkpoint JSON fail closed", async () => {
   const row = {
