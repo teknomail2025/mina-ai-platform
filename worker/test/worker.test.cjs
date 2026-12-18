@@ -3622,3 +3622,26 @@ test("admin data export requires authentication and exact confirmation, then wri
   assert.equal(lifecycleAudit.size, 1);
   assert.equal([...lifecycleAudit.values()][0].status, "completed");
 });
+
+
+test("independent approver console is isolated, session-only, accessible and avoids unsafe HTML injection", () => {
+  const root = path.resolve(workerDir, "..");
+  const html = fs.readFileSync(path.join(root, "approver.html"), "utf8");
+  const script = fs.readFileSync(path.join(root, "approver.js"), "utf8");
+  const styles = fs.readFileSync(path.join(root, "approver.css"), "utf8");
+  const serviceWorker = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+  const mainPage = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.match(html, /name="robots" content="noindex,nofollow"/);
+  assert.match(html, /approverLoginForm/);
+  assert.match(html, /approverConsole/);
+  assert.doesNotMatch(html, /auth\.js/);
+  assert.match(script, /sessionStorage/);
+  assert.doesNotMatch(script, /localStorage|innerHTML/);
+  assert.match(script, /X-Mina-TOTP/);
+  assert.match(script, /\/api\/approver\/agent\/tasks/);
+  assert.match(script, /textContent/);
+  assert.match(styles, /@media\(max-width:680px\)/);
+  assert.match(serviceWorker, /\.\/approver\.html/);
+  assert.match(serviceWorker, /\.\/approver\.js/);
+  assert.match(mainPage, /\.\/approver\.html/);
+});
