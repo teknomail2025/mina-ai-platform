@@ -180,6 +180,7 @@ export function createAgentTaskRepository(db) {
 
     async claim({ taskId, ownerId, leaseToken, leaseMs = 60000, now = Date.now() }) {
       if (!safeOwner(ownerId) || typeof taskId !== "string" || typeof leaseToken !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(leaseToken) || !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000) return { claimed: false, reason: "invalid_claim" };
+      if (typeof db.batch !== "function") return { claimed: false, reason: "atomic_batch_required" };
       // An approval is only valid for its short claim window. If the exact
       // task-version ledger is expired or no longer matches the task, return the
       // task to the independent-approval queue instead of leaving it permanently
