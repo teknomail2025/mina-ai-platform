@@ -192,7 +192,7 @@ export function createAgentTaskRepository(db) {
       try {
         const reset = db.prepare(
           "UPDATE mina_agent_work_items SET requires_approval = 1, approved_at = NULL, approved_by = NULL, " +
-          "version = version + 1, updated_at = ?, last_error = 'independent_approval_expired' " +
+          "version = version + 1, updated_at = ?, last_error = 'independent_approval_invalidated' " +
           "WHERE id = ? AND owner_id = ? AND status = 'planned' AND requires_approval = 0 " +
           "AND (approved_at IS NOT NULL OR approved_by IS NOT NULL) " +
           "AND EXISTS (SELECT 1 FROM mina_agent_task_approvals approval " +
@@ -204,12 +204,12 @@ export function createAgentTaskRepository(db) {
         ).bind(now, taskId, ownerId, now);
         const expiryEvent = db.prepare(
           "INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) " +
-          "SELECT task.id, task.owner_id, 'approval_expired_reapproval_required', ?, ? " +
+          "SELECT task.id, task.owner_id, 'approval_evidence_invalidated_reapproval_required', ?, ? " +
           "FROM mina_agent_work_items task JOIN mina_agent_task_approvals approval " +
           "ON approval.task_id = task.id AND approval.owner_id = task.owner_id " +
           "AND approval.task_version = task.version - 2 AND approval.status = 'consumed' " +
           "WHERE task.id = ? AND task.owner_id = ? AND task.status = 'planned' AND task.requires_approval = 1 " +
-          "AND task.approved_at IS NULL AND task.approved_by IS NULL AND task.last_error = 'independent_approval_expired'"
+          "AND task.approved_at IS NULL AND task.approved_by IS NULL AND task.last_error = 'independent_approval_invalidated'"
         ).bind(expiredApprovalDetails, now, taskId, ownerId);
         const expiryAuditGuard = db.prepare(
           "UPDATE mina_agent_task_approvals SET status = CASE WHEN EXISTS (" +
@@ -218,8 +218,8 @@ export function createAgentTaskRepository(db) {
           "WHERE task.id = mina_agent_task_approvals.task_id AND task.owner_id = mina_agent_task_approvals.owner_id " +
           "AND task.version = mina_agent_task_approvals.task_version + 2 AND task.status = 'planned' " +
           "AND task.requires_approval = 1 AND task.approved_at IS NULL AND task.approved_by IS NULL " +
-          "AND task.last_error = 'independent_approval_expired' " +
-          "AND event.event = 'approval_expired_reapproval_required' AND event.details_json = ? AND event.created_at = ?" +
+          "AND task.last_error = 'independent_approval_invalidated' " +
+          "AND event.event = 'approval_evidence_invalidated_reapproval_required' AND event.details_json = ? AND event.created_at = ?" +
           ") THEN 'consumed' ELSE 'audit_missing' END " +
           "WHERE task_id = ? AND owner_id = ? AND task_version = " +
           "(SELECT version - 2 FROM mina_agent_work_items WHERE id = ? AND owner_id = ?) AND status = 'consumed'"
@@ -229,7 +229,7 @@ export function createAgentTaskRepository(db) {
           if (changes(expiryResults?.[1]) !== 1 || changes(expiryResults?.[2]) !== 1) {
             return { claimed: false, reason: "approval_expiry_audit_failed" };
           }
-          return { claimed: false, reason: "approval_expired_reapproval_required" };
+          return { claimed: false, reason: "approval_evidence_invalidated_reapproval_required" };
         }
       } catch {
         return { claimed: false, reason: "approval_expiry_recovery_failed" };
