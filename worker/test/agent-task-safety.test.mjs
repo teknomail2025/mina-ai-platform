@@ -362,3 +362,90 @@ test("57: malformed persisted dependency, tag and checkpoint JSON fail closed", 
   assert.deepEqual(mapped.tags, []);
   assert.equal(mapped.checkpoint, null);
 });
+
+
+test("58: expired lease recovery atomically audits and clears stale approval and lease state", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values }; } };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return [{ meta: { changes: 2 } }, { meta: { changes: 2 } }];
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const result = await createAgentTaskRepository(db).recoverExpired({ now: 5000, limit: 2 });
+  assert.equal(result.recovered, 2);
+  assert.match(statements[0].sql, /lease_recovered/);
+  assert.match(statements[0].sql, /status = 'in_progress'/);
+  assert.match(statements[1].sql, /checkpoint_json IS NULL THEN 'blocked' ELSE 'planned'/);
+  assert.match(statements[1].sql, /lease_token = NULL/);
+  assert.match(statements[1].sql, /approved_at = NULL/);
+  assert.match(statements[1].sql, /approved_by = NULL/);
+  assert.equal(statements[0].values[0], 5000);
+  assert.equal(statements[1].values[0], 5000);
+});
+
+test("58: lease recovery fails closed when atomic D1 batch is unavailable", async () => {
+  let prepared = 0;
+  const db = { prepare() { prepared++; return { bind() { return {}; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const result = await createAgentTaskRepository(db).recoverExpired({ now: 5000 });
+  assert.deepEqual(result, { recovered: 0, reason: "atomic_batch_required" });
+  assert.equal(prepared, 2);
+});
+
+test("60: transient task failure schedules bounded retry and clears lease and prior approval atomically", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values, async first() { return { attempt_count: 1, max_retries: 3 }; } }; } };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const result = await createAgentTaskRepository(db).recordFailure({
+    taskId: "task-retry-0001", ownerId: "admin-001", leaseToken: "lease-token-000001",
+    failureCode: "provider_429", expectedVersion: 4, now: 1000
+  });
+  assert.equal(result.recorded, true);
+  assert.equal(result.retry, true);
+  assert.equal(result.status, "planned");
+  assert.equal(result.nextAttemptAt, 2000);
+  assert.match(statements[0].sql, /retry_count = retry_count \+ \?/);
+  assert.match(statements[0].sql, /lease_token = NULL/);
+  assert.match(statements[0].sql, /approved_at = NULL/);
+  assert.match(statements[1].sql, /retry_scheduled/);
+  assert.equal(statements[0].values[0], "planned");
+  assert.equal(statements[0].values[2], 2000);
+});
+
+test("60: permanent task failure is blocked without scheduling another attempt", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values, async first() { return { attempt_count: 1, max_retries: 3 }; } }; } };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const result = await createAgentTaskRepository(db).recordFailure({
+    taskId: "task-retry-0002", ownerId: "admin-001", leaseToken: "lease-token-000002",
+    failureCode: "permission_denied", expectedVersion: 2, now: 1000
+  });
+  assert.equal(result.recorded, true);
+  assert.equal(result.retry, false);
+  assert.equal(result.status, "blocked");
+  assert.equal(result.reason, "non_retryable_failure");
+  assert.equal(statements[0].values[0], "blocked");
+  assert.equal(statements[0].values[2], null);
+  assert.match(statements[1].sql, /blocked_after_failure/);
+});
