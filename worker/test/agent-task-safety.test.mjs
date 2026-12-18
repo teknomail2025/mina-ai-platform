@@ -344,7 +344,7 @@ test("57: repository independently allowlists lifecycle transitions", async () =
 test("55: atomic task approval binds a distinct approver to the exact fingerprint and version", async () => {
   const statements = [];
   const db = {
-    prepare(sql) { return { bind(...values) { return { sql, values }; }; },
+    prepare(sql) { return { bind(...values) { return { sql, values }; } }; },
     async batch(items) { statements.push(...items); return items.map(() => ({ meta: { changes: 1 } })); }
   };
   const repo = (await import("../src/agent-task-store.mjs")).createAgentTaskRepository(db);
@@ -392,7 +392,7 @@ test("55: task approval refuses non-atomic persistence and failed ledger writes"
   const noAtomic = await (await import("../src/agent-task-store.mjs")).createAgentTaskRepository(noBatch).approve(input);
   assert.deepEqual(noAtomic, { approved: false, reason: "atomic_batch_required" });
   const failed = await (await import("../src/agent-task-store.mjs")).createAgentTaskRepository({
-    prepare(sql) { return { bind(...values) { return { sql, values }; }; },
+    prepare(sql) { return { bind(...values) { return { sql, values }; } }; },
     async batch() { throw new Error("audit unavailable"); }
   }).approve(input);
   assert.deepEqual(failed, { approved: false, reason: "approval_persistence_failed" });
