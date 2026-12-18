@@ -29,7 +29,7 @@ export function evaluateAgentTaskStart(task, allTasks, approval = null) {
  if (missing.length) return { allowed:false, reason:"dependency_missing", dependencies:missing };
  const unfinished = (task.dependencies||[]).filter(id=>byId.get(id).status!=="completed");
  if (unfinished.length) return { allowed:false, reason:"dependencies_incomplete", dependencies:unfinished };
- if (task.requiresApproval !== false && (!approval || approval.approved !== true || approval.taskId !== task.id || approval.used === true)) return { allowed:false, reason:"approval_required" };
+ if (task.requiresApproval !== false) return { allowed:false, reason:"independent_approver_identity_unavailable" };
  return { allowed:true };
 }
 export async function createAgentTask({input,store,ownerId,idempotencyKey,requestFingerprint,now=Date.now()}) {
