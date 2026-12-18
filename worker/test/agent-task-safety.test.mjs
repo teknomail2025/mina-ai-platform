@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyAgentTaskRequest, evaluateAgentTaskAuthority, validateAgentTaskApproval, evaluateAgentTaskRetry, evaluateAgentTaskRecovery, validateAgentTaskIdempotency } from "../src/agent-task-safety.mjs";
-import { decomposeAgentTask, createAgentTask, transitionAgentTask, claimAgentTask } from "../src/agent-task-planner.mjs";
+import { decomposeAgentTask, createAgentTask, transitionAgentTask, claimAgentTask, evaluateAgentTaskStart } from "../src/agent-task-planner.mjs";
 
 const task = { id: "task-safe-001", status: "planned", requiresApproval: true };
 const validApproval = { approved: true, taskId: task.id, action: "execute", verified: true, approvalId: "approval-0001", approverId: "admin-two", requesterId: "admin-one", expiresAt: 5000 };
@@ -19,6 +19,18 @@ test("54: task authority defaults to deny and requires role plus allowlist", () 
   assert.equal(evaluateAgentTaskAuthority({ actorRole: "admin", action: "review", allowedActions: ["review"] }).allowed, true);
 });
 
+test("55: caller-supplied approval flags cannot authorize a task claim", () => {
+  const protectedTask = { id: "task-approval-01", ownerId: "admin-001", status: "planned", requiresApproval: true, dependencies: [] };
+  const forged = { approved: true, verified: true, taskId: protectedTask.id, action: "execute", used: false, approverId: "admin-two" };
+  const result = evaluateAgentTaskStart(protectedTask, [protectedTask], forged);
+  assert.equal(result.allowed, false);
+  assert.equal(result.reason, "independent_approver_identity_unavailable");
+});
+
+test("55: tasks explicitly marked no-approval remain eligible for the internal claim gate", () => {
+  const taskWithoutApproval = { id: "task-no-approval-01", status: "planned", requiresApproval: false, dependencies: [] };
+  assert.deepEqual(evaluateAgentTaskStart(taskWithoutApproval, [taskWithoutApproval]), { allowed: true });
+});
 test("55: approval is explicit, exact-scope, verified, independent, unexpired and one-time", () => {
   assert.equal(validateAgentTaskApproval({ task, approval: validApproval, now: 1000 }).valid, true);
   assert.equal(validateAgentTaskApproval({ task, approval: { ...validApproval, taskId: "task-other-01" }, now: 1000 }).reason, "approval_scope_mismatch");
@@ -112,7 +124,8 @@ test("59: concurrent claim is a single conditional update with lease and approva
   assert.equal(result.claimed, false);
   assert.match(statement, /status = 'planned'/);
   assert.match(statement, /lease_until IS NULL OR lease_until <=/);
-  assert.match(statement, /approved_at IS NOT NULL/);
+  assert.match(statement, /requires_approval = 0/);
+  assert.doesNotMatch(statement, /approved_at IS NOT NULL/);
 });
 
 test("the live Worker system prompt includes the task safety policy", async () => {
@@ -326,11 +339,11 @@ test("57: repository independently allowlists lifecycle transitions", async () =
   assert.equal(result.reason, "invalid_status_transition");
 });
 
-test("57: independent approval uses expected-version compare-and-swap and audits the new version", async () => {
-  const statements = [];
+test("57: task approval fails closed until a distinct approver identity and one-time ledger exist", async () => {
+  let prepared = 0, batches = 0;
   const db = {
-    prepare(sql) { return { bind(...values) { return { sql, values }; } }; },
-    async batch(items) { statements.push(...items); return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+    prepare() { prepared++; return { bind() { return {}; } }; },
+    async batch() { batches++; return []; }
   };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
@@ -338,11 +351,9 @@ test("57: independent approval uses expected-version compare-and-swap and audits
     taskId: task.id, ownerId: "admin-001", task: { ...task, version: 7 },
     approval: validApproval, expectedVersion: 7, now: 1000
   });
-  assert.equal(result.approved, true);
-  assert.match(statements[0].sql, /version = \?/);
-  assert.equal(statements[0].values.at(-1), 7);
-  assert.match(statements[1].sql, /version = \?/);
-  assert.equal(statements[1].values.at(-1), 8);
+  assert.deepEqual(result, { approved: false, reason: "independent_approver_identity_unavailable" });
+  assert.equal(prepared, 0, "unverified approval must not reach D1");
+  assert.equal(batches, 0, "unverified approval must not mutate task state");
 });
 
 
