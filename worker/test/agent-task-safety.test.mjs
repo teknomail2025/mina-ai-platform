@@ -400,7 +400,7 @@ test("55: independent approval consumes TOTP, fingerprint-bound ledger, task gat
   });
   assert.equal(result.approved, true);
   assert.equal(result.version, 8);
-  assert.equal(statements.length, 4);
+  assert.equal(statements.length, 5);
   assert.match(statements[0].sql, /mina_task_approver_mfa_state/);
   assert.match(statements[0].sql, /last_accepted_step < excluded.last_accepted_step/);
   assert.match(statements[1].sql, /INSERT INTO mina_agent_task_approvals/);
@@ -410,6 +410,8 @@ test("55: independent approval consumes TOTP, fingerprint-bound ledger, task gat
   assert.match(statements[2].sql, /approved_by = \?/);
   assert.match(statements[2].sql, /status = 'consumed'/);
   assert.match(statements[3].sql, /independent_approval_consumed/);
+  assert.match(statements[4].sql, /audit_missing/);
+  assert.match(statements[4].sql, /mina_agent_work_item_events/);
   assert.ok(statements.every(statement => statement.values.includes("second-admin") || statement === statements[3]));
 });
 
