@@ -1,7 +1,10 @@
-const CACHE_NAME = "mina-shell-v7";
+const CACHE_NAME = "mina-shell-v8";
 const SHELL_FILES = [
   "./",
   "./index.html",
+  "./approver.html",
+  "./approver.css?v=20261218-1",
+  "./approver.js?v=20261218-1",
   "./styles.css?v=mina-20261117-2",
   "./assets/mina-avatar.webp",
   "./app.js",
@@ -40,10 +43,10 @@ self.addEventListener("fetch", event => {
       fetch(request).then(response => {
         if (response.ok) {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put("./", copy));
+          caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
         }
         return response;
-      }).catch(() => caches.match("./").then(cached => cached || Response.error()))
+      }).catch(() => caches.match(request).then(cached => cached || caches.match("./").then(shell => shell || Response.error())))
     );
     return;
   }
