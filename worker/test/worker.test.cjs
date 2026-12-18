@@ -603,6 +603,40 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
     headers: { "X-Mina-TOTP": "123456" }, env: approverEnv
   });
   assert.equal(replay.status, 409);
+
+  const secondCreated = await call(worker, "/api/agent/tasks", {
+    method: "POST", body: { ...requestBody, title: "Eşzamanlı onay testi" }, token,
+    headers: { "Idempotency-Key": "integration-idempotency-002" }, env: { MINA_DB: agentDb }
+  });
+  assert.equal(secondCreated.status, 201);
+  const secondTaskId = secondCreated.data.task.id;
+  const secondPlanned = await call(worker, "/api/agent/tasks/" + secondTaskId + "/transition", {
+    method: "POST", body: { expectedVersion: 1, nextStatus: "planned" }, token, env: { MINA_DB: agentDb }
+  });
+  assert.equal(secondPlanned.status, 200);
+
+  const invalidTotp = await call(worker, "/api/approver/agent/tasks/" + secondTaskId + "/approve", {
+    method: "POST", token: approverLogin.data.token, body: { expectedVersion: 2 },
+    headers: { "X-Mina-TOTP": "000000" }, env: approverEnv
+  });
+  assert.equal(invalidTotp.status, 403);
+  assert.equal(rows.get(secondTaskId).requires_approval, 1);
+  assert.equal(approvalLedger.size, 1);
+
+  const concurrentApprovals = await Promise.all([1, 2].map(() => call(worker,
+    "/api/approver/agent/tasks/" + secondTaskId + "/approve", {
+      method: "POST", token: approverLogin.data.token, body: { expectedVersion: 2 },
+      headers: { "X-Mina-TOTP": "123456" }, env: approverEnv
+    })));
+  assert.equal(concurrentApprovals.filter(result => result.status === 200).length, 1);
+  assert.equal(concurrentApprovals.filter(result => result.status === 409).length, 1);
+  assert.equal(rows.get(secondTaskId).requires_approval, 0);
+  assert.equal([...approvalLedger.values()].filter(item => item.task_id === secondTaskId).length, 1);
+  const expandedHistory = await call(worker, "/api/approver/agent/approvals?limit=10", {
+    token: approverLogin.data.token, env: approverEnv
+  });
+  assert.equal(expandedHistory.status, 200);
+  assert.equal(expandedHistory.data.history.length, 2);
 });
 
 test("durable tasks are owner-scoped, versioned, resumable, and bounded", async () => {
@@ -3659,4 +3693,70 @@ test("independent approver console is isolated, session-only, accessible and avo
   assert.match(serviceWorker, /\.\/approver\.html/);
   assert.match(serviceWorker, /\.\/approver\.js/);
   assert.match(mainPage, /\.\/approver\.html/);
+});
+
+
+test("approval repository rejects expired or overlong approval windows before touching D1", async () => {
+  let batchCalls = 0;
+  const db = {
+    prepare(sql) {
+      return { bind() { return { first: async () => ({
+        request_fingerprint: "a".repeat(64), requires_approval: 1, status: "planned", version: 2
+      }) }; } };
+    },
+    async batch() { batchCalls += 1; throw new Error("batch must not run"); }
+  };
+  const repository = createAgentTaskRepositoryForTests(
+    db,
+    taskSafetyHelpersForTests.validateAgentTaskIdempotency,
+    taskSafetyHelpersForTests.validateAgentTaskApproval,
+    taskSafetyHelpersForTests.evaluateAgentTaskRetry
+  );
+  const now = 1_800_000_000_000;
+  const base = {
+    taskId: "task-expiry-0001", ownerId: "request-owner", approverId: "independent-reviewer",
+    expectedVersion: 2, approvalId: "123e4567-e89b-42d3-a456-426614174000",
+    totpStep: 10, now
+  };
+  const expired = await repository.approve({ ...base, expiresAt: now });
+  assert.equal(expired.approved, false);
+  assert.equal(expired.reason, "invalid_approval_request");
+  const excessive = await repository.approve({ ...base, expiresAt: now + 300001 });
+  assert.equal(excessive.approved, false);
+  assert.equal(excessive.reason, "invalid_approval_request");
+  assert.equal(batchCalls, 0);
+});
+
+test("approval history query is owner-scoped and returns only the public audit projection", async () => {
+  let capturedSql = "";
+  let capturedValues = [];
+  const db = {
+    prepare(sql) {
+      capturedSql = sql;
+      return { bind(...values) {
+        capturedValues = values;
+        return { all: async () => ({ results: [{
+          approval_id: "approval-1", task_id: "task-1", task_title: "Reviewed task",
+          approver_id: "independent-reviewer", task_version: 4, action_scope: "execute",
+          status: "consumed", created_at: 100, consumed_at: 101, expires_at: 200,
+          owner_id: "must-not-leak", request_fingerprint: "must-not-leak"
+        }] }) };
+      } };
+    }
+  };
+  const repository = createAgentTaskRepositoryForTests(
+    db,
+    taskSafetyHelpersForTests.validateAgentTaskIdempotency,
+    taskSafetyHelpersForTests.validateAgentTaskApproval,
+    taskSafetyHelpersForTests.evaluateAgentTaskRetry
+  );
+  const history = await repository.listApprovalHistory("owner-alpha", { limit: 7 });
+  assert.ok(capturedSql.includes("WHERE approval.owner_id = ?"));
+  assert.ok(capturedSql.includes("task.owner_id = approval.owner_id"));
+  assert.deepEqual(capturedValues, ["owner-alpha", 7]);
+  assert.deepEqual(history, [{
+    approvalId: "approval-1", taskId: "task-1", taskTitle: "Reviewed task",
+    approvedBy: "independent-reviewer", taskVersion: 4, actionScope: "execute",
+    status: "consumed", createdAt: 100, consumedAt: 101, expiresAt: 200
+  }]);
 });
