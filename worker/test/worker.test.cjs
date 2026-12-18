@@ -3805,6 +3805,14 @@ test("independent approver console is isolated, session-only, accessible and avo
   assert.match(script, /X-Mina-TOTP/);
   assert.match(script, /\/api\/approver\/agent\/tasks/);
   assert.match(script, /textContent/);
+  const logoutStart = script.indexOf('document.getElementById("approverLogoutButton")');
+  const logoutEnd = script.indexOf("\\n  });", logoutStart);
+  assert.ok(logoutStart >= 0 && logoutEnd > logoutStart, "approver logout handler must exist");
+  const logoutHandler = script.slice(logoutStart, logoutEnd);
+  const revokeCall = logoutHandler.indexOf('"/api/auth/logout"');
+  const clearToken = logoutHandler.indexOf('setToken("")');
+  assert.ok(revokeCall >= 0 && clearToken > revokeCall, "server revocation must be attempted before local token removal");
+  assert.match(logoutHandler, /cache:\\s*"no-store"/);
   assert.match(styles, /@media\(max-width:680px\)/);
   assert.match(serviceWorker, /\.\/approver\.html/);
   assert.match(serviceWorker, /\.\/approver\.js/);
