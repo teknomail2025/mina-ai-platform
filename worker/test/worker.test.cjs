@@ -1380,6 +1380,42 @@ test("task approver has a separate role-scoped login and cannot access admin API
   assert.equal(revoked.status,401);
 });
 
+test("task approver sessions are always short-lived, non-remembered, and non-cacheable", async () => {
+  const { worker, adminSessions } = createWorker();
+  const approverEnv = {
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  };
+  const login = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: {
+      username: approverEnv.TASK_APPROVER_USERNAME,
+      password: approverEnv.TASK_APPROVER_PASSWORD,
+      rememberMe: true
+    },
+    env: approverEnv
+  });
+
+  assert.equal(login.status, 200);
+  assert.equal(login.data.expires_in, 8 * 60 * 60);
+  assert.equal(login.data.remembered, false);
+  assert.equal(login.response.headers.get("Cache-Control"), "no-store");
+
+  const payload = JSON.parse(Buffer.from(login.data.token.split(".")[0], "base64url").toString("utf8"));
+  assert.equal(payload.sub, approverEnv.TASK_APPROVER_USERNAME);
+  assert.equal(payload.role, "task_approver");
+  assert.equal(payload.remembered, false);
+  assert.equal(payload.exp - payload.iat, 8 * 60 * 60);
+  assert.deepEqual(adminSessions.get(payload.jti), {
+    expires_at: payload.exp,
+    revoked_at: null,
+    created_at: payload.iat
+  });
+
+  const verified = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
+  assert.equal(verified.status, 200);
+});
+
 test("task approver identity must be distinct from the administrator", async () => {
   const {worker}=createWorker();
   const collision=await call(worker,"/api/approver/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD},env:{
