@@ -75,6 +75,10 @@ test("README documents manual-only deployment and opt-in background task safety"
   assert.match(readme, /Yalnızca açıkça `background` olarak işaretlenen görevler dakikalık zamanlayıcıyla çalışır/);
   assert.match(readme, /Üretim dağıtımı yalnızca/);
   assert.match(deployWorkflow, /workflow_dispatch:/);
+  assert.match(deployWorkflow, /environment: production/);
+  assert.match(deployWorkflow, /wrangler@4\\.175\\.0/);
+  assert.match(deployWorkflow, /wranglerVersion: "4\\.175\\.0"/);
+  assert.doesNotMatch(deployWorkflow, /wrangler@4(?!\\.175\\.0)/);
 });
 
 test("GitHub Pages production deployment is manual-only", () => {
