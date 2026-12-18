@@ -499,7 +499,7 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
         const [ledgerApprovalId,ledgerApprover,expiresAt,consumedAt,createdAt,taskId,ownerId,expectedVersion,fingerprint,requesterMustDiffer,ledgerMfaApprover,requiredStep,requiredApprovalId]=ledgerValues;
         const row=rows.get(taskId);
         if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.requires_approval!==1||!["proposed","planned","blocked"].includes(row.status)||row.request_fingerprint!==fingerprint||ownerId===ledgerApprover||approverMfa.get(ledgerMfaApprover)?.last_accepted_step!==requiredStep||approverMfa.get(ledgerMfaApprover)?.last_approval_id!==requiredApprovalId||ledgerApprovalId!==requiredApprovalId)return [changed(1),changed(0),changed(0),changed(0),changed(0)];
-        if([...approvalLedger.values()].some(item=>item.task_id===taskId&&item.task_version===expectedVersion))return [changed(1),changed(0),changed(0),changed(0)];
+        if([...approvalLedger.values()].some(item=>item.task_id===taskId&&item.task_version===expectedVersion))return [changed(1),changed(0),changed(0),changed(0),changed(0)];
         approvalLedger.set(approvalId,{approval_id:approvalId,task_id:taskId,owner_id:ownerId,requester_id:ownerId,approver_id:ledgerApprover,task_version:expectedVersion,request_fingerprint:fingerprint,action_scope:"execute",status:"consumed",expires_at:expiresAt,consumed_at:consumedAt,created_at:createdAt});
         const updateValues=statements[2].values;
         const [approvedAt,approvedBy,updatedAt,updateTaskId,updateOwnerId,updateVersion,updateFingerprint,updateApprovalId]=updateValues;
