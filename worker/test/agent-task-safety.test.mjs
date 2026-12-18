@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyAgentTaskRequest, evaluateAgentTaskAuthority, validateAgentTaskApproval, evaluateAgentTaskRetry, evaluateAgentTaskRecovery, validateAgentTaskIdempotency } from "../src/agent-task-safety.mjs";
-import { decomposeAgentTask, createAgentTask, transitionAgentTask, claimAgentTask } from "../src/agent-task-planner.mjs";
+import { decomposeAgentTask, createAgentTask, transitionAgentTask, claimAgentTask, evaluateAgentTaskStart } from "../src/agent-task-planner.mjs";
 
 const task = { id: "task-safe-001", status: "planned", requiresApproval: true };
 const validApproval = { approved: true, taskId: task.id, action: "execute", verified: true, approvalId: "approval-0001", approverId: "admin-two", requesterId: "admin-one", expiresAt: 5000 };
@@ -19,6 +19,18 @@ test("54: task authority defaults to deny and requires role plus allowlist", () 
   assert.equal(evaluateAgentTaskAuthority({ actorRole: "admin", action: "review", allowedActions: ["review"] }).allowed, true);
 });
 
+test("55: caller-supplied approval flags cannot authorize a task claim", () => {
+  const protectedTask = { id: "task-approval-01", ownerId: "admin-001", status: "planned", requiresApproval: true, dependencies: [] };
+  const forged = { approved: true, verified: true, taskId: protectedTask.id, action: "execute", used: false, approverId: "admin-two" };
+  const result = evaluateAgentTaskStart(protectedTask, [protectedTask], forged);
+  assert.equal(result.allowed, false);
+  assert.equal(result.reason, "independent_approver_identity_unavailable");
+});
+
+test("55: tasks explicitly marked no-approval remain eligible for the internal claim gate", () => {
+  const taskWithoutApproval = { id: "task-no-approval-01", status: "planned", requiresApproval: false, dependencies: [] };
+  assert.deepEqual(evaluateAgentTaskStart(taskWithoutApproval, [taskWithoutApproval]), { allowed: true });
+});
 test("55: approval is explicit, exact-scope, verified, independent, unexpired and one-time", () => {
   assert.equal(validateAgentTaskApproval({ task, approval: validApproval, now: 1000 }).valid, true);
   assert.equal(validateAgentTaskApproval({ task, approval: { ...validApproval, taskId: "task-other-01" }, now: 1000 }).reason, "approval_scope_mismatch");
