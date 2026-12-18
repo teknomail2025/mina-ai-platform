@@ -966,6 +966,42 @@ export default {
     if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
     return json({authenticated:true,user:{username:env.TASK_APPROVER_USERNAME,role:"task_approver"}},200,{...cors,"Cache-Control":"no-store"});
   }
+  const approverTaskMatch=url.pathname.match(/^\/api\/approver\/agent\/tasks\/([A-Za-z0-9._:-]{8,128})\/approve$/);
+  if(approverTaskMatch&&request.method==="POST"){
+    if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
+    if(!env.TASK_APPROVER_TOTP_SECRET)return json({error:"Görev onaylayıcısının TOTP güvenliği yapılandırılmamış."},503,cors);
+    if(!env.MINA_DB)return json({error:"Görev onay veritabanı kullanılamıyor."},503,cors);
+    const parsed=await readJsonLimited(request,1024);
+    if(parsed.tooLarge)return json({error:"Onay isteği çok büyük."},413,cors);
+    if(parsed.invalid||!parsed.value||typeof parsed.value!=="object"||Array.isArray(parsed.value)||!Number.isInteger(parsed.value.expectedVersion)||parsed.value.expectedVersion<1)return json({error:"Geçerli expectedVersion gerekli."},400,cors);
+    const approverId=env.TASK_APPROVER_USERNAME,ownerId=env.ADMIN_USERNAME;
+    if(!ownerId||!approverId||ownerId===approverId)return json({error:"Bağımsız görev onaylayıcı kimliği geçersiz."},503,cors);
+    const repository=createAgentTaskRepository(env.MINA_DB);
+    try{
+      const task=await repository.get(approverTaskMatch[1],ownerId);
+      if(!task)return json({error:"Görev bulunamadı."},404,cors);
+      if(task.version!==parsed.value.expectedVersion)return json({error:"Görev sürümü değişti. Son sürümü alıp yeniden dene.",conflict:true,currentVersion:task.version},409,cors);
+      if(!task.requiresApproval||!["proposed","planned","blocked"].includes(task.status))return json({error:"Bu görev yeni bir bağımsız onay beklemiyor."},409,cors);
+      const code=request.headers.get("X-Mina-TOTP")||"";
+      if(!/^[0-9]{6}$/.test(code))return json({error:"Onay için geçerli altı haneli TOTP kodu gerekli."},403,cors);
+      const mfaState=await env.MINA_DB.prepare("SELECT last_accepted_step FROM mina_task_approver_mfa_state WHERE approver_id = ?").bind(approverId).first();
+      const totp=await verifyTotp(env.TASK_APPROVER_TOTP_SECRET,code,{lastAcceptedStep:Number(mfaState?.last_accepted_step??-1),window:1});
+      if(!totp.valid||!Number.isSafeInteger(totp.matchedStep)){
+        if(!(await recordLoginSecurityEvent(env,request,"task_approval_denied","task_approver_totp_invalid")))return json({error:"Güvenlik denetim kaydı yazılamadı; onay reddedildi."},503,cors);
+        return json({error:"TOTP kodu geçersiz veya daha önce kullanılmış."},403,cors);
+      }
+      const now=Date.now(),approvalId=crypto.randomUUID();
+      const result=await repository.approve({taskId:task.id,ownerId,approverId,expectedVersion:task.version,approvalId,totpStep:totp.matchedStep,now,expiresAt:now+300000});
+      if(!result.approved){
+        if(result.reason==="task_not_found")return json({error:"Görev bulunamadı."},404,cors);
+        if(["task_version_conflict","task_not_awaiting_approval","totp_replay_or_conflict","approval_ledger_conflict"].includes(result.reason))return json({error:"Görev onayı eşzamanlı değişiklik veya tekrar nedeniyle reddedildi.",code:result.reason},409,cors);
+        return json({error:"Bağımsız görev onayı güvenli biçimde tamamlanamadı.",code:result.reason},503,cors);
+      }
+      return json({approved:true,approvalId:result.approvalId,taskId:result.taskId,status:result.status,version:result.version,approvedAt:result.approvedAt,approvedBy:result.approvedBy,expiresAt:result.expiresAt},200,{...cors,"Cache-Control":"no-store"});
+    }catch{
+      return json({error:"Görev onayı güvenli biçimde tamamlanamadı."},503,cors);
+    }
+  }
   if(url.pathname==="/api/auth/logout"&&request.method==="POST"){
     if(!env.MINA_DB)return json({error:"Oturum güvenliği veritabanı yapılandırılmamış."},503,cors);
     const payload=await readSessionPayload(request,env);
