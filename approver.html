@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <meta name="description" content="Mina AI bağımsız görev onaylayıcı alanı">
+  <title>Mina AI · Görev Onaylayıcı</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./approver.css">
+  <script src="./approver.js" defer></script>
+</head>
+<body>
+  <main class="approver-shell">
+    <section class="approver-login" id="approverLogin">
+      <div class="brand-mark">M</div>
+      <p class="eyebrow">BAĞIMSIZ GÖREV ONAYLAYICISI</p>
+      <h1>Mina AI</h1>
+      <p class="intro">Görevleri incelemek ve yalnızca açıkça onayladıklarını yetkilendirmek için giriş yap.</p>
+      <form id="approverLoginForm">
+        <label for="approverUsername">Onaylayıcı kullanıcı adı</label>
+        <input id="approverUsername" name="username" autocomplete="username" required maxlength="64">
+        <label for="approverPassword">Şifre</label>
+        <input id="approverPassword" name="password" type="password" autocomplete="current-password" required maxlength="256">
+        <button id="approverLoginButton" type="submit">Giriş yap</button>
+      </form>
+      <p class="status error" id="approverLoginStatus" role="alert" aria-live="polite"></p>
+      <a class="back-link" href="./index.html">Yönetici girişine dön</a>
+    </section>
+
+    <section class="approver-dashboard" id="approverDashboard" hidden>
+      <header class="topbar">
+        <div><p class="eyebrow">BAĞIMSIZ ONAY ALANI</p><h1>Görev inceleme</h1><p class="intro">Görev içeriğini kontrol etmeden onay verme.</p></div>
+        <button class="secondary" id="approverLogout" type="button">Güvenli çıkış</button>
+      </header>
+      <p class="status" id="approverStatus" aria-live="polite"></p>
+      <div class="review-layout">
+        <section class="task-list-panel">
+          <div class="panel-heading"><h2>Onay bekleyen görevler</h2><button class="secondary small" id="refreshTasks" type="button">Yenile</button></div>
+          <div id="approverTaskList" class="task-list"><p class="empty">Görevler yükleniyor…</p></div>
+        </section>
+        <section class="task-detail-panel" aria-live="polite">
+          <div id="approverTaskDetail"><div class="empty-detail"><span>◇</span><h2>Bir görev seç</h2><p>Görev ayrıntıları burada görüntülenecek.</p></div></div>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

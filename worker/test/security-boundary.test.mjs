@@ -137,6 +137,25 @@ test("sensitive admin review and self-healing changes require replay-protected T
   assert.match(workerSource, /X-Mina-TOTP/);
 });
 
+test("independent approver portal keeps its token in tab-scoped storage and uses only approver APIs", () => {
+  const approverSource = readFileSync(new URL("../../approver.js", import.meta.url), "utf8");
+  const approverHtml = readFileSync(new URL("../../approver.html", import.meta.url), "utf8");
+  const mainHtml = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+  assert.doesNotThrow(() => new Function(approverSource));
+  assert.match(approverSource, /sessionStorage\.setItem/);
+  assert.match(approverSource, /mina-task-approver-session-v1/);
+  assert.doesNotMatch(approverSource, /localStorage/);
+  assert.match(approverSource, /\/api\/approver\/login/);
+  assert.match(approverSource, /\/api\/approver\/me/);
+  assert.match(approverSource, /\/api\/approver\/tasks/);
+  assert.match(approverSource, /X-Mina-TOTP/);
+  assert.match(approverSource, /actionScope:"execute"/);
+  assert.match(approverSource, /codeInput\.value=""/);
+  assert.doesNotMatch(approverSource, /innerHTML/);
+  assert.match(approverSource, /autocomplete="one-time-code"/);
+  assert.match(mainHtml, /href="\.\/approver\.html"/);
+});
+
 test("login and invalid-session security events are recorded", () => {
   assert.match(workerSource, /recordAdminSecurityEvent/);
   assert.match(workerSource, /login_failed/);

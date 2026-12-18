@@ -100,8 +100,9 @@ export function createAgentTaskRepository(db) {
         "SELECT ?, t.id, t.owner_id, ?, ?, t.request_fingerprint, ?, t.version, t.version + 1, ?, 'consumed', ?, ? " +
         "FROM mina_agent_work_items t WHERE t.id = ? AND t.owner_id = ? AND t.version = ? AND t.status = 'planned' AND t.requires_approval = 1 " +
         "AND t.request_fingerprint = ? AND ? = t.owner_id AND ? <> t.owner_id " +
-        "AND NOT EXISTS (SELECT 1 FROM mina_agent_task_approvals prior WHERE prior.task_id = t.id AND prior.owner_id = t.owner_id AND prior.task_version = t.version AND prior.action_scope = ?)"
-      ).bind(approvalId, requesterId, approverId, actionScope, expiresAt, now, now, taskId, ownerId, expectedVersion, requestFingerprint, requesterId, approverId, actionScope);
+        "AND NOT EXISTS (SELECT 1 FROM mina_agent_task_approvals prior WHERE prior.task_id = t.id AND prior.owner_id = t.owner_id AND prior.task_version = t.version AND prior.action_scope = ?) " +
+        "AND NOT EXISTS (SELECT 1 FROM mina_agent_task_approvals active WHERE active.task_id = t.id AND active.owner_id = t.owner_id AND active.action_scope = ? AND active.status = 'consumed' AND active.expires_at > ? AND active.approved_version = t.version)"
+      ).bind(approvalId, requesterId, approverId, actionScope, expiresAt, now, now, taskId, ownerId, expectedVersion, requestFingerprint, requesterId, approverId, actionScope, actionScope, now);
       const update = db.prepare(
         "UPDATE mina_agent_work_items SET approved_at = ?, approved_by = ?, approval_id = ?, version = version + 1, updated_at = ? " +
         "WHERE id = ? AND owner_id = ? AND version = ? AND status = 'planned' AND requires_approval = 1 AND request_fingerprint = ? " +
