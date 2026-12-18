@@ -112,7 +112,8 @@ test("59: concurrent claim is a single conditional update with lease and approva
   assert.equal(result.claimed, false);
   assert.match(statement, /status = 'planned'/);
   assert.match(statement, /lease_until IS NULL OR lease_until <=/);
-  assert.match(statement, /approved_at IS NOT NULL/);
+  assert.match(statement, /requires_approval = 0/);
+  assert.doesNotMatch(statement, /approved_at IS NOT NULL/);
 });
 
 test("the live Worker system prompt includes the task safety policy", async () => {
@@ -326,11 +327,11 @@ test("57: repository independently allowlists lifecycle transitions", async () =
   assert.equal(result.reason, "invalid_status_transition");
 });
 
-test("57: independent approval uses expected-version compare-and-swap and audits the new version", async () => {
-  const statements = [];
+test("57: task approval fails closed until a distinct approver identity and one-time ledger exist", async () => {
+  let prepared = 0, batches = 0;
   const db = {
-    prepare(sql) { return { bind(...values) { return { sql, values }; } }; },
-    async batch(items) { statements.push(...items); return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+    prepare() { prepared++; return { bind() { return {}; } }; },
+    async batch() { batches++; return []; }
   };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
@@ -338,11 +339,9 @@ test("57: independent approval uses expected-version compare-and-swap and audits
     taskId: task.id, ownerId: "admin-001", task: { ...task, version: 7 },
     approval: validApproval, expectedVersion: 7, now: 1000
   });
-  assert.equal(result.approved, true);
-  assert.match(statements[0].sql, /version = \?/);
-  assert.equal(statements[0].values.at(-1), 7);
-  assert.match(statements[1].sql, /version = \?/);
-  assert.equal(statements[1].values.at(-1), 8);
+  assert.deepEqual(result, { approved: false, reason: "independent_approver_identity_unavailable" });
+  assert.equal(prepared, 0, "unverified approval must not reach D1");
+  assert.equal(batches, 0, "unverified approval must not mutate task state");
 });
 
 
