@@ -698,7 +698,7 @@ async function cleanupExpiredDailyUsage(db,now=Date.now()) {
 }
 function publicAgentTask(task) {
   if (!task) return null;
-  const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;
+  const { ownerId, idempotencyKey, requestFingerprint, leaseToken, approvalId, ...safe } = task;
   return safe;
 }
 async function fingerprintAgentTaskRequest(value) {
