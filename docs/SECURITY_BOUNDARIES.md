@@ -21,9 +21,12 @@
 - The current authentication model issues sessions for one configured administrator identity only. That identity cannot independently approve its own task.
 - Agent tasks created through the API require approval. Until a separate approver identity, server-verified approval record, exact task/request fingerprint binding, expiry, and atomic one-time consumption are implemented, approval writes return `independent_approver_identity_unavailable`.
 - The task planner rejects caller-supplied approval flags. The D1 claim statement additionally requires `requires_approval = 0`; a stale `approved_at` value cannot bypass this gate.
-- No agent-task claim, execution, recovery, or retry HTTP endpoints are exposed. Repository lifecycle helpers are not evidence that a public execution path exists.
-- Do not enable task execution or add an approval endpoint by trusting client fields such as `verified: true`, `approved: true`, `approverId`, or `used: false`. A future implementation must authenticate a distinct approver and atomically consume its server-side approval record in the same D1 transaction as the task approval and audit event.
-- The task API currently supports authenticated task creation, owner-scoped reads, and constrained versioned status transitions only.
+- The newer `/api/agent/tasks` API currently supports authenticated task creation, owner-scoped reads, and constrained versioned status transitions. Its claim/approval/recovery/retry lifecycle is not exposed as HTTP routes.
+- **Separate legacy execution surface exists:** `/api/tasks/:id/advance`, `/run`, chat task `continue`/run modes, and the scheduled background worker all reach `handleTaskAdvance` / `runOneBackgroundTask`. These are authenticated by the single admin session, but the current route gate is not an independent second-person approval. Treat this as a known release blocker for any claim that all task execution is independently approved.
+- Until the independent approver design is implemented, do not enable background execution or represent the legacy task runner as satisfying dual control. The legacy execution paths need a common server-side approval gate before any provider call or task lease is acquired.
+- Do not implement an approval endpoint by trusting client fields such as `verified: true`, `approved: true`, `approverId`, or `used: false`. A future implementation must authenticate a distinct approver identity, bind approval to the exact task and request fingerprint, enforce expiry, and atomically consume a server-side approval record with the task state update and audit event.
+- A separate approver must not inherit admin privileges. Its session should be role-scoped to approval operations only; it must not pass the existing admin-session gate for exports, settings, GitHub OAuth, discipline, or self-healing administration.
+- Required out-of-band configuration for a future second identity must use dedicated Cloudflare Worker Secrets, not frontend variables, source code, or a shared admin credential. Provisioning and rotation must be documented and tested without exposing secret values.
 
 ## Browser request boundaries and payloads
 
