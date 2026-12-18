@@ -33,6 +33,7 @@ jobs:
           node --check app.js
           node --check voice.js
           node --check pwa.js
+          node --check approver.js
           node --check sw.js
           node --check worker/src/index.js
           node --check worker/test/ui-language.browser.cjs
@@ -153,6 +154,10 @@ jobs:
           test -s voice.js
           test -s pwa.js
           test -s sw.js
+          test -s approver.html
+          test -s approver.css
+          test -s approver.js
+          test -s worker/test/approver-ui.test.cjs
           test -s manifest.webmanifest
           test -s manifest.en.webmanifest
           test -s app-icon.svg
