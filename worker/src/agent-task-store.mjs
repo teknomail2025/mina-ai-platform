@@ -87,11 +87,36 @@ export function createAgentTaskRepository(db) {
       return changes(result) === 1 ? { saved: true, version: expectedVersion + 1 } : { saved: false, reason: "concurrent_or_expired_lease" };
     },
 
-    async approve() {
-      // The current identity model has one administrator, so it cannot establish
-      // an independent approver. Keep approval disabled until a separate,
-      // server-verified approver identity and one-time approval ledger exist.
-      return { approved: false, reason: "independent_approver_identity_unavailable" };
+    async approve({ taskId, ownerId, approverId, expectedVersion, approvalId, totpStep, now = Date.now(), expiresAt = now + 300000 }) {
+      if (!safeOwner(ownerId) || !safeOwner(approverId) || ownerId === approverId
+        || typeof taskId !== "string" || !/^[A-Za-z0-9._:-]{8,128}$/.test(taskId)
+        || !Number.isInteger(expectedVersion) || expectedVersion < 1
+        || typeof approvalId !== "string" || !/^[0-9a-f-]{36}$/i.test(approvalId)
+        || !Number.isSafeInteger(totpStep) || totpStep < 0
+        || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 300000) {
+        return { approved: false, reason: "invalid_approval_request" };
+      }
+      if (typeof db.batch !== "function") return { approved: false, reason: "atomic_batch_required" };
+      try {
+        const current = await db.prepare("SELECT request_fingerprint, requires_approval, status, version FROM mina_agent_work_items WHERE id = ? AND owner_id = ?").bind(taskId, ownerId).first();
+        if (!current) return { approved: false, reason: "task_not_found" };
+        if (Number(current.version) !== expectedVersion) return { approved: false, reason: "task_version_conflict" };
+        if (Number(current.requires_approval) !== 1 || !["proposed", "planned", "blocked"].includes(current.status)) return { approved: false, reason: "task_not_awaiting_approval" };
+        if (typeof current.request_fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(current.request_fingerprint)) return { approved: false, reason: "task_fingerprint_invalid" };
+        const fingerprint = current.request_fingerprint;
+        const mfa = db.prepare("INSERT INTO mina_task_approver_mfa_state (approver_id, last_accepted_step, updated_at) VALUES (?, ?, ?) ON CONFLICT(approver_id) DO UPDATE SET last_accepted_step = excluded.last_accepted_step, updated_at = excluded.updated_at WHERE mina_task_approver_mfa_state.last_accepted_step < excluded.last_accepted_step").bind(approverId, totpStep, now);
+        const ledger = db.prepare("INSERT INTO mina_agent_task_approvals (approval_id, task_id, owner_id, requester_id, approver_id, task_version, request_fingerprint, action_scope, status, expires_at, consumed_at, created_at) SELECT ?, id, owner_id, owner_id, ?, version, request_fingerprint, 'execute', 'consumed', ?, ?, ? FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status IN ('proposed','planned','blocked') AND requires_approval = 1 AND request_fingerprint = ? AND owner_id <> ? AND EXISTS (SELECT 1 FROM mina_task_approver_mfa_state WHERE approver_id = ? AND last_accepted_step = ?)").bind(approvalId, approverId, expiresAt, now, now, taskId, ownerId, expectedVersion, fingerprint, approverId, approverId, totpStep);
+        const update = db.prepare("UPDATE mina_agent_work_items SET status = 'planned', requires_approval = 0, approved_at = ?, approved_by = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND version = ? AND status IN ('proposed','planned','blocked') AND requires_approval = 1 AND request_fingerprint = ? AND EXISTS (SELECT 1 FROM mina_agent_task_approvals WHERE approval_id = ? AND task_id = ? AND task_version = ? AND request_fingerprint = ? AND approver_id = ? AND requester_id <> approver_id AND action_scope = 'execute' AND status = 'consumed' AND expires_at > consumed_at AND consumed_at = ?)").bind(now, approverId, now, taskId, ownerId, expectedVersion, fingerprint, approvalId, taskId, expectedVersion, fingerprint, approverId, now);
+        const audit = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT id, owner_id, 'independent_approval_consumed', ?, ? FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status = 'planned' AND requires_approval = 0 AND approved_by = ? AND approved_at = ? AND EXISTS (SELECT 1 FROM mina_agent_task_approvals WHERE approval_id = ? AND task_id = ? AND status = 'consumed' AND consumed_at = ?)").bind(JSON.stringify({ approvalId, approverId, actionScope: "execute", taskVersion: expectedVersion, requestFingerprint: fingerprint, expiresAt }), now, taskId, ownerId, expectedVersion + 1, approverId, now, approvalId, taskId, now);
+        const results = await db.batch([mfa, ledger, update, audit]);
+        if (changes(results?.[0]) !== 1) return { approved: false, reason: "totp_replay_or_conflict" };
+        if (changes(results?.[1]) !== 1) return { approved: false, reason: "approval_ledger_conflict" };
+        if (changes(results?.[2]) !== 1) return { approved: false, reason: "task_version_conflict" };
+        if (changes(results?.[3]) !== 1) return { approved: false, reason: "approval_audit_failed" };
+        return { approved: true, approvalId, taskId, status: "planned", version: expectedVersion + 1, approvedAt: now, approvedBy: approverId, expiresAt };
+      } catch {
+        return { approved: false, reason: "approval_transaction_failed" };
+      }
     },
 
     async claim({ taskId, ownerId, leaseToken, leaseMs = 60000, now = Date.now() }) {
@@ -108,7 +133,7 @@ export function createAgentTaskRepository(db) {
     async recoverExpired({ now = Date.now(), limit = 50 } = {}) {
       const boundedLimit = Math.min(100, Math.max(1, Number.isInteger(limit) ? limit : 50));
       const audit = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT id, owner_id, 'lease_recovered', '{\"checkpointRequired\":true,\"freshApprovalRequired\":true}', ? FROM mina_agent_work_items WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit);
-      const update = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN checkpoint_json IS NULL THEN 'blocked' ELSE 'planned' END, lease_token = NULL, lease_until = NULL, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ?, last_error = 'lease_expired_recovered' WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit);
+      const update = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN checkpoint_json IS NULL THEN 'blocked' ELSE 'planned' END, lease_token = NULL, lease_until = NULL, requires_approval = 1, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ?, last_error = 'lease_expired_recovered' WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit);
       if (typeof db.batch !== "function") return { recovered: 0, reason: "atomic_batch_required" };
       const results = await db.batch([audit, update]);
       return { recovered: changes(results[1]) };
@@ -121,7 +146,7 @@ export function createAgentTaskRepository(db) {
       const decision = evaluateAgentTaskRetry({ failureCode, attemptCount: Number(current.attempt_count || 0) - 1, maxRetries: Number(current.max_retries || 3), now });
       const status = decision.retry ? "planned" : "blocked";
       if (typeof db.batch !== "function") return { recorded: false, reason: "atomic_batch_required" };
-      const update = db.prepare("UPDATE mina_agent_work_items SET status = ?, retry_count = retry_count + ?, next_attempt_at = ?, lease_token = NULL, lease_until = NULL, approved_at = NULL, approved_by = NULL, last_error = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND lease_token = ? AND version = ? AND status = 'in_progress'").bind(status, decision.retry ? 1 : 0, decision.retry ? decision.nextAttemptAt : null, String(failureCode).slice(0, 80), now, taskId, ownerId, leaseToken, expectedVersion);
+      const update = db.prepare("UPDATE mina_agent_work_items SET status = ?, retry_count = retry_count + ?, next_attempt_at = ?, lease_token = NULL, lease_until = NULL, requires_approval = 1, approved_at = NULL, approved_by = NULL, last_error = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND lease_token = ? AND version = ? AND status = 'in_progress'").bind(status, decision.retry ? 1 : 0, decision.retry ? decision.nextAttemptAt : null, String(failureCode).slice(0, 80), now, taskId, ownerId, leaseToken, expectedVersion);
       const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status = ?)").bind(taskId, ownerId, decision.retry ? "retry_scheduled" : "blocked_after_failure", JSON.stringify({ failureCode, retry: decision.retry, nextAttemptAt: decision.nextAttemptAt ?? null }), now, taskId, ownerId, expectedVersion + 1, status);
       const results = await db.batch([update, event]);
       if (changes(results[0]) !== 1) return { recorded: false, reason: "lease_or_version_conflict" };
