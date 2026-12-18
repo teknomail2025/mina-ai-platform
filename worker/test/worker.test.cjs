@@ -1456,7 +1456,9 @@ test("task approver logout revokes the server session and immediately invalidate
     token: login.data.token,
     env: approverEnv
   });
-  assert.equal(repeatedLogout.status, 401);
+  // Logout is intentionally idempotent: repeating it cannot restore the revoked session.
+  assert.equal(repeatedLogout.status, 200);
+  assert.equal(repeatedLogout.data.loggedOut, true);
 });
 
 test("task approver login enforces the shared IP rate limit before credential verification", async () => {
