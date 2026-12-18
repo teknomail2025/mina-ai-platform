@@ -420,7 +420,8 @@ test("60: transient task failure schedules bounded retry and clears lease and pr
   assert.match(statements[0].sql, /retry_count = retry_count \+ \?/);
   assert.match(statements[0].sql, /lease_token = NULL/);
   assert.match(statements[0].sql, /approved_at = NULL/);
-  assert.match(statements[1].sql, /retry_scheduled/);
+  assert.equal(statements[1].values[2], "retry_scheduled");
+  assert.deepEqual(JSON.parse(statements[1].values[3]), { failureCode: "provider_429", retry: true, nextAttemptAt: 2000 });
   assert.equal(statements[0].values[0], "planned");
   assert.equal(statements[0].values[2], 2000);
 });
@@ -447,5 +448,6 @@ test("60: permanent task failure is blocked without scheduling another attempt",
   assert.equal(result.reason, "non_retryable_failure");
   assert.equal(statements[0].values[0], "blocked");
   assert.equal(statements[0].values[2], null);
-  assert.match(statements[1].sql, /blocked_after_failure/);
+  assert.equal(statements[1].values[2], "blocked_after_failure");
+  assert.deepEqual(JSON.parse(statements[1].values[3]), { failureCode: "permission_denied", retry: false, nextAttemptAt: null });
 });
