@@ -210,6 +210,7 @@
     metadata.className = "history-meta";
     metadata.append(
       createMeta("Onaylayan", String(record.approvedBy || "—")),
+      createMeta("Onay kayıt kimliği", String(record.approvalId || "—")),
       createMeta("Görev sürümü", String(record.taskVersion || "—")),
       createMeta("İşlem kapsamı", String(record.actionScope || "—")),
       createMeta("Kayıt durumu", record.status === "consumed" ? "Tek kullanımlık onay tüketildi" : String(record.status || "—")),
