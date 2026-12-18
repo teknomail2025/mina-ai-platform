@@ -180,6 +180,59 @@ export function createAgentTaskRepository(db) {
 
     async claim({ taskId, ownerId, leaseToken, leaseMs = 60000, now = Date.now() }) {
       if (!safeOwner(ownerId) || typeof taskId !== "string" || typeof leaseToken !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(leaseToken) || !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000) return { claimed: false, reason: "invalid_claim" };
+      // An approval is only valid for its short claim window. If the exact
+      // task-version ledger is expired or no longer matches the task, return the
+      // task to the independent-approval queue instead of leaving it permanently
+      // unclaimable with requires_approval = 0.
+      const expiredApprovalDetails = JSON.stringify({
+        reason: "approval_evidence_expired_or_mismatched",
+        freshIndependentApprovalRequired: true
+      });
+      try {
+        const reset = db.prepare(
+          "UPDATE mina_agent_work_items SET requires_approval = 1, approved_at = NULL, approved_by = NULL, " +
+          "version = version + 1, updated_at = ?, last_error = 'independent_approval_expired' " +
+          "WHERE id = ? AND owner_id = ? AND status = 'planned' AND requires_approval = 0 " +
+          "AND (approved_at IS NOT NULL OR approved_by IS NOT NULL) " +
+          "AND EXISTS (SELECT 1 FROM mina_agent_task_approvals approval " +
+          "WHERE approval.task_id = mina_agent_work_items.id AND approval.owner_id = mina_agent_work_items.owner_id " +
+          "AND approval.task_version = mina_agent_work_items.version - 1 AND approval.status = 'consumed' " +
+          "AND (approval.expires_at <= ? OR approval.request_fingerprint <> mina_agent_work_items.request_fingerprint " +
+          "OR approval.requester_id <> mina_agent_work_items.owner_id OR approval.approver_id <> mina_agent_work_items.approved_by " +
+          "OR approval.action_scope <> 'execute'))"
+        ).bind(now, taskId, ownerId, now);
+        const expiryEvent = db.prepare(
+          "INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) " +
+          "SELECT task.id, task.owner_id, 'approval_expired_reapproval_required', ?, ? " +
+          "FROM mina_agent_work_items task JOIN mina_agent_task_approvals approval " +
+          "ON approval.task_id = task.id AND approval.owner_id = task.owner_id " +
+          "AND approval.task_version = task.version - 2 AND approval.status = 'consumed' " +
+          "WHERE task.id = ? AND task.owner_id = ? AND task.status = 'planned' AND task.requires_approval = 1 " +
+          "AND task.approved_at IS NULL AND task.approved_by IS NULL AND task.last_error = 'independent_approval_expired'"
+        ).bind(expiredApprovalDetails, now, taskId, ownerId);
+        const expiryAuditGuard = db.prepare(
+          "UPDATE mina_agent_task_approvals SET status = CASE WHEN EXISTS (" +
+          "SELECT 1 FROM mina_agent_work_items task JOIN mina_agent_work_item_events event " +
+          "ON event.task_id = task.id AND event.owner_id = task.owner_id " +
+          "WHERE task.id = mina_agent_task_approvals.task_id AND task.owner_id = mina_agent_task_approvals.owner_id " +
+          "AND task.version = mina_agent_task_approvals.task_version + 2 AND task.status = 'planned' " +
+          "AND task.requires_approval = 1 AND task.approved_at IS NULL AND task.approved_by IS NULL " +
+          "AND task.last_error = 'independent_approval_expired' " +
+          "AND event.event = 'approval_expired_reapproval_required' AND event.details_json = ? AND event.created_at = ?" +
+          ") THEN 'consumed' ELSE 'audit_missing' END " +
+          "WHERE task_id = ? AND owner_id = ? AND task_version = " +
+          "(SELECT version - 2 FROM mina_agent_work_items WHERE id = ? AND owner_id = ?) AND status = 'consumed'"
+        ).bind(expiredApprovalDetails, now, taskId, ownerId, taskId, ownerId);
+        const expiryResults = await db.batch([reset, expiryEvent, expiryAuditGuard]);
+        if (changes(expiryResults?.[0]) === 1) {
+          if (changes(expiryResults?.[1]) !== 1 || changes(expiryResults?.[2]) !== 1) {
+            return { claimed: false, reason: "approval_expiry_audit_failed" };
+          }
+          return { claimed: false, reason: "approval_expired_reapproval_required" };
+        }
+      } catch {
+        return { claimed: false, reason: "approval_expiry_recovery_failed" };
+      }
       const update = db.prepare("UPDATE mina_agent_work_items SET status = 'in_progress', lease_token = ?, lease_until = ?, attempt_count = attempt_count + 1, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND status = 'planned' AND (lease_until IS NULL OR lease_until <= ?) AND (next_attempt_at IS NULL OR next_attempt_at <= ?) AND requires_approval = 0 AND ((approved_by IS NULL AND approved_at IS NULL) OR (approved_by IS NOT NULL AND approved_at IS NOT NULL AND EXISTS (SELECT 1 FROM mina_agent_task_approvals approval WHERE approval.task_id = mina_agent_work_items.id AND approval.owner_id = mina_agent_work_items.owner_id AND approval.requester_id = mina_agent_work_items.owner_id AND approval.approver_id = mina_agent_work_items.approved_by AND approval.task_version = mina_agent_work_items.version - 1 AND approval.request_fingerprint = mina_agent_work_items.request_fingerprint AND approval.action_scope = 'execute' AND approval.status = 'consumed' AND approval.expires_at > approval.consumed_at AND approval.expires_at > ?))) AND NOT EXISTS (SELECT 1 FROM json_each(mina_agent_work_items.dependencies_json) dep LEFT JOIN mina_agent_work_items parent ON parent.id = dep.value AND parent.owner_id = mina_agent_work_items.owner_id WHERE parent.id IS NULL OR parent.status <> 'completed')").bind(leaseToken, now + leaseMs, now, taskId, ownerId, now, now, now);
       if (typeof db.batch !== "function") return { claimed: false, reason: "atomic_batch_required" };
       const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'claimed', ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND lease_token = ? AND lease_until = ? AND status = 'in_progress')").bind(taskId, ownerId, JSON.stringify({ leaseUntil: now + leaseMs }), now, taskId, ownerId, leaseToken, now + leaseMs);
