@@ -1424,6 +1424,40 @@ test("task approver sessions are always short-lived, non-remembered, and non-cac
   assert.equal(expiredServerSession.status, 401);
 });
 
+test("task approver login enforces the shared IP rate limit before credential verification", async () => {
+  const { worker, adminSessions, loginAttempts } = createWorker();
+  const approverEnv = {
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  };
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const denied = await call(worker, "/api/approver/login", {
+      method: "POST",
+      body: { username: approverEnv.TASK_APPROVER_USERNAME, password: "incorrect-password" },
+      env: approverEnv
+    });
+    assert.equal(denied.status, 401);
+  }
+
+  const limited = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: { username: approverEnv.TASK_APPROVER_USERNAME, password: "incorrect-password" },
+    env: approverEnv
+  });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.response.headers.get("Retry-After"), "900");
+
+  const correctCredentialsStillLimited = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD },
+    env: approverEnv
+  });
+  assert.equal(correctCredentialsStillLimited.status, 429);
+  assert.equal(adminSessions.size, 0);
+  assert.equal(loginAttempts.size, 1);
+});
+
 test("task approver identity must be distinct from the administrator", async () => {
   const {worker}=createWorker();
   const collision=await call(worker,"/api/approver/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD},env:{
