@@ -981,7 +981,7 @@ export default {
     const token=await signSession({sub:env.ADMIN_USERNAME,role:"admin",iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
     return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME,role:"admin"}},200,{...cors,"Cache-Control":"no-store"});
   }
-  const approverTaskApprovalMatch=url.pathname.match(/^\\/api\\/approver\\/tasks\\/([A-Za-z0-9._:-]{8,128})\\/approve$/);
+  const approverTaskApprovalMatch=url.pathname.match(/^\/api\/approver\/tasks\/([A-Za-z0-9._:-]{8,128})\/approve$/);
   if(approverTaskApprovalMatch&&request.method==="POST"){
     if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
     if(!env.TASK_APPROVER_TOTP_SECRET)return json({error:"Görev onaylayıcı TOTP sırrı yapılandırılmamış."},503,cors);
