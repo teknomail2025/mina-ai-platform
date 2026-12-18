@@ -1571,6 +1571,53 @@ test("task approver login enforces the shared IP rate limit before credential ve
   assert.equal(loginAttempts.size, 1);
 });
 
+test("task approver cannot list, inspect, or revoke administrator sessions", async () => {
+  const { worker, adminSessions } = createWorker();
+  const approverEnv = {
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  };
+  const adminLogin = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD },
+    env: approverEnv
+  });
+  const approverLogin = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD },
+    env: approverEnv
+  });
+  assert.equal(adminLogin.status, 200);
+  assert.equal(approverLogin.status, 200);
+
+  const adminPayload = JSON.parse(Buffer.from(adminLogin.data.token.split(".")[0], "base64url").toString("utf8"));
+  const list = await call(worker, "/api/auth/sessions", {
+    token: approverLogin.data.token,
+    env: approverEnv
+  });
+  assert.equal(list.status, 401);
+
+  const revoke = await call(worker, "/api/auth/sessions/" + adminPayload.jti, {
+    method: "DELETE",
+    token: approverLogin.data.token,
+    env: approverEnv
+  });
+  assert.equal(revoke.status, 401);
+  assert.equal(adminSessions.has(adminPayload.jti), true);
+
+  const adminMe = await call(worker, "/api/auth/me", {
+    token: approverLogin.data.token,
+    env: approverEnv
+  });
+  assert.equal(adminMe.status, 401);
+
+  const adminStillActive = await call(worker, "/api/auth/me", {
+    token: adminLogin.data.token,
+    env: approverEnv
+  });
+  assert.equal(adminStillActive.status, 200);
+});
+
 test("task approver identity must be distinct from the administrator", async () => {
   const {worker}=createWorker();
   const collision=await call(worker,"/api/approver/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD},env:{
