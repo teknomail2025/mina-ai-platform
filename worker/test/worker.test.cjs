@@ -3841,3 +3841,35 @@ test("retry and recovery paths invalidate prior approval and require fresh appro
   assert.match(recoveryPath, /approved_by = NULL/);
   assert.match(recoveryPath, /freshApprovalRequired/);
 });
+
+
+test("task claim requires the exact consumed independent approval ledger entry", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      statements.push(sql);
+      return { bind() { return { run: async () => ({ meta: { changes: 1 } }) }; };
+      };
+    },
+    async batch(items) { return items.map(() => ({ meta: { changes: 1 } })); }
+  };
+  const repository = createAgentTaskRepositoryForTests(
+    db,
+    taskSafetyHelpersForTests.validateAgentTaskIdempotency,
+    taskSafetyHelpersForTests.validateAgentTaskApproval,
+    taskSafetyHelpersForTests.evaluateAgentTaskRetry
+  );
+  const result = await repository.claim({
+    taskId: "task-claim-0001", ownerId: "request-owner",
+    leaseToken: "lease-token-0123456789", now: 1_800_000_000_000
+  });
+  assert.equal(result.claimed, true);
+  const claimSql = statements[0];
+  assert.match(claimSql, /requires_approval = 0/);
+  assert.match(claimSql, /mina_agent_task_approvals/);
+  assert.match(claimSql, /approval\.approver_id = mina_agent_work_items\.approved_by/);
+  assert.match(claimSql, /approval\.request_fingerprint = mina_agent_work_items\.request_fingerprint/);
+  assert.match(claimSql, /approval\.action_scope = 'execute'/);
+  assert.match(claimSql, /approval\.status = 'consumed'/);
+  assert.match(claimSql, /approval\.expires_at > approval\.consumed_at/);
+});
