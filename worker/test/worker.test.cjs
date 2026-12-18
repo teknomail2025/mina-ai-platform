@@ -3848,8 +3848,7 @@ test("task claim requires the exact consumed independent approval ledger entry",
   const db = {
     prepare(sql) {
       statements.push(sql);
-      return { bind() { return { run: async () => ({ meta: { changes: 1 } }) }; };
-      };
+      return { bind() { return { run: async () => ({ meta: { changes: 1 } }) }; } };
     },
     async batch(items) { return items.map(() => ({ meta: { changes: 1 } })); }
   };
