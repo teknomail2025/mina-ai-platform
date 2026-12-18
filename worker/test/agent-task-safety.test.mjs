@@ -328,7 +328,7 @@ test("57: Worker exposes the agent-task repository only behind the authenticated
   assert.ok(source.includes('"/api/agent/tasks"'));
   assert.ok(source.includes('"/api/agent/tasks/"'));
   assert.ok(source.includes('expectedVersion'));
-  assert.ok(source.includes('const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;'));
+  assert.ok(source.includes('const { ownerId, idempotencyKey, requestFingerprint, leaseToken, approvalId, ...safe } = task;'));
 });
 
 
