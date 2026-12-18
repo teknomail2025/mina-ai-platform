@@ -67,7 +67,8 @@ const env = {
   ADMIN_USERNAME: "Argion",
   ADMIN_PASSWORD: "a-long-test-password-123",
   SESSION_SECRET: "test-session-secret-that-is-at-least-32-characters",
-  GEMINI_API_KEY: "test-gemini-key"
+  GEMINI_API_KEY: "test-gemini-key",
+  MINA_TASK_EXECUTION_TEST_MODE: "true"
 };
 
 function createWorker(fetchOverride) {
@@ -746,6 +747,47 @@ test("durable task checkpoint payloads are size-limited and only completed tasks
   row.status="completed";row.expires_at=Date.now()-1;
   await worker.scheduled({}, {MINA_DB:mockDb,MINA_FILES:mockR2,ADMIN_USERNAME:env.ADMIN_USERNAME});
   assert.equal(taskStore.has(id),false);
+});
+
+test("legacy task execution fails closed without the test-only execution harness flag", async () => {
+  let providerCalls=0;
+  const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify({summary:"should not run",checkpoint:{},done:true})}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const created=await call(worker,"/api/tasks",{token:login.data.token,body:{title:"Dual control",goal:"Execution must stay locked."}});
+  assert.equal(created.status,201);
+  const id=created.data.task.id;
+  const productionEnv={MINA_TASK_EXECUTION_TEST_MODE:undefined};
+  const advance=await call(worker,"/api/tasks/"+id+"/advance",{token:login.data.token,method:"POST",body:{expectedVersion:created.data.task.version},env:productionEnv});
+  assert.equal(advance.status,423);
+  assert.equal(advance.data.code,"independent_approval_required");
+  const run=await call(worker,"/api/tasks/"+id+"/run",{token:login.data.token,method:"POST",body:{expectedVersion:created.data.task.version,maxAdvances:1},env:productionEnv});
+  assert.equal(run.status,423);
+  assert.equal(run.data.code,"independent_approval_required");
+  const row=taskStore.get(id);
+  assert.equal(row.status,"queued");
+  assert.equal(row.current_step,0);
+  await worker.scheduled({}, {...env,...productionEnv,MINA_DB:mockDb,MINA_FILES:mockR2});
+  assert.equal(providerCalls,0);
+  assert.equal(row.status,"queued");
+});
+
+test("chat task run and continue modes fail closed without independent approval", async () => {
+  let providerCalls=0;
+  const {worker}=createWorker(async ()=>{
+    providerCalls++;
+    return new Response("{}",{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD}});
+  const result=await call(worker,"/api/chat",{token:login.data.token,method:"POST",body:{
+    taskMode:"continue",taskId:"123e4567-e89b-42d3-a456-426614174000",taskExpectedVersion:1,
+    messages:[{role:"user",content:"Göreve devam et."}]
+  },env:{MINA_TASK_EXECUTION_TEST_MODE:undefined}});
+  assert.equal(result.status,423);
+  assert.equal(result.data.code,"independent_approval_required");
+  assert.equal(providerCalls,0);
 });
 
 test("task executor advances one AI step, persists a checkpoint, and completes within its step cap", async () => {
