@@ -229,7 +229,13 @@ test("57: claim and completion audit events are conditional and atomic with leas
   const statements = [];
   const db = {
     prepare(sql) { return { bind(...values) { return { sql, values, async first() { return { attempt_count: 0, max_retries: 3 }; } }; } }; },
-    async batch(items) { statements.push(...items); return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+    async batch(items) {
+      statements.push(...items);
+      if (items[0]?.sql?.includes("SET requires_approval = 1")) {
+        return items.map(() => ({ meta: { changes: 0 } }));
+      }
+      return items.map(() => ({ meta: { changes: 1 } }));
+    }
   };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
