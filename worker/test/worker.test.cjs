@@ -1414,6 +1414,14 @@ test("task approver sessions are always short-lived, non-remembered, and non-cac
 
   const verified = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
   assert.equal(verified.status, 200);
+
+  // The signed token alone is insufficient: the server-side session must still be active.
+  adminSessions.get(payload.jti).expires_at = Math.floor(Date.now() / 1000) - 1;
+  const expiredServerSession = await call(worker, "/api/approver/me", {
+    token: login.data.token,
+    env: approverEnv
+  });
+  assert.equal(expiredServerSession.status, 401);
 });
 
 test("task approver identity must be distinct from the administrator", async () => {
