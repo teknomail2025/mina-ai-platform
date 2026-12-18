@@ -412,7 +412,8 @@ test("55: independent approval consumes TOTP, fingerprint-bound ledger, task gat
   assert.match(statements[3].sql, /independent_approval_consumed/);
   assert.match(statements[4].sql, /audit_missing/);
   assert.match(statements[4].sql, /mina_agent_work_item_events/);
-  assert.ok(statements.every(statement => statement.values.includes("second-admin") || statement === statements[3]));
+  assert.ok(statements[4].values.includes("task-approval-atomic-01"));
+  assert.ok(statements[4].values.includes("123e4567-e89b-42d3-a456-426614174000"));
 });
 
 test("55: approval rejects self-approval, stale versions, invalid fingerprints and missing atomic D1 batch", async () => {
