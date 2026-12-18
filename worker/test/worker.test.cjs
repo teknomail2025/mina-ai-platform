@@ -1424,6 +1424,41 @@ test("task approver sessions are always short-lived, non-remembered, and non-cac
   assert.equal(expiredServerSession.status, 401);
 });
 
+test("task approver logout revokes the server session and immediately invalidates its token", async () => {
+  const { worker, adminSessions } = createWorker();
+  const approverEnv = {
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  };
+  const login = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD },
+    env: approverEnv
+  });
+  assert.equal(login.status, 200);
+  const before = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
+  assert.equal(before.status, 200);
+
+  const logout = await call(worker, "/api/auth/logout", {
+    method: "POST",
+    token: login.data.token,
+    env: approverEnv
+  });
+  assert.equal(logout.status, 200);
+  assert.equal(logout.data.loggedOut, true);
+  const payload = JSON.parse(Buffer.from(login.data.token.split(".")[0], "base64url").toString("utf8"));
+  assert.equal(adminSessions.has(payload.jti), false);
+
+  const after = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
+  assert.equal(after.status, 401);
+  const repeatedLogout = await call(worker, "/api/auth/logout", {
+    method: "POST",
+    token: login.data.token,
+    env: approverEnv
+  });
+  assert.equal(repeatedLogout.status, 401);
+});
+
 test("task approver login enforces the shared IP rate limit before credential verification", async () => {
   const { worker, adminSessions, loginAttempts } = createWorker();
   const approverEnv = {
