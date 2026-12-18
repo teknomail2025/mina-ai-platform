@@ -682,6 +682,23 @@ function publicAgentTask(task) {
   const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;
   return safe;
 }
+function publicApprovalTask(task) {
+  if (!task) return null;
+  return {
+    id: task.id,
+    title: task.title,
+    description: task.description,
+    priority: task.priority,
+    status: task.status,
+    dueAt: task.dueAt,
+    dependencies: task.dependencies,
+    tags: task.tags,
+    requiresApproval: task.requiresApproval,
+    version: task.version,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt
+  };
+}
 async function fingerprintAgentTaskRequest(value) {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -965,6 +982,17 @@ export default {
   if(url.pathname==="/api/approver/me"&&request.method==="GET"){
     if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
     return json({authenticated:true,user:{username:env.TASK_APPROVER_USERNAME,role:"task_approver"}},200,{...cors,"Cache-Control":"no-store"});
+  }
+  if(url.pathname==="/api/approver/agent/tasks"&&request.method==="GET"){
+    if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
+    if(!env.MINA_DB||!env.ADMIN_USERNAME)return json({error:"Görev onay kuyruğu veritabanı kullanılamıyor."},503,cors);
+    try{
+      const repository=createAgentTaskRepository(env.MINA_DB);
+      const tasks=await repository.listPendingApprovals(env.ADMIN_USERNAME,{limit:100});
+      return json({tasks:tasks.map(publicApprovalTask)},200,{...cors,"Cache-Control":"no-store"});
+    }catch{
+      return json({error:"Bağımsız onay bekleyen görevler okunamadı."},503,cors);
+    }
   }
   const approverTaskMatch=url.pathname.match(/^\/api\/approver\/agent\/tasks\/([A-Za-z0-9._:-]{8,128})\/approve$/);
   if(approverTaskMatch&&request.method==="POST"){
