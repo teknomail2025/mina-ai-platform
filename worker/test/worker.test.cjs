@@ -3806,7 +3806,7 @@ test("independent approver console is isolated, session-only, accessible and avo
   assert.match(script, /\/api\/approver\/agent\/tasks/);
   assert.match(script, /textContent/);
   const logoutStart = script.indexOf('document.getElementById("approverLogoutButton")');
-  const logoutEnd = script.indexOf("\\n  });", logoutStart);
+  const logoutEnd = script.indexOf("\n  });", logoutStart);
   assert.ok(logoutStart >= 0 && logoutEnd > logoutStart, "approver logout handler must exist");
   const logoutHandler = script.slice(logoutStart, logoutEnd);
   const revokeCall = logoutHandler.indexOf('"/api/auth/logout"');
