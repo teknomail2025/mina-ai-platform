@@ -53,7 +53,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
     'const isTaskApproverSessionPrincipal = (payload, approver, admin) => !!payload && payload.sub === approver && approver !== admin && payload.role === "task_approver";',
     'const isTextFilePayload = bytes => bytes instanceof Uint8Array && bytes.length > 0 && !bytes.some(byte => byte === 0 || byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) && (() => { try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; } })();',
     'const apiSecurityHeaders = () => ({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });',
-    'const verifyTotp = async (secret, code, options = {}) => ({ valid: code === "123456", matchedStep: Number(options.lastAcceptedStep ?? -1) + 1 });',
+    'const verifyTotp = async (secret, code, options = {}) => { const matchedStep = 123; return { valid: code === "123456" && matchedStep > Number(options.lastAcceptedStep ?? -1), matchedStep }; };',
     'const recordAdminSecurityEvent = async (db) => { if (db.failSecurityEvent) throw new Error("audit unavailable"); return { id: "test-event", severity: "info" }; };',
     'const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {'
   ].join("\n"))
@@ -432,6 +432,8 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
   assert.equal(login.status, 200);
   const payload = JSON.parse(Buffer.from(login.data.token.split(".")[0], "base64url").toString("utf8"));
   const rows = new Map();
+  const approvals = new Map();
+  const approverMfaState = new Map();
   const sessions = new Map([[payload.jti, payload.exp]]);
   const changed = count => ({ meta: { changes: count } });
   const agentDb = {
@@ -442,6 +444,8 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
             sql, values,
             async first() {
               if (sql.includes("mina_admin_sessions")) return sessions.has(values[0]) && sessions.get(values[0]) > values[1] ? { jti: values[0] } : null;
+              if (sql.startsWith("SELECT last_accepted_step FROM mina_task_approver_mfa_state")) { const step=approverMfaState.get(values[0]); return step===undefined?null:{last_accepted_step:step}; }
+              if (sql.startsWith("INSERT INTO mina_task_approver_mfa_state") && sql.includes("RETURNING last_accepted_step")) { const previous=approverMfaState.get(values[0])??-1; if(values[1]<=previous)return null; approverMfaState.set(values[0],values[1]); return {last_accepted_step:values[1]}; }
               if (sql.startsWith("SELECT id, request_fingerprint FROM mina_agent_work_items")) {
                 const row = [...rows.values()].find(item => item.owner_id === values[0] && item.idempotency_key === values[1]);
                 return row ? { id: row.id, request_fingerprint: row.request_fingerprint } : null;
@@ -465,15 +469,37 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
       if (statement.sql.startsWith("INSERT INTO mina_agent_work_items")) {
         const [id, ownerId, title, description, priority, dueAt, dependenciesJson, tagsJson, requiresApproval, idempotencyKey, requestFingerprint, createdAt, updatedAt] = values;
         if ([...rows.values()].some(row => row.owner_id === ownerId && row.idempotency_key === idempotencyKey)) throw new Error("unique idempotency key");
-        rows.set(id, { id, owner_id: ownerId, title, description, priority, status: "proposed", due_at: dueAt, dependencies_json: dependenciesJson, tags_json: tagsJson, requires_approval: requiresApproval, idempotency_key: idempotencyKey, request_fingerprint: requestFingerprint, checkpoint_json: null, lease_token: null, lease_until: null, attempt_count: 0, retry_count: 0, next_attempt_at: null, max_retries: 3, approved_at: null, approved_by: null, last_error: null, version: 1, created_at: createdAt, updated_at: updatedAt });
+        rows.set(id, { id, owner_id: ownerId, title, description, priority, status: "proposed", due_at: dueAt, dependencies_json: dependenciesJson, tags_json: tagsJson, requires_approval: requiresApproval, idempotency_key: idempotencyKey, request_fingerprint: requestFingerprint, checkpoint_json: null, lease_token: null, lease_until: null, attempt_count: 0, retry_count: 0, next_attempt_at: null, max_retries: 3, approved_at: null, approved_by: null, approval_id: null, last_error: null, version: 1, created_at: createdAt, updated_at: updatedAt });
         return [changed(1), changed(1)];
       }
       if (statement.sql.startsWith("UPDATE mina_agent_work_items SET status = ?")) {
         const [status, note, now, id, ownerId, expectedVersion, fromStatus] = values;
         const row = rows.get(id);
         if (!row || row.owner_id !== ownerId || row.version !== expectedVersion || row.status !== fromStatus) return [changed(0), changed(0)];
-        Object.assign(row, { status, last_error: note, version: row.version + 1, updated_at: now });
+        Object.assign(row, { status, last_error: note, approved_at: null, approved_by: null, approval_id: null, version: row.version + 1, updated_at: now });
         return [changed(1), changed(1)];
+      }
+      if (statement.sql.startsWith("INSERT INTO mina_agent_task_approvals")) {
+        const [approvalId, requesterId, approverId, actionScope, expiresAt, consumedAt, createdAt, taskId, ownerId, expectedVersion, fingerprint] = values;
+        const row = rows.get(taskId);
+        const duplicate = [...approvals.values()].some(item => item.task_id === taskId && item.owner_id === ownerId && item.task_version === expectedVersion && item.action_scope === actionScope);
+        if (!row || row.owner_id !== ownerId || row.version !== expectedVersion || row.status !== "planned" || row.requires_approval !== 1 || row.request_fingerprint !== fingerprint || requesterId !== ownerId || approverId === ownerId || actionScope !== "execute" || duplicate) return [changed(0), changed(0), changed(0)];
+        approvals.set(approvalId, { id: approvalId, task_id: taskId, owner_id: ownerId, requester_id: requesterId, approver_id: approverId, request_fingerprint: fingerprint, action_scope: actionScope, task_version: expectedVersion, approved_version: expectedVersion + 1, expires_at: expiresAt, status: "consumed", consumed_at: consumedAt, created_at: createdAt });
+        const [, , , , , , , , , , , , ,] = values;
+        return [changed(1), changed(1), changed(1)];
+      }
+      if (statement.sql.startsWith("UPDATE mina_agent_work_items SET approved_at")) {
+        const [approvedAt, approvedBy, approvalId, updatedAt, taskId, ownerId, expectedVersion, fingerprint, ledgerId, ledgerTaskId, ledgerOwnerId, approvedVersion, now] = values;
+        const row = rows.get(taskId), approval = approvals.get(ledgerId);
+        if (!row || row.owner_id !== ownerId || row.version !== expectedVersion || row.status !== "planned" || row.requires_approval !== 1 || row.request_fingerprint !== fingerprint || !approval || approval.task_id !== ledgerTaskId || approval.owner_id !== ledgerOwnerId || approval.approved_version !== approvedVersion || approval.expires_at <= now) return [changed(0), changed(0), changed(0)];
+        Object.assign(row, { approved_at: approvedAt, approved_by: approvedBy, approval_id: approvalId, version: row.version + 1, updated_at: updatedAt });
+        return [changed(1), changed(1), changed(1)];
+      }
+      if (statement.sql.startsWith("INSERT INTO mina_agent_work_item_events")) {
+        const [taskId, ownerId, details, createdAt, approvalId] = values;
+        const row = rows.get(taskId);
+        if (!row || row.owner_id !== ownerId || row.approval_id !== approvalId || row.version !== (approvals.get(approvalId)?.approved_version)) return [changed(0)];
+        return [changed(1)];
       }
       throw new Error("Unexpected agent D1 batch: " + statement.sql);
     }
@@ -503,6 +529,27 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
   assert.equal(transitioned.data.task.version, 2);
   const stale = await call(worker, "/api/agent/tasks/" + taskId + "/transition", { method: "POST", body: { expectedVersion: 1, nextStatus: "cancelled" }, token, env: { MINA_DB: agentDb } });
   assert.equal(stale.status, 409);
+
+  const approverEnv = { TASK_APPROVER_USERNAME: "MinaReviewer", TASK_APPROVER_PASSWORD: "separate-reviewer-password-123", TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP" };
+  const approverLogin = await call(worker, "/api/approver/login", { method: "POST", body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD }, env: approverEnv });
+  assert.equal(approverLogin.status, 200);
+  const approverPayload = JSON.parse(Buffer.from(approverLogin.data.token.split(".")[0], "base64url").toString("utf8"));
+  sessions.set(approverPayload.jti, approverPayload.exp);
+
+  const missingTotp = await call(worker, "/api/approver/tasks/" + taskId + "/approve", { token: approverLogin.data.token, body: { expectedVersion: 2, actionScope: "execute" }, env: { MINA_DB: agentDb, ...approverEnv } });
+  assert.equal(missingTotp.status, 403);
+  const approved = await call(worker, "/api/approver/tasks/" + taskId + "/approve", { token: approverLogin.data.token, body: { expectedVersion: 2, actionScope: "execute" }, headers: { "X-Mina-TOTP": "123456" }, env: { MINA_DB: agentDb, ...approverEnv } });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.data.approved, true);
+  assert.equal(approved.data.version, 3);
+  assert.equal(rows.get(taskId).approved_by, "MinaReviewer");
+  assert.ok(rows.get(taskId).approval_id);
+  assert.equal(approvals.get(rows.get(taskId).approval_id).request_fingerprint, rows.get(taskId).request_fingerprint);
+
+  const replayedTotp = await call(worker, "/api/approver/tasks/" + taskId + "/approve", { token: approverLogin.data.token, body: { expectedVersion: 3, actionScope: "execute" }, headers: { "X-Mina-TOTP": "123456" }, env: { MINA_DB: agentDb, ...approverEnv } });
+  assert.equal(replayedTotp.status, 403, "a TOTP step may only be consumed once");
+  const adminCannotApprove = await call(worker, "/api/approver/tasks/" + taskId + "/approve", { token, body: { expectedVersion: 3, actionScope: "execute" }, headers: { "X-Mina-TOTP": "123456" }, env: { MINA_DB: agentDb, ...approverEnv } });
+  assert.equal(adminCannotApprove.status, 401, "the requester/admin session is not an approver session");
 });
 
 test("durable tasks are owner-scoped, versioned, resumable, and bounded", async () => {
