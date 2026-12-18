@@ -42,6 +42,14 @@ Worker üzerinde aşağıdaki gizli değişkenler gerekir:
 - `SESSION_SECRET`: Oturum imzalama anahtarı; en az 32 karakter olmalıdır.
 - `GEMINI_API_KEY`: Gemini sohbeti, görsel anlama, görsel üretimi ve web araştırması için API anahtarı.
 
+Bağımsız görev onaylayıcısını etkinleştirmek için ayrıca üç ayrı Cloudflare Worker Secret gerekir:
+
+- `TASK_APPROVER_USERNAME`: Yönetici hesabından farklı ikinci kimlik.
+- `TASK_APPROVER_PASSWORD`: Yalnızca onaylayıcı hesabına ait güçlü parola.
+- `TASK_APPROVER_TOTP_SECRET`: Onaylayıcıya ait ayrı TOTP tohumu.
+
+Bu üç değer tanımlı değilse bağımsız onaylayıcı girişi kapalı kalır. Onaylayıcı hesabı yönetici yetkisi kazanmaz. Ayrı web ekranı `/approver.html` adresindedir; oturum yalnızca sekme oturum depolamasında tutulur. Bu PR secret değerlerini oluşturmaz veya dağıtıma uygulamaz.
+
 İsteğe bağlı sağlayıcı anahtarları:
 
 - `OPENAI_API_KEY`
