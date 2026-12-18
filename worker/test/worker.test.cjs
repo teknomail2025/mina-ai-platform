@@ -509,7 +509,12 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
         const [detailsJson,auditAt,auditTaskId,auditOwnerId,auditVersion,auditApprover,auditApprovedAt,auditApprovalId]=auditValues;
         if(row.id!==auditTaskId||row.owner_id!==auditOwnerId||row.version!==auditVersion||row.approved_by!==auditApprover||row.approved_at!==auditApprovedAt||!approvalLedger.has(auditApprovalId))return [changed(1),changed(1),changed(1),changed(0)];
         approvalEvents.push({task_id:auditTaskId,owner_id:auditOwnerId,event:"independent_approval_consumed",details_json:detailsJson,created_at:auditAt});
-        return [changed(1),changed(1),changed(1),changed(1)];
+        const guardValues=statements[4].values;
+        const [guardTaskId,guardOwnerId,guardDetails,guardAt,guardApprovalId]=guardValues;
+        const guardLedger=approvalLedger.get(guardApprovalId);
+        const guardEvent=approvalEvents.some(event=>event.task_id===guardTaskId&&event.owner_id===guardOwnerId&&event.details_json===guardDetails&&event.created_at===guardAt);
+        if(!guardLedger||!guardEvent)return [changed(1),changed(1),changed(1),changed(1),changed(0)];
+        return [changed(1),changed(1),changed(1),changed(1),changed(1)];
       }
       throw new Error("Unexpected agent D1 batch: " + statement.sql);
     }
