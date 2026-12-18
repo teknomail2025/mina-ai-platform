@@ -1380,6 +1380,30 @@ test("task approver has a separate role-scoped login and cannot access admin API
   assert.equal(revoked.status,401);
 });
 
+test("approver login rejects untrusted browser origins before rate-limit or session writes", async () => {
+  const { worker, adminSessions, loginAttempts } = createWorker();
+  const request = new Request("https://mina-test.workers.dev/api/approver/login", {
+    method: "POST",
+    headers: {
+      Origin: "https://attacker.example",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      username: "MinaReviewer",
+      password: "separate-reviewer-password-123"
+    })
+  });
+  const response = await worker.fetch(request, {
+    ...env,
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  });
+  assert.equal(response.status, 403);
+  assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "https://attacker.example");
+  assert.equal(adminSessions.size, 0);
+  assert.equal(loginAttempts.size, 0, "untrusted origin must be rejected before rate-limit writes");
+});
+
 test("task approver sessions are always short-lived, non-remembered, and non-cacheable", async () => {
   const { worker, adminSessions } = createWorker();
   const approverEnv = {
