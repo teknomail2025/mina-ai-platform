@@ -1,4 +1,4 @@
-import { validateAgentTaskIdempotency, validateAgentTaskApproval, evaluateAgentTaskRetry } from "./agent-task-safety.mjs";
+import { validateAgentTaskIdempotency, evaluateAgentTaskRetry } from "./agent-task-safety.mjs";
 
 function changes(result) { return Number(result?.meta?.changes ?? result?.changes ?? 0); }
 const REPOSITORY_TRANSITIONS = {
@@ -87,22 +87,16 @@ export function createAgentTaskRepository(db) {
       return changes(result) === 1 ? { saved: true, version: expectedVersion + 1 } : { saved: false, reason: "concurrent_or_expired_lease" };
     },
 
-    async approve({ taskId, ownerId, task, approval, expectedVersion = task?.version, now = Date.now() }) {
-      const checked = validateAgentTaskApproval({ task, approval, now });
-      if (!checked.valid) return { approved: false, reason: checked.reason };
-      if (!safeOwner(ownerId) || task.id !== taskId || !Number.isInteger(expectedVersion) || expectedVersion < 1) return { approved: false, reason: "invalid_owner_or_task_or_version" };
-      if (typeof db.batch !== "function") return { approved: false, reason: "atomic_batch_required" };
-      const update = db.prepare("UPDATE mina_agent_work_items SET approved_at = ?, approved_by = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND status = 'planned' AND approved_at IS NULL AND version = ?").bind(now, approval.approverId, now, taskId, ownerId, expectedVersion);
-      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'approved', ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND approved_at = ? AND approved_by = ? AND version = ? )").bind(taskId, ownerId, JSON.stringify({ approvalId: checked.approvalId, approverId: approval.approverId, version: expectedVersion + 1 }), now, taskId, ownerId, now, approval.approverId, expectedVersion + 1);
-      const results = await db.batch([update, event]);
-      if (changes(results[0]) !== 1) return { approved: false, reason: "task_not_approvable_or_already_approved" };
-      if (changes(results[1]) !== 1) return { approved: false, reason: "event_record_failed" };
-      return { approved: true, approvalId: checked.approvalId };
+    async approve() {
+      // The current identity model has one administrator, so it cannot establish
+      // an independent approver. Keep approval disabled until a separate,
+      // server-verified approver identity and one-time approval ledger exist.
+      return { approved: false, reason: "independent_approver_identity_unavailable" };
     },
 
     async claim({ taskId, ownerId, leaseToken, leaseMs = 60000, now = Date.now() }) {
       if (!safeOwner(ownerId) || typeof taskId !== "string" || typeof leaseToken !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(leaseToken) || !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000) return { claimed: false, reason: "invalid_claim" };
-      const update = db.prepare("UPDATE mina_agent_work_items SET status = 'in_progress', lease_token = ?, lease_until = ?, attempt_count = attempt_count + 1, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND status = 'planned' AND (lease_until IS NULL OR lease_until <= ?) AND (next_attempt_at IS NULL OR next_attempt_at <= ?) AND (requires_approval = 0 OR approved_at IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM json_each(mina_agent_work_items.dependencies_json) dep LEFT JOIN mina_agent_work_items parent ON parent.id = dep.value AND parent.owner_id = mina_agent_work_items.owner_id WHERE parent.id IS NULL OR parent.status <> 'completed')").bind(leaseToken, now + leaseMs, now, taskId, ownerId, now, now);
+      const update = db.prepare("UPDATE mina_agent_work_items SET status = 'in_progress', lease_token = ?, lease_until = ?, attempt_count = attempt_count + 1, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND status = 'planned' AND (lease_until IS NULL OR lease_until <= ?) AND (next_attempt_at IS NULL OR next_attempt_at <= ?) AND requires_approval = 0 AND NOT EXISTS (SELECT 1 FROM json_each(mina_agent_work_items.dependencies_json) dep LEFT JOIN mina_agent_work_items parent ON parent.id = dep.value AND parent.owner_id = mina_agent_work_items.owner_id WHERE parent.id IS NULL OR parent.status <> 'completed')").bind(leaseToken, now + leaseMs, now, taskId, ownerId, now, now);
       if (typeof db.batch !== "function") return { claimed: false, reason: "atomic_batch_required" };
       const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'claimed', ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND lease_token = ? AND lease_until = ? AND status = 'in_progress')").bind(taskId, ownerId, JSON.stringify({ leaseUntil: now + leaseMs }), now, taskId, ownerId, leaseToken, now + leaseMs);
       const results = await db.batch([update, event]);
