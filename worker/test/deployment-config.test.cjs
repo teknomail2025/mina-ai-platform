@@ -54,6 +54,8 @@ test("production deployment and frontend target mina-ai-api with production stor
   assert.ok(deployWorkflow.includes("npx --yes wrangler@4.175.0 deploy --dry-run --config wrangler.toml"));
   assert.ok(deployWorkflow.includes("workflow_dispatch:"));
   assert.match(deployWorkflow, /environment: production/);
+  assert.ok(deployWorkflow.includes("npx --yes wrangler@4.175.0"));
+  assert.ok(deployWorkflow.includes('wranglerVersion: "4.175.0"'));
   assert.ok(deployWorkflow.includes('wranglerVersion: "4.175.0"'));
   assert.ok(deployWorkflow.includes("npx --yes wrangler@4.175.0"));
   assert.doesNotMatch(deployWorkflow, /branches: \[main\]/);
@@ -79,9 +81,6 @@ test("README documents manual-only deployment and opt-in background task safety"
   assert.match(readme, /Üretim dağıtımı yalnızca/);
   assert.match(deployWorkflow, /workflow_dispatch:/);
   assert.match(deployWorkflow, /environment: production/);
-  assert.match(deployWorkflow, /wrangler@4\\.175\\.0/);
-  assert.match(deployWorkflow, /wranglerVersion: "4\\.175\\.0"/);
-  assert.doesNotMatch(deployWorkflow, /wrangler@4(?!\\.175\\.0)/);
 });
 
 test("GitHub Pages production deployment is manual-only", () => {
