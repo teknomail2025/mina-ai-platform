@@ -7,7 +7,7 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Mina AI · Bağımsız Görev Onayı</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <link rel="stylesheet" href="./approver.css?v=20261218-1">
+  <link rel="stylesheet" href="./approver.css?v=20261218-2">
 </head>
 <body>
   <main class="page-shell">
@@ -45,11 +45,22 @@
       </div>
       <p class="message" id="queueMessage" role="status" aria-live="polite"></p>
       <div class="task-list" id="approverTaskList" aria-live="polite"></div>
+      <section class="approval-history" aria-labelledby="approvalHistoryTitle">
+        <div class="history-heading">
+          <div>
+            <p class="eyebrow">DENETİM KAYITLARI</p>
+            <h2 id="approvalHistoryTitle">Son görev onayları</h2>
+          </div>
+          <button class="secondary-button" id="refreshApprovalHistoryButton" type="button">Geçmişi yenile</button>
+        </div>
+        <p class="message" id="approvalHistoryMessage" role="status" aria-live="polite"></p>
+        <div class="history-list" id="approvalHistoryList" aria-live="polite"></div>
+      </section>
       <p class="footnote">Onay tek kullanımlıdır. Her görev onayı için yeni bir TOTP adımı gerekir. Bu ekran görev çalıştırmaz; yalnızca onay kaydı oluşturur.</p>
     </section>
 
     <footer class="page-footer">Mina AI · Bağımsız görev onay sistemi</footer>
   </main>
-  <script src="./approver.js?v=20261218-1" defer></script>
+  <script src="./approver.js?v=20261218-2" defer></script>
 </body>
 </html>
