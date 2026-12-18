@@ -620,3 +620,7 @@ body{background:radial-gradient(ellipse at 72% -12%,#30234b 0%,transparent 38%),
 :root[data-theme="light"] .bubble{background:#fff;border-color:#e4deeb}
 :root[data-theme="light"] .user .bubble{background:#f0e9fb;border-color:#dcd0f0}
 :root[data-theme="light"] .sidebar-profile{background:#fff;border-color:#e2dbea}
+
+/* Separate independent task approver entry */
+.approver-entry-link{display:block;margin-top:4px;text-align:center;color:#c4b1f5;font-size:11px;text-decoration:none}
+.approver-entry-link:hover{text-decoration:underline;color:#e2d7ff}
