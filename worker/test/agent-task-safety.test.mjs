@@ -339,7 +339,7 @@ test("57: repository independently allowlists lifecycle transitions", async () =
   assert.equal(result.reason, "invalid_status_transition");
 });
 
-test("57: task approval fails closed until a distinct approver identity and one-time ledger exist", async () => {
+test("55: task approval rejects self-approval before touching D1", async () => {
   let prepared = 0, batches = 0;
   const db = {
     prepare() { prepared++; return { bind() { return {}; } }; },
@@ -348,14 +348,14 @@ test("57: task approval fails closed until a distinct approver identity and one-
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
   const result = await repo.approve({
-    taskId: task.id, ownerId: "admin-001", task: { ...task, version: 7 },
-    approval: validApproval, expectedVersion: 7, now: 1000
+    taskId: "task-self-approval-01", ownerId: "admin-001", approverId: "admin-001",
+    expectedVersion: 7, approvalId: "123e4567-e89b-42d3-a456-426614174002",
+    totpStep: 100, now: 1000, expiresAt: 2000
   });
-  assert.deepEqual(result, { approved: false, reason: "independent_approver_identity_unavailable" });
-  assert.equal(prepared, 0, "unverified approval must not reach D1");
-  assert.equal(batches, 0, "unverified approval must not mutate task state");
+  assert.deepEqual(result, { approved: false, reason: "invalid_approval_request" });
+  assert.equal(prepared, 0, "self-approval must not reach D1");
+  assert.equal(batches, 0, "self-approval must not mutate task state");
 });
-
 
 test("57: malformed persisted dependency, tag and checkpoint JSON fail closed", async () => {
   const row = {
@@ -372,4 +372,100 @@ test("57: malformed persisted dependency, tag and checkpoint JSON fail closed", 
   assert.deepEqual(mapped.dependencies, []);
   assert.deepEqual(mapped.tags, []);
   assert.equal(mapped.checkpoint, null);
+});
+
+
+test("55: independent approval consumes TOTP, fingerprint-bound ledger, task gate and audit in one atomic batch", async () => {
+  const fingerprint = "f".repeat(64);
+  const statements = [];
+  const taskRow = { request_fingerprint: fingerprint, requires_approval: 1, status: "proposed", version: 7 };
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values, async first() {
+        if (sql.startsWith("SELECT request_fingerprint")) return { ...taskRow };
+        return null;
+      } }; } };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return items.map(() => ({ meta: { changes: 1 } }));
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const result = await repo.approve({
+    taskId: "task-approval-atomic-01", ownerId: "admin-owner", approverId: "second-admin",
+    expectedVersion: 7, approvalId: "123e4567-e89b-42d3-a456-426614174000",
+    totpStep: 900, now: 100000, expiresAt: 400000
+  });
+  assert.equal(result.approved, true);
+  assert.equal(result.version, 8);
+  assert.equal(statements.length, 5);
+  assert.match(statements[0].sql, /mina_task_approver_mfa_state/);
+  assert.match(statements[0].sql, /last_accepted_step < excluded.last_accepted_step/);
+  assert.match(statements[0].sql, /last_approval_id = excluded.last_approval_id/);
+  assert.ok(statements[0].values.includes("123e4567-e89b-42d3-a456-426614174000"));
+  assert.match(statements[1].sql, /INSERT INTO mina_agent_task_approvals/);
+  assert.match(statements[1].sql, /request_fingerprint = \?/);
+  assert.match(statements[1].sql, /owner_id <> \?/);
+  assert.match(statements[1].sql, /last_approval_id = \?/);
+  assert.match(statements[2].sql, /requires_approval = 0/);
+  assert.match(statements[2].sql, /approved_by = \?/);
+  assert.match(statements[2].sql, /status = 'consumed'/);
+  assert.match(statements[3].sql, /independent_approval_consumed/);
+  assert.match(statements[4].sql, /audit_missing/);
+  assert.match(statements[4].sql, /mina_agent_work_item_events/);
+  assert.ok(statements[4].values.includes("task-approval-atomic-01"));
+  assert.ok(statements[4].values.includes("123e4567-e89b-42d3-a456-426614174000"));
+});
+
+test("55: approval rejects self-approval, stale versions, invalid fingerprints and missing atomic D1 batch", async () => {
+  const base = { taskId: "task-approval-atomic-02", ownerId: "admin-owner", approverId: "second-admin", expectedVersion: 2, approvalId: "123e4567-e89b-42d3-a456-426614174001", totpStep: 12, now: 1000, expiresAt: 2000 };
+  const selfDb = { prepare() { throw new Error("must not read"); }, async batch() { throw new Error("must not write"); } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  assert.equal((await createAgentTaskRepository(selfDb).approve({ ...base, approverId: "admin-owner" })).reason, "invalid_approval_request");
+  assert.equal((await createAgentTaskRepository({ prepare() { return { bind() { return { async first() { return { request_fingerprint: "a".repeat(64), requires_approval: 1, status: "planned", version: 3 }; } }; } }; }, async batch() {} }).approve(base)).reason, "task_version_conflict");
+  assert.equal((await createAgentTaskRepository({ prepare() { return { bind() { return { async first() { return { request_fingerprint: "not-a-fingerprint", requires_approval: 1, status: "planned", version: 2 }; } }; } }; }, async batch() {} }).approve(base)).reason, "task_fingerprint_invalid");
+  assert.equal((await createAgentTaskRepository({ prepare() { return { bind() { return { async first() { return { request_fingerprint: "a".repeat(64), requires_approval: 1, status: "planned", version: 2 }; } }; } }; } }).approve(base)).reason, "atomic_batch_required");
+});
+
+test("55: a previously consumed TOTP step cannot authorize a different approval attempt", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values, async first() {
+        if (sql.startsWith("SELECT request_fingerprint")) return { request_fingerprint: "b".repeat(64), requires_approval: 1, status: "planned", version: 4 };
+        return null;
+      } }; } };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return [{ meta: { changes: 0 } }, ...items.slice(1).map(() => ({ meta: { changes: 0 } }))];
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const result = await createAgentTaskRepository(db).approve({
+    taskId: "task-approval-replay-01", ownerId: "admin-owner", approverId: "second-admin",
+    expectedVersion: 4, approvalId: "123e4567-e89b-42d3-a456-426614174003",
+    totpStep: 900, now: 100000, expiresAt: 400000
+  });
+  assert.equal(result.approved, false);
+  assert.equal(result.reason, "totp_replay_or_conflict");
+  assert.match(statements[1].sql, /last_approval_id = \?/);
+  assert.ok(statements[1].values.includes("123e4567-e89b-42d3-a456-426614174003"));
+});
+
+test("58 and 60: lease recovery and retry always restore the fresh approval requirement", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) { return { bind(...values) { return { sql, values, async first() { return { attempt_count: 1, max_retries: 3 }; } }; } }; },
+    async batch(items) { statements.push(...items); return items.map(() => ({ meta: { changes: 1 } })); }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  await repo.recoverExpired({ now: 5000 });
+  assert.match(statements[1].sql, /requires_approval = 1/);
+  statements.length = 0;
+  await repo.recordFailure({ taskId: "task-approval-atomic-03", ownerId: "admin-owner", leaseToken: "lease-token-000001", failureCode: "provider_429", expectedVersion: 4, now: 6000 });
+  assert.match(statements[0].sql, /requires_approval = 1/);
 });
