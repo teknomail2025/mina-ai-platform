@@ -10,7 +10,7 @@ const safetySource = fs.readFileSync(path.join(workerDir, "src/agent-task-safety
   .replace(/^export function /gm, "function ");
 const safety = new Function(safetySource + "\nreturn { validateAgentTaskIdempotency, validateAgentTaskApproval, evaluateAgentTaskRetry };")();
 const storeSource = fs.readFileSync(path.join(workerDir, "src/agent-task-store.mjs"), "utf8")
-  .replace(/^import .*;\\s*/m, "")
+  .replace(/^import .*;\s*/m, "")
   .replace(/^export function /gm, "function ");
 const createAgentTaskRepository = new Function(
   "validateAgentTaskIdempotency", "validateAgentTaskApproval", "evaluateAgentTaskRetry",
