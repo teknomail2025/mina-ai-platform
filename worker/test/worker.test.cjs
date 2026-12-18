@@ -485,21 +485,15 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
         const duplicate = [...approvals.values()].some(item => item.task_id === taskId && item.owner_id === ownerId && item.task_version === expectedVersion && item.action_scope === actionScope);
         if (!row || row.owner_id !== ownerId || row.version !== expectedVersion || row.status !== "planned" || row.requires_approval !== 1 || row.request_fingerprint !== fingerprint || requesterId !== ownerId || approverId === ownerId || actionScope !== "execute" || duplicate) return [changed(0), changed(0), changed(0)];
         approvals.set(approvalId, { id: approvalId, task_id: taskId, owner_id: ownerId, requester_id: requesterId, approver_id: approverId, request_fingerprint: fingerprint, action_scope: actionScope, task_version: expectedVersion, approved_version: expectedVersion + 1, expires_at: expiresAt, status: "consumed", consumed_at: consumedAt, created_at: createdAt });
-        const [, , , , , , , , , , , , ,] = values;
+        const update = statements[1], updateValues = update.values;
+        const [approvedAt, approvedBy, taskApprovalId, updatedAt, updateTaskId, updateOwnerId, updateExpectedVersion, updateFingerprint, ledgerId, ledgerTaskId, ledgerOwnerId, approvedVersion, now] = updateValues;
+        const updateRow = rows.get(updateTaskId), approval = approvals.get(ledgerId);
+        if (!updateRow || updateRow.owner_id !== updateOwnerId || updateRow.version !== updateExpectedVersion || updateRow.status !== "planned" || updateRow.requires_approval !== 1 || updateRow.request_fingerprint !== updateFingerprint || !approval || approval.task_id !== ledgerTaskId || approval.owner_id !== ledgerOwnerId || approval.approved_version !== approvedVersion || approval.expires_at <= now) return [changed(1), changed(0), changed(0)];
+        Object.assign(updateRow, { approved_at: approvedAt, approved_by: approvedBy, approval_id: taskApprovalId, version: updateRow.version + 1, updated_at: updatedAt });
+        const audit = statements[2], auditValues = audit.values;
+        const [auditTaskId, auditOwnerId, details, createdEventAt, auditApprovalId] = auditValues;
+        if (auditTaskId !== updateRow.id || auditOwnerId !== updateRow.owner_id || auditApprovalId !== updateRow.approval_id || updateRow.version !== approval.approved_version || typeof details !== "string" || !createdEventAt) return [changed(1), changed(1), changed(0)];
         return [changed(1), changed(1), changed(1)];
-      }
-      if (statement.sql.startsWith("UPDATE mina_agent_work_items SET approved_at")) {
-        const [approvedAt, approvedBy, approvalId, updatedAt, taskId, ownerId, expectedVersion, fingerprint, ledgerId, ledgerTaskId, ledgerOwnerId, approvedVersion, now] = values;
-        const row = rows.get(taskId), approval = approvals.get(ledgerId);
-        if (!row || row.owner_id !== ownerId || row.version !== expectedVersion || row.status !== "planned" || row.requires_approval !== 1 || row.request_fingerprint !== fingerprint || !approval || approval.task_id !== ledgerTaskId || approval.owner_id !== ledgerOwnerId || approval.approved_version !== approvedVersion || approval.expires_at <= now) return [changed(0), changed(0), changed(0)];
-        Object.assign(row, { approved_at: approvedAt, approved_by: approvedBy, approval_id: approvalId, version: row.version + 1, updated_at: updatedAt });
-        return [changed(1), changed(1), changed(1)];
-      }
-      if (statement.sql.startsWith("INSERT INTO mina_agent_work_item_events")) {
-        const [taskId, ownerId, details, createdAt, approvalId] = values;
-        const row = rows.get(taskId);
-        if (!row || row.owner_id !== ownerId || row.approval_id !== approvalId || row.version !== (approvals.get(approvalId)?.approved_version)) return [changed(0)];
-        return [changed(1)];
       }
       throw new Error("Unexpected agent D1 batch: " + statement.sql);
     }
