@@ -4124,7 +4124,12 @@ test("task claim requires the exact consumed independent approval ledger entry a
         return { run: async () => ({ meta: { changes: 1 } }) };
       } };
     },
-    async batch(items) { return items.map(() => ({ meta: { changes: 1 } })); }
+    async batch(items) {
+      if (items[0]?.sql?.includes("SET requires_approval = 1")) {
+        return items.map(() => ({ meta: { changes: 0 } }));
+      }
+      return items.map(() => ({ meta: { changes: 1 } }));
+    }
   };
   const repository = createAgentTaskRepositoryForTests(
     db,
@@ -4137,7 +4142,9 @@ test("task claim requires the exact consumed independent approval ledger entry a
     leaseToken: "lease-token-0123456789", now: 1_800_000_000_000
   });
   assert.equal(result.claimed, true);
-  const claimSql = statements[0].sql;
+  const claimStatement = statements.find(statement => statement.sql.includes("SET status = 'in_progress'"));
+  assert.ok(claimStatement);
+  const claimSql = claimStatement.sql;
   assert.match(claimSql, /approval\.task_id = mina_agent_work_items\.id/);
   assert.match(claimSql, /approval\.owner_id = mina_agent_work_items\.owner_id/);
   assert.match(claimSql, /approval\.requester_id = mina_agent_work_items\.owner_id/);
@@ -4148,7 +4155,7 @@ test("task claim requires the exact consumed independent approval ledger entry a
   assert.match(claimSql, /approval\.status = 'consumed'/);
   assert.match(claimSql, /approval\.expires_at > approval\.consumed_at/);
   assert.match(claimSql, /approval\.expires_at > \?/);
-  assert.deepEqual(statements[0].values, [
+  assert.deepEqual(claimStatement.values, [
     "lease-token-0123456789", 1_800_000_060_000, 1_800_000_000_000,
     "task-claim-0001", "request-owner", 1_800_000_000_000,
     1_800_000_000_000, 1_800_000_000_000
