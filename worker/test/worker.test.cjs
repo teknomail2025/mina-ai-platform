@@ -502,9 +502,9 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
         if([...approvalLedger.values()].some(item=>item.task_id===taskId&&item.task_version===expectedVersion))return [changed(1),changed(0),changed(0),changed(0),changed(0)];
         approvalLedger.set(approvalId,{approval_id:approvalId,task_id:taskId,owner_id:ownerId,requester_id:ownerId,approver_id:ledgerApprover,task_version:expectedVersion,request_fingerprint:fingerprint,action_scope:"execute",status:"consumed",expires_at:expiresAt,consumed_at:consumedAt,created_at:createdAt});
         const updateValues=statements[2].values;
-        const [approvedAt,approvedBy,updatedAt,updateTaskId,updateOwnerId,updateVersion,updateFingerprint,updateApprovalId]=updateValues;
+        const [approvedAt,approvedBy,updateUpdatedAt,updateTaskId,updateOwnerId,updateVersion,updateFingerprint,updateApprovalId]=updateValues;
         if(row.version!==updateVersion||row.request_fingerprint!==updateFingerprint||!approvalLedger.has(updateApprovalId))return [changed(1),changed(1),changed(0),changed(0),changed(0)];
-        Object.assign(row,{status:"planned",requires_approval:0,approved_at:approvedAt,approved_by:approvedBy,version:row.version+1,updated_at:updatedAt});
+        Object.assign(row,{status:"planned",requires_approval:0,approved_at:approvedAt,approved_by:approvedBy,version:row.version+1,updated_at:updateUpdatedAt});
         const auditValues=statements[3].values;
         const [detailsJson,auditAt,auditTaskId,auditOwnerId,auditVersion,auditApprover,auditApprovedAt,auditApprovalId]=auditValues;
         if(row.id!==auditTaskId||row.owner_id!==auditOwnerId||row.version!==auditVersion||row.approved_by!==auditApprover||row.approved_at!==auditApprovedAt||!approvalLedger.has(auditApprovalId))return [changed(1),changed(1),changed(1),changed(0),changed(0)];
