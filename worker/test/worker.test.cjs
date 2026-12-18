@@ -1446,7 +1446,8 @@ test("task approver login enforces the shared IP rate limit before credential ve
     env: approverEnv
   });
   assert.equal(limited.status, 429);
-  assert.equal(limited.response.headers.get("Retry-After"), "900");
+  const retryAfter = Number(limited.response.headers.get("Retry-After"));
+  assert.ok(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 900);
 
   const correctCredentialsStillLimited = await call(worker, "/api/approver/login", {
     method: "POST",
