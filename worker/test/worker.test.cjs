@@ -3819,3 +3819,25 @@ test("approval transaction audit guard is constrained to an exact matching audit
   assert.match(source, /ELSE 'audit_missing' END/);
   assert.match(source, /db\.batch\(\[mfa, ledger, update, audit, auditGuard\]\)/);
 });
+
+
+test("retry and recovery paths invalidate prior approval and require fresh approval", () => {
+  const source = fs.readFileSync(path.resolve(workerDir, "src/agent-task-store.mjs"), "utf8");
+  const failureStart = source.indexOf("async recordFailure(");
+  const failureEnd = source.indexOf("async complete(", failureStart);
+  assert.ok(failureStart >= 0 && failureEnd > failureStart);
+  const failurePath = source.slice(failureStart, failureEnd);
+  assert.match(failurePath, /requires_approval = 1/);
+  assert.match(failurePath, /approved_at = NULL/);
+  assert.match(failurePath, /approved_by = NULL/);
+  assert.match(failurePath, /version = version \+ 1/);
+
+  const recoveryStart = source.indexOf("async recoverExpired(");
+  const recoveryEnd = source.indexOf("async recordFailure(", recoveryStart);
+  assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart);
+  const recoveryPath = source.slice(recoveryStart, recoveryEnd);
+  assert.match(recoveryPath, /requires_approval = 1/);
+  assert.match(recoveryPath, /approved_at = NULL/);
+  assert.match(recoveryPath, /approved_by = NULL/);
+  assert.match(recoveryPath, /freshApprovalRequired/);
+});
