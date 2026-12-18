@@ -61,7 +61,7 @@ Depoda **Settings → Pages → Build and deployment → Source** alanında GitH
 
 ### Cloudflare Worker
 
-Cloudflare Workers Builds önizleme yapılandırması `worker/wrangler.toml` dosyasında `mina-ai-platform` adıyla tutulur ve yalnızca Preview D1/R2 kaynaklarına bağlanır. Gerçek üretim API'si `mina-ai-api` için ayrı `worker/wrangler.production.toml` kullanılır. Üretim dağıtımı yalnızca `.github/workflows/deploy-worker.yml` üzerinden, testler ve Wrangler dry-run başarılı olduktan sonra yapılır.
+Cloudflare Workers Builds önizleme yapılandırması `worker/wrangler.toml` dosyasında `mina-ai-platform` adıyla tutulur ve yalnızca Preview D1/R2 kaynaklarına bağlanır. Gerçek üretim API'si `mina-ai-api` için ayrı `worker/wrangler.production.toml` kullanılır. Üretim dağıtımı yalnızca `.github/workflows/deploy-worker.yml` üzerinden, testler ve Wrangler dry-run başarılı olduktan sonra yapılır. İş akışı `production` GitHub Environment hedefini kullanır; gerçek dağıtımdan önce depo ayarlarında bu Environment için zorunlu onaylayıcılar ve koruma kuralları tanımlanmalıdır. Wrangler CLI sürümü iş akışında `4.175.0` olarak sabitlenmiştir.
 
 Sağlık kontrolü: `/api/health`
 

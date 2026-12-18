@@ -50,9 +50,12 @@ test("production deployment and frontend target mina-ai-api with production stor
   assert.match(frontend, /https:\/\/mina-ai-api\.teknomail2025\.workers\.dev/);
   assert.match(deployWorkflow, /workingDirectory: worker/);
   assert.match(deployWorkflow, /command: deploy --config wrangler\.production\.toml/);
-  assert.ok(deployWorkflow.includes("npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.toml"));
-  assert.ok(deployWorkflow.includes("npx --yes wrangler@4 deploy --dry-run --config wrangler.toml"));
+  assert.ok(deployWorkflow.includes("npx --yes wrangler@4.175.0 deploy --dry-run --config worker/wrangler.toml"));
+  assert.ok(deployWorkflow.includes("npx --yes wrangler@4.175.0 deploy --dry-run --config wrangler.toml"));
   assert.ok(deployWorkflow.includes("workflow_dispatch:"));
+  assert.match(deployWorkflow, /environment: production/);
+  assert.ok(deployWorkflow.includes("npx --yes wrangler@4.175.0"));
+  assert.ok(deployWorkflow.includes('wranglerVersion: "4.175.0"'));
   assert.doesNotMatch(deployWorkflow, /branches: \[main\]/);
   assert.match(packageJson.scripts.deploy, /wrangler\.production\.toml/);
   assert.match(packageJson.scripts.test, /^node scripts\/run-tests\.mjs$/);
@@ -75,6 +78,7 @@ test("README documents manual-only deployment and opt-in background task safety"
   assert.match(readme, /Yalnızca açıkça `background` olarak işaretlenen görevler dakikalık zamanlayıcıyla çalışır/);
   assert.match(readme, /Üretim dağıtımı yalnızca/);
   assert.match(deployWorkflow, /workflow_dispatch:/);
+  assert.match(deployWorkflow, /environment: production/);
 });
 
 test("GitHub Pages production deployment is manual-only", () => {
