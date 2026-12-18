@@ -165,7 +165,7 @@ export function createAgentTaskRepository(db) {
           "AND event.event = 'independent_approval_consumed' AND event.details_json = ? AND event.created_at = ?" +
           ") THEN last_accepted_step ELSE -2 END " +
           "WHERE approver_id = ? AND last_accepted_step = ? AND last_approval_id = ?"
-        ).bind(approvalId, taskId, ownerId, approverId, expectedVersion, fingerprint, expiresAt, now,
+        ).bind(approvalId, taskId, ownerId, approverId, expectedVersion, fingerprint, now, now,
           expectedVersion + 1, approverId, now, fingerprint, auditDetails, now, approverId, totpStep, approvalId);
         const results = await db.batch([mfa, ledger, update, audit, auditGuard, transactionGuard]);
         if (changes(results?.[0]) !== 1) return { approved: false, reason: "totp_replay_or_conflict" };
