@@ -3864,9 +3864,11 @@ test("task claim requires the exact consumed independent approval ledger entry",
   });
   assert.equal(result.claimed, true);
   const claimSql = statements[0];
-  assert.match(claimSql, /requires_approval = 0/);
-  assert.match(claimSql, /mina_agent_task_approvals/);
+  assert.match(claimSql, /approval\.task_id = mina_agent_work_items\.id/);
+  assert.match(claimSql, /approval\.owner_id = mina_agent_work_items\.owner_id/);
+  assert.match(claimSql, /approval\.requester_id = mina_agent_work_items\.owner_id/);
   assert.match(claimSql, /approval\.approver_id = mina_agent_work_items\.approved_by/);
+  assert.match(claimSql, /approval\.task_version = mina_agent_work_items\.version - 1/);
   assert.match(claimSql, /approval\.request_fingerprint = mina_agent_work_items\.request_fingerprint/);
   assert.match(claimSql, /approval\.action_scope = 'execute'/);
   assert.match(claimSql, /approval\.status = 'consumed'/);
