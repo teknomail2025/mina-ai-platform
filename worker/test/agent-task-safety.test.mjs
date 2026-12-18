@@ -116,12 +116,20 @@ test("57: checkpoint writes require matching owner, lease, version and active st
 });
 
 test("59: concurrent claim is a single conditional update with lease and approval gates", async () => {
-  let statement = "";
-  const db = { prepare(sql) { statement = sql; return { bind() { return { async run() { return { meta: { changes: 0 } }; } }; } }; } };
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      const statement = { sql };
+      statements.push(statement);
+      return { bind() { return { async run() { return { meta: { changes: 0 } }; } }; } };
+    },
+    async batch(items) { return items.map(() => ({ meta: { changes: 0 } })); }
+  };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
   const result = await repo.claim({ taskId: "task-store-001", ownerId: "admin-001", leaseToken: "lease-token-000001", now: 100 });
   assert.equal(result.claimed, false);
+  const statement = statements.find(item => item.sql.includes("SET status = 'in_progress'"))?.sql || "";
   assert.match(statement, /status = 'planned'/);
   assert.match(statement, /lease_until IS NULL OR lease_until <=/);
   assert.match(statement, /requires_approval = 0/);
@@ -227,9 +235,12 @@ test("57: claim and completion audit events are conditional and atomic with leas
   const repo = createAgentTaskRepository(db);
   const claimed = await repo.claim({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", leaseMs: 30000, now: 100 });
   assert.equal(claimed.claimed, true);
-  assert.match(statements[0].sql, /SET status = 'in_progress'/);
-  assert.match(statements[1].sql, /INSERT INTO mina_agent_work_item_events.*SELECT/);
-  assert.match(statements[1].sql, /lease_token = \?/);
+  const claimUpdate = statements.find(item => item.sql.includes("SET status = 'in_progress'"));
+  const claimEvent = statements.find(item => item.sql.includes("'claimed'"));
+  assert.ok(claimUpdate);
+  assert.ok(claimEvent);
+  assert.match(claimEvent.sql, /INSERT INTO mina_agent_work_item_events.*SELECT/);
+  assert.match(claimEvent.sql, /lease_token = \?/);
   statements.length = 0;
   const completed = await repo.complete({ taskId: "task-store-claim-01", ownerId: "admin-001", leaseToken: "lease-token-000001", expectedVersion: 2, now: 200 });
   assert.equal(completed.completed, true);
