@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Mina AI · Bağımsız Görev Onayı</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./approver.css?v=20261218-1">
+</head>
+<body>
+  <main class="page-shell">
+    <header class="page-header">
+      <a class="brand" href="./" aria-label="Mina AI ana sayfa"><span class="brand-mark">M</span><span><strong>Mina AI</strong><small>Güvenli görev onayı</small></span></a>
+      <a class="back-link" href="./">Ana sayfaya dön</a>
+    </header>
+
+    <section class="panel login-panel" id="approverLoginPanel" aria-labelledby="loginTitle">
+      <p class="eyebrow">AYRI YETKİLENDİRİLMİŞ HESAP</p>
+      <h1 id="loginTitle">Bağımsız onaylayıcı girişi</h1>
+      <p class="intro">Bu alan yalnızca görev inceleme ve onaylama yetkisi içindir. Yönetici ayarlarına veya diğer yönetim araçlarına erişim vermez.</p>
+      <form id="approverLoginForm" novalidate>
+        <label for="approverUsername">Onaylayıcı kullanıcı adı</label>
+        <input id="approverUsername" name="username" autocomplete="username" maxlength="64" required>
+        <label for="approverPassword">Parola</label>
+        <input id="approverPassword" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+        <button class="primary-button" id="approverLoginButton" type="submit">Güvenli giriş</button>
+      </form>
+      <p class="message" id="approverLoginMessage" role="alert" aria-live="polite"></p>
+      <p class="footnote">Hesap oluşturma bu ekrandan yapılamaz. Kimlik bilgileri sistem yöneticisi tarafından ayrı ve güvenli biçimde tanımlanır.</p>
+    </section>
+
+    <section class="console" id="approverConsole" hidden aria-labelledby="queueTitle">
+      <div class="console-heading">
+        <div>
+          <p class="eyebrow">BAĞIMSIZ İNCELEME</p>
+          <h1 id="queueTitle">Onay bekleyen görevler</h1>
+          <p class="intro">Görev ayrıntılarını incele. Yalnızca gerçekten uygun bulduğun görevleri, kendi TOTP kodunla onayla.</p>
+        </div>
+        <div class="console-actions">
+          <button class="secondary-button" id="refreshQueueButton" type="button">Yenile</button>
+          <button class="secondary-button" id="approverLogoutButton" type="button">Çıkış</button>
+        </div>
+      </div>
+      <p class="message" id="queueMessage" role="status" aria-live="polite"></p>
+      <div class="task-list" id="approverTaskList" aria-live="polite"></div>
+      <p class="footnote">Onay tek kullanımlıdır. Her görev onayı için yeni bir TOTP adımı gerekir. Bu ekran görev çalıştırmaz; yalnızca onay kaydı oluşturur.</p>
+    </section>
+
+    <footer class="page-footer">Mina AI · Bağımsız görev onay sistemi</footer>
+  </main>
+  <script src="./approver.js?v=20261218-1" defer></script>
+</body>
+</html>
