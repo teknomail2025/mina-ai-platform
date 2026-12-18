@@ -146,7 +146,28 @@ export function createAgentTaskRepository(db) {
         // The CHECK constraint on ledger.status turns a missing audit row into a
         // transaction error, rolling back the TOTP step, ledger insert and task update.
         const auditGuard = db.prepare("UPDATE mina_agent_task_approvals SET status = CASE WHEN EXISTS (SELECT 1 FROM mina_agent_work_item_events WHERE task_id = ? AND owner_id = ? AND event = 'independent_approval_consumed' AND details_json = ? AND created_at = ?) THEN 'consumed' ELSE 'audit_missing' END WHERE approval_id = ?").bind(taskId, ownerId, auditDetails, now, approvalId);
-        const results = await db.batch([mfa, ledger, update, audit, auditGuard]);
+        // A D1 batch is transactional on SQL errors, not on a statement that merely
+        // affects zero rows. If the pre-read task version races with another write,
+        // the TOTP step could otherwise commit even though no ledger/task/audit row
+        // was created. The MFA CHECK constraint makes this final sentinel update
+        // abort the whole batch unless every approval artifact is present and exact.
+        const transactionGuard = db.prepare(
+          "UPDATE mina_task_approver_mfa_state SET last_accepted_step = CASE WHEN EXISTS (" +
+          "SELECT 1 FROM mina_agent_task_approvals approval " +
+          "JOIN mina_agent_work_items task ON task.id = approval.task_id AND task.owner_id = approval.owner_id " +
+          "JOIN mina_agent_work_item_events event ON event.task_id = task.id AND event.owner_id = task.owner_id " +
+          "WHERE approval.approval_id = ? AND approval.task_id = ? AND approval.owner_id = ? " +
+          "AND approval.requester_id = task.owner_id AND approval.approver_id = ? AND approval.task_version = ? " +
+          "AND approval.request_fingerprint = ? AND approval.action_scope = 'execute' AND approval.status = 'consumed' " +
+          "AND approval.expires_at > ? AND approval.consumed_at = ? " +
+          "AND task.version = ? AND task.status = 'planned' AND task.requires_approval = 0 " +
+          "AND task.approved_by = ? AND task.approved_at = ? AND task.request_fingerprint = ? " +
+          "AND event.event = 'independent_approval_consumed' AND event.details_json = ? AND event.created_at = ?" +
+          ") THEN last_accepted_step ELSE -2 END " +
+          "WHERE approver_id = ? AND last_accepted_step = ? AND last_approval_id = ?"
+        ).bind(approvalId, taskId, ownerId, approverId, expectedVersion, fingerprint, expiresAt, now,
+          expectedVersion + 1, approverId, now, fingerprint, auditDetails, now, approverId, totpStep, approvalId);
+        const results = await db.batch([mfa, ledger, update, audit, auditGuard, transactionGuard]);
         if (changes(results?.[0]) !== 1) return { approved: false, reason: "totp_replay_or_conflict" };
         if (changes(results?.[1]) !== 1) return { approved: false, reason: "approval_ledger_conflict" };
         if (changes(results?.[2]) !== 1) return { approved: false, reason: "task_version_conflict" };
