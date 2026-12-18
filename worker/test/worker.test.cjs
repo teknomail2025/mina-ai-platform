@@ -1536,7 +1536,7 @@ test("task approver logout revokes the server session and immediately invalidate
   assert.equal(repeatedLogout.data.loggedOut, true);
 });
 
-test("task approver login enforces the shared IP rate limit before credential verification", async () => {
+test("admin login success cannot reset the independent approver IP rate limit", async () => {
   const { worker, adminSessions, loginAttempts } = createWorker();
   const approverEnv = {
     TASK_APPROVER_USERNAME: "MinaReviewer",
@@ -1551,6 +1551,14 @@ test("task approver login enforces the shared IP rate limit before credential ve
     });
     assert.equal(denied.status, 401);
   }
+
+  // A valid administrator login from the same IP must not clear the approver's
+  // failed-login counter or let the next approver password attempt through.
+  const adminLogin = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }
+  });
+  assert.equal(adminLogin.status, 200);
 
   const limited = await call(worker, "/api/approver/login", {
     method: "POST",
@@ -1567,8 +1575,8 @@ test("task approver login enforces the shared IP rate limit before credential ve
     env: approverEnv
   });
   assert.equal(correctCredentialsStillLimited.status, 429);
-  assert.equal(adminSessions.size, 0);
-  assert.equal(loginAttempts.size, 1);
+  assert.equal(adminSessions.size, 1, "the administrator session remains valid");
+  assert.equal(loginAttempts.size, 1, "only the approver's scoped rate-limit row remains");
 });
 
 test("task approver cannot list, inspect, or revoke administrator sessions", async () => {
