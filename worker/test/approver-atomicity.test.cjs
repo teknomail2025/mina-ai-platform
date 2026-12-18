@@ -243,6 +243,45 @@ test("concurrent approvals using the same TOTP step consume exactly one approval
 });
 
 
+test("status transitions revoke prior approval and restore the task to the independent review queue", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seedConsumedApproval("task-transition-reapproval", { expiresAt: now + 60000 });
+
+    const blocked = await harness.repository.transition({
+      taskId: "task-transition-reapproval", ownerId: "request-owner",
+      expectedVersion: 2, fromStatus: "planned", toStatus: "blocked", now
+    });
+    assert.deepEqual(blocked, { updated: true, version: 3 });
+
+    let task = harness.sqlite.prepare(
+      "SELECT requires_approval, status, version, approved_at, approved_by FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-transition-reapproval");
+    assert.deepEqual({ ...task }, {
+      requires_approval: 1, status: "blocked", version: 3,
+      approved_at: null, approved_by: null
+    });
+    assert.equal((await harness.repository.listPendingApprovals("request-owner")).length, 1);
+
+    const planned = await harness.repository.transition({
+      taskId: "task-transition-reapproval", ownerId: "request-owner",
+      expectedVersion: 3, fromStatus: "blocked", toStatus: "planned", now: now + 1
+    });
+    assert.deepEqual(planned, { updated: true, version: 4 });
+
+    task = harness.sqlite.prepare(
+      "SELECT requires_approval, status, version, approved_at, approved_by FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-transition-reapproval");
+    assert.deepEqual({ ...task }, {
+      requires_approval: 1, status: "planned", version: 4,
+      approved_at: null, approved_by: null
+    });
+    assert.equal((await harness.repository.listPendingApprovals("request-owner")).length, 1);
+  } finally {
+    harness.close();
+  }
+});
+
 test("task claim rejects expired and fingerprint-mismatched approvals but accepts exact live evidence", async () => {
   const harness = createD1Harness();
   try {
