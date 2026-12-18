@@ -433,6 +433,9 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
   const payload = JSON.parse(Buffer.from(login.data.token.split(".")[0], "base64url").toString("utf8"));
   const rows = new Map();
   const sessions = new Map([[payload.jti, payload.exp]]);
+  const approverMfa = new Map();
+  const approvalLedger = new Map();
+  const approvalEvents = [];
   const changed = count => ({ meta: { changes: count } });
   const agentDb = {
     prepare(sql) {
@@ -442,6 +445,12 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
             sql, values,
             async first() {
               if (sql.includes("mina_admin_sessions")) return sessions.has(values[0]) && sessions.get(values[0]) > values[1] ? { jti: values[0] } : null;
+              if (sql.startsWith("SELECT last_accepted_step FROM mina_task_approver_mfa_state")) {
+                const row=approverMfa.get(values[0]);return row?{last_accepted_step:row.last_accepted_step}:null;
+              }
+              if (sql.startsWith("SELECT request_fingerprint, requires_approval, status, version FROM mina_agent_work_items")) {
+                const row=rows.get(values[0]);return row&&row.owner_id===values[1]?{request_fingerprint:row.request_fingerprint,requires_approval:row.requires_approval,status:row.status,version:row.version}:null;
+              }
               if (sql.startsWith("SELECT id, request_fingerprint FROM mina_agent_work_items")) {
                 const row = [...rows.values()].find(item => item.owner_id === values[0] && item.idempotency_key === values[1]);
                 return row ? { id: row.id, request_fingerprint: row.request_fingerprint } : null;
@@ -451,6 +460,12 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
                 return row && row.owner_id === values[1] ? { ...row } : null;
               }
               return null;
+            },
+            async run() {
+              if(sql.startsWith("INSERT INTO mina_admin_sessions")){
+                sessions.set(values[0],values[1]);return changed(1);
+              }
+              return changed(1);
             },
             async all() {
               if (sql.startsWith("SELECT * FROM mina_agent_work_items")) return { results: [...rows.values()].filter(row => row.owner_id === values[0]).map(row => ({ ...row })) };
@@ -474,6 +489,27 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
         if (!row || row.owner_id !== ownerId || row.version !== expectedVersion || row.status !== fromStatus) return [changed(0), changed(0)];
         Object.assign(row, { status, last_error: note, version: row.version + 1, updated_at: now });
         return [changed(1), changed(1)];
+      }
+      if (statement.sql.startsWith("INSERT INTO mina_task_approver_mfa_state")) {
+        const [approverId,step,updatedAt]=values;
+        const previous=approverMfa.get(approverId);
+        if(previous&&previous.last_accepted_step>=step)return statements.map(()=>changed(0));
+        approverMfa.set(approverId,{last_accepted_step:step,updated_at:updatedAt});
+        const ledgerValues=statements[1].values;
+        const [approvalId,ledgerApprover,expiresAt,consumedAt,createdAt,taskId,ownerId,expectedVersion,fingerprint,requesterMustDiffer,ledgerMfaApprover,requiredStep]=ledgerValues;
+        const row=rows.get(taskId);
+        if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.requires_approval!==1||!["proposed","planned","blocked"].includes(row.status)||row.request_fingerprint!==fingerprint||ownerId===ledgerApprover||approverMfa.get(ledgerMfaApprover)?.last_accepted_step!==requiredStep)return [changed(1),changed(0),changed(0),changed(0)];
+        if([...approvalLedger.values()].some(item=>item.task_id===taskId&&item.task_version===expectedVersion))return [changed(1),changed(0),changed(0),changed(0)];
+        approvalLedger.set(approvalId,{approval_id:approvalId,task_id:taskId,owner_id:ownerId,requester_id:ownerId,approver_id:ledgerApprover,task_version:expectedVersion,request_fingerprint:fingerprint,action_scope:"execute",status:"consumed",expires_at:expiresAt,consumed_at:consumedAt,created_at:createdAt});
+        const updateValues=statements[2].values;
+        const [approvedAt,approvedBy,updatedAt,updateTaskId,updateOwnerId,updateVersion,updateFingerprint,updateApprovalId]=updateValues;
+        if(row.version!==updateVersion||row.request_fingerprint!==updateFingerprint||!approvalLedger.has(updateApprovalId))return [changed(1),changed(1),changed(0),changed(0)];
+        Object.assign(row,{status:"planned",requires_approval:0,approved_at:approvedAt,approved_by:approvedBy,version:row.version+1,updated_at:updatedAt});
+        const auditValues=statements[3].values;
+        const [detailsJson,auditAt,auditTaskId,auditOwnerId,auditVersion,auditApprover,auditApprovedAt,auditApprovalId]=auditValues;
+        if(row.id!==auditTaskId||row.owner_id!==auditOwnerId||row.version!==auditVersion||row.approved_by!==auditApprover||row.approved_at!==auditApprovedAt||!approvalLedger.has(auditApprovalId))return [changed(1),changed(1),changed(1),changed(0)];
+        approvalEvents.push({task_id:auditTaskId,owner_id:auditOwnerId,event:"independent_approval_consumed",details_json:detailsJson,created_at:auditAt});
+        return [changed(1),changed(1),changed(1),changed(1)];
       }
       throw new Error("Unexpected agent D1 batch: " + statement.sql);
     }
@@ -501,7 +537,34 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
   assert.equal(transitioned.status, 200);
   assert.equal(transitioned.data.task.status, "planned");
   assert.equal(transitioned.data.task.version, 2);
-  const stale = await call(worker, "/api/agent/tasks/" + taskId + "/transition", { method: "POST", body: { expectedVersion: 1, nextStatus: "cancelled" }, token, env: { MINA_DB: agentDb } });
+  const stale = await call(worker, "/api/agent/tasks/" + taskId + "/transition", { method: "POST", body: { expectedVersion: 1, nextStatus: "cancelled" }, token, env: { MINA_DB: agentDb }   const approverEnv = {
+    MINA_DB: agentDb,
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
+    TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
+  };
+  const approverLogin = await call(worker, "/api/approver/login", { method: "POST", body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD }, env: approverEnv });
+  assert.equal(approverLogin.status, 200);
+  const approved = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", {
+    method: "POST", token: approverLogin.data.token, body: { expectedVersion: 2 },
+    headers: { "X-Mina-TOTP": "123456" }, env: approverEnv
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.data.approved, true);
+  assert.equal(approved.data.approvedBy, "MinaReviewer");
+  assert.equal(approved.data.version, 3);
+  assert.equal(rows.get(taskId).requires_approval, 0);
+  assert.equal(rows.get(taskId).status, "planned");
+  assert.equal(approvalLedger.size, 1);
+  assert.equal([...approvalLedger.values()][0].request_fingerprint, rows.get(taskId).request_fingerprint);
+  assert.equal(approvalEvents.length, 1);
+  assert.equal(approvalEvents[0].event, "independent_approval_consumed");
+  const replay = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", {
+    method: "POST", token: approverLogin.data.token, body: { expectedVersion: 3 },
+    headers: { "X-Mina-TOTP": "123456" }, env: approverEnv
+  });
+  assert.equal(replay.status, 409);
+});
   assert.equal(stale.status, 409);
 });
 
