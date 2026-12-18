@@ -5,7 +5,7 @@ const SHELL_FILES = [
   "./approver.html",
   "./approver.css?v=20261218-1",
   "./approver.js?v=20261218-1",
-  "./styles.css?v=mina-20261117-2",
+  "./styles.css?v=mina-20261218-3",
   "./assets/mina-avatar.webp",
   "./app.js",
   "./i18n.js",
