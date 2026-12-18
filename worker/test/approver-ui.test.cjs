@@ -75,6 +75,7 @@ test("approval audit history uses a dedicated endpoint and safe text rendering",
   assert.match(js, /title\.textContent = record\.taskTitle/);
   assert.match(js, /taskId\.textContent = "Görev kimliği: "/);
   assert.match(js, /createMeta\("Onaylayan"/);
+  assert.match(js, /createMeta\("Onay kayıt kimliği"/);
   assert.match(js, /createMeta\("Görev sürümü"/);
   assert.match(js, /approvalHistoryList\.replaceChildren\(fragment\)/);
   assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|outerHTML/);
