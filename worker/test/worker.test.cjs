@@ -3843,6 +3843,16 @@ test("retry and recovery paths invalidate prior approval and require fresh appro
 });
 
 
+test("independent approval migration enforces consumed-only, distinct, expiring evidence", () => {
+  const migration = fs.readFileSync(path.resolve(workerDir, "migrations/0018_agent_task_approvals.sql"), "utf8");
+  assert.match(migration, /status TEXT NOT NULL CHECK \(status IN \('consumed'\)\)/);
+  assert.match(migration, /CHECK \(requester_id <> approver_id\)/);
+  assert.match(migration, /CHECK \(expires_at > consumed_at\)/);
+  assert.match(migration, /UNIQUE \(task_id, task_version\)/);
+  assert.match(migration, /FOREIGN KEY \(task_id\) REFERENCES mina_agent_work_items\(id\) ON DELETE RESTRICT/);
+  assert.match(migration, /last_accepted_step INTEGER NOT NULL DEFAULT -1 CHECK \(last_accepted_step >= -1\)/);
+});
+
 test("task claim requires the exact consumed independent approval ledger entry", async () => {
   const statements = [];
   const db = {
