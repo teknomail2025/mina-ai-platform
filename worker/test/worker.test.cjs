@@ -1438,6 +1438,12 @@ test("task approver logout revokes the server session and immediately invalidate
   assert.equal(login.status, 200);
   const before = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
   assert.equal(before.status, 200);
+  const adminLogin = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD },
+    env: approverEnv
+  });
+  assert.equal(adminLogin.status, 200);
 
   const logout = await call(worker, "/api/auth/logout", {
     method: "POST",
@@ -1451,6 +1457,8 @@ test("task approver logout revokes the server session and immediately invalidate
 
   const after = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
   assert.equal(after.status, 401);
+  const adminStillActive = await call(worker, "/api/auth/me", { token: adminLogin.data.token, env: approverEnv });
+  assert.equal(adminStillActive.status, 200, "approver logout must not revoke the administrator session");
   const repeatedLogout = await call(worker, "/api/auth/logout", {
     method: "POST",
     token: login.data.token,
