@@ -996,7 +996,7 @@ export default {
     try{
       const repository=createAgentTaskRepository(env.MINA_DB);
       const task=await repository.get(approverTaskReviewMatch[1],env.ADMIN_USERNAME);
-      if(!task||!task.requiresApproval)return json({error:"İncelenecek görev bulunamadı."},404,cors);
+      if(!task||!task.requiresApproval||task.status!=="planned")return json({error:"İncelenecek görev bulunamadı."},404,cors);
       return json({task:publicAgentTask(task)},200,{...cors,"Cache-Control":"no-store"});
     }catch{return json({error:"Görev güvenli biçimde okunamadı."},503,cors);}
   }
