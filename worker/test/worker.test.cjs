@@ -36,6 +36,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { recordAdminSecurityEvent } from "./admin-security-monitor.mjs";', "")
   .replace('import { verifyTotp } from "./admin-mfa.mjs";', "")
   .replace('import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";', "")
+  .replace('import { isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal, isTaskApproverSessionPrincipal, isTextFilePayload, apiSecurityHeaders } from "./security-boundary.mjs";', "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { MINA_TASK_SAFETY_POLICY } from "./agent-task-safety.mjs";', "")
@@ -49,6 +50,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
     'const isAllowedRequestOrigin = (origin, env) => !origin || String(env.ALLOWED_ORIGINS || "").split(",").map(v => v.trim()).includes(origin) && (!(origin === "http://localhost:8000" || origin === "http://127.0.0.1:8000") || (env.DEPLOYMENT_ENV === "development" || env.DEPLOYMENT_ENV === "preview") && env.ALLOW_LOCAL_ORIGINS === "true");',
     'const isJsonContentType = value => { const type = typeof value === "string" ? value.split(";")[0].trim().toLowerCase() : ""; return type === "application/json" || type.endsWith("+json"); };',
     'const isAdminSessionPrincipal = (payload, admin) => !!payload && payload.sub === admin && (payload.role === undefined || payload.role === "admin");',
+    'const isTaskApproverSessionPrincipal = (payload, approver, admin) => !!payload && payload.sub === approver && approver !== admin && payload.role === "task_approver";',
     'const isTextFilePayload = bytes => bytes instanceof Uint8Array && bytes.length > 0 && !bytes.some(byte => byte === 0 || byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) && (() => { try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; } })();',
     'const apiSecurityHeaders = () => ({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });',
     'const verifyTotp = async (secret, code, options = {}) => ({ valid: code === "123456", matchedStep: Number(options.lastAcceptedStep ?? -1) + 1 });',
@@ -1216,6 +1218,40 @@ test("admin login is throttled after five attempts from the same IP", async () =
   });
   assert.equal(blocked.status, 429);
   assert.ok(Number(blocked.response.headers.get("Retry-After")) > 0);
+});
+
+test("task approver has a separate role-scoped login and cannot access admin APIs", async () => {
+  const {worker}=createWorker();
+  const approverEnv={TASK_APPROVER_USERNAME:"MinaReviewer",TASK_APPROVER_PASSWORD:"separate-reviewer-password-123"};
+  const unavailable=await call(worker,"/api/approver/login",{method:"POST",body:{username:"MinaReviewer",password:approverEnv.TASK_APPROVER_PASSWORD}});
+  assert.equal(unavailable.status,503);
+  const bad=await call(worker,"/api/approver/login",{method:"POST",body:{username:"MinaReviewer",password:"wrong-password"},env:approverEnv});
+  assert.equal(bad.status,401);
+  const login=await call(worker,"/api/approver/login",{method:"POST",body:{username:"MinaReviewer",password:approverEnv.TASK_APPROVER_PASSWORD},env:approverEnv});
+  assert.equal(login.status,200);
+  assert.equal(login.data.user.username,"MinaReviewer");
+  assert.equal(login.data.user.role,"task_approver");
+  const me=await call(worker,"/api/approver/me",{token:login.data.token,env:approverEnv});
+  assert.equal(me.status,200);
+  assert.deepEqual(me.data,{authenticated:true,user:{username:"MinaReviewer",role:"task_approver"}});
+  const adminOnly=await call(worker,"/api/admin/data/export",{token:login.data.token,method:"POST",body:{confirmation:"EXPORT MY DATA"},env:approverEnv});
+  assert.equal(adminOnly.status,401);
+  const adminSession=await call(worker,"/api/auth/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD},env:approverEnv});
+  assert.equal(adminSession.status,200);
+  const wrongRole=await call(worker,"/api/approver/me",{token:adminSession.data.token,env:approverEnv});
+  assert.equal(wrongRole.status,401);
+  const logout=await call(worker,"/api/auth/logout",{token:login.data.token,method:"POST",body:{},env:approverEnv});
+  assert.equal(logout.status,200);
+  const revoked=await call(worker,"/api/approver/me",{token:login.data.token,env:approverEnv});
+  assert.equal(revoked.status,401);
+});
+
+test("task approver identity must be distinct from the administrator", async () => {
+  const {worker}=createWorker();
+  const collision=await call(worker,"/api/approver/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD},env:{
+    TASK_APPROVER_USERNAME:env.ADMIN_USERNAME,TASK_APPROVER_PASSWORD:env.ADMIN_PASSWORD
+  }});
+  assert.equal(collision.status,503);
 });
 
 test("admin can log in and access protected endpoints", async () => {
