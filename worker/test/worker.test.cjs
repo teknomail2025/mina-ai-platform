@@ -3760,3 +3760,65 @@ test("approval history query is owner-scoped and returns only the public audit p
     status: "consumed", createdAt: 100, consumedAt: 101, expiresAt: 200
   }]);
 });
+
+
+test("approval repository rejects stale task versions before any approval batch", async () => {
+  let batchCalls = 0;
+  const db = {
+    prepare() {
+      return { bind() { return { first: async () => ({
+        request_fingerprint: "a".repeat(64), requires_approval: 1, status: "planned", version: 2
+      }) }; } };
+    },
+    async batch() { batchCalls += 1; throw new Error("stale approval must not reach batch"); }
+  };
+  const repository = createAgentTaskRepositoryForTests(
+    db,
+    taskSafetyHelpersForTests.validateAgentTaskIdempotency,
+    taskSafetyHelpersForTests.validateAgentTaskApproval,
+    taskSafetyHelpersForTests.evaluateAgentTaskRetry
+  );
+  const result = await repository.approve({
+    taskId: "task-stale-0001", ownerId: "request-owner", approverId: "independent-reviewer",
+    expectedVersion: 3, approvalId: "123e4567-e89b-42d3-a456-426614174001",
+    totpStep: 11, now: 1_800_000_000_000
+  });
+  assert.deepEqual(result, { approved: false, reason: "task_version_conflict" });
+  assert.equal(batchCalls, 0);
+});
+
+test("approval repository rejects malformed stored fingerprints before any approval batch", async () => {
+  let batchCalls = 0;
+  const db = {
+    prepare() {
+      return { bind() { return { first: async () => ({
+        request_fingerprint: "not-a-sha256-fingerprint", requires_approval: 1, status: "planned", version: 2
+      }) }; } };
+    },
+    async batch() { batchCalls += 1; throw new Error("invalid fingerprint must not reach batch"); }
+  };
+  const repository = createAgentTaskRepositoryForTests(
+    db,
+    taskSafetyHelpersForTests.validateAgentTaskIdempotency,
+    taskSafetyHelpersForTests.validateAgentTaskApproval,
+    taskSafetyHelpersForTests.evaluateAgentTaskRetry
+  );
+  const result = await repository.approve({
+    taskId: "task-fingerprint-0001", ownerId: "request-owner", approverId: "independent-reviewer",
+    expectedVersion: 2, approvalId: "123e4567-e89b-42d3-a456-426614174002",
+    totpStep: 12, now: 1_800_000_000_000
+  });
+  assert.deepEqual(result, { approved: false, reason: "task_fingerprint_invalid" });
+  assert.equal(batchCalls, 0);
+});
+
+test("approval transaction audit guard is constrained to an exact matching audit event", async () => {
+  const { result } = await tools.mcp__GitHub__fetch_file({
+    repository_full_name: repo, path: "worker/src/agent-task-store.mjs", ref: branch
+  });
+  const source = result.content;
+  assert.match(source, /event = 'independent_approval_consumed'/);
+  assert.match(source, /details_json = \?/);
+  assert.match(source, /ELSE 'audit_missing' END/);
+  assert.match(source, /db\.batch\(\[mfa, ledger, update, audit, auditGuard\]\)/);
+});
