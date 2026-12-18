@@ -468,6 +468,7 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
               return changed(1);
             },
             async all() {
+              if (sql.startsWith("SELECT * FROM mina_agent_work_items") && sql.includes("requires_approval = 1")) return { results: [...rows.values()].filter(row => row.owner_id === values[0] && row.requires_approval === 1 && ["proposed","planned","blocked"].includes(row.status)).sort((a,b)=>a.created_at-b.created_at).slice(0,values[1]).map(row => ({ ...row })) };
               if (sql.startsWith("SELECT * FROM mina_agent_work_items")) return { results: [...rows.values()].filter(row => row.owner_id === values[0]).map(row => ({ ...row })) };
               return { results: [] };
             }
@@ -550,10 +551,22 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
     TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
     TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
   };
+  const adminCannotReadQueue = await call(worker, "/api/approver/agent/tasks", { token, env: approverEnv });
+  assert.equal(adminCannotReadQueue.status, 401);
   const adminCannotApprove = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", { method: "POST", token, body: { expectedVersion: 2 }, headers: { "X-Mina-TOTP": "123456" }, env: approverEnv });
   assert.equal(adminCannotApprove.status, 401);
   const approverLogin = await call(worker, "/api/approver/login", { method: "POST", body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD }, env: approverEnv });
   assert.equal(approverLogin.status, 200);
+  const queue = await call(worker, "/api/approver/agent/tasks", { token: approverLogin.data.token, env: approverEnv });
+  assert.equal(queue.status, 200);
+  assert.equal(queue.data.tasks.length, 1);
+  assert.equal(queue.data.tasks[0].id, taskId);
+  assert.equal(queue.data.tasks[0].requiresApproval, true);
+  assert.equal(queue.data.tasks[0].description, requestBody.description);
+  assert.equal("ownerId" in queue.data.tasks[0], false);
+  assert.equal("requestFingerprint" in queue.data.tasks[0], false);
+  assert.equal("idempotencyKey" in queue.data.tasks[0], false);
+  assert.equal("leaseToken" in queue.data.tasks[0], false);
   const missingTotp = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", { method: "POST", token: approverLogin.data.token, body: { expectedVersion: 2 }, env: approverEnv });
   assert.equal(missingTotp.status, 403);
   const approved = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", {
