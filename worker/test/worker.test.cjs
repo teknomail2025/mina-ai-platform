@@ -4125,7 +4125,7 @@ test("task claim requires the exact consumed independent approval ledger entry a
       } };
     },
     async batch(items) {
-      if (items[0]?.sql?.includes("SET requires_approval = 1")) {
+      if (items.length === 3) {
         return items.map(() => ({ meta: { changes: 0 } }));
       }
       return items.map(() => ({ meta: { changes: 1 } }));
