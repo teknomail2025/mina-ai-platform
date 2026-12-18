@@ -981,6 +981,25 @@ export default {
     const token=await signSession({sub:env.ADMIN_USERNAME,role:"admin",iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
     return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME,role:"admin"}},200,{...cors,"Cache-Control":"no-store"});
   }
+  if(url.pathname==="/api/approver/tasks"&&request.method==="GET"){
+    if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
+    try{
+      const repository=createAgentTaskRepository(env.MINA_DB);
+      const tasks=await repository.list(env.ADMIN_USERNAME,{limit:100});
+      const reviewable=tasks.filter(task=>task.requiresApproval&&task.status==="planned");
+      return json({tasks:reviewable.map(publicAgentTask)},200,{...cors,"Cache-Control":"no-store"});
+    }catch{return json({error:"İncelenecek görevler güvenli biçimde okunamadı."},503,cors);}
+  }
+  const approverTaskReviewMatch=url.pathname.match(/^\/api\/approver\/tasks\/([A-Za-z0-9._:-]{8,128})$/);
+  if(approverTaskReviewMatch&&request.method==="GET"){
+    if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
+    try{
+      const repository=createAgentTaskRepository(env.MINA_DB);
+      const task=await repository.get(approverTaskReviewMatch[1],env.ADMIN_USERNAME);
+      if(!task||!task.requiresApproval)return json({error:"İncelenecek görev bulunamadı."},404,cors);
+      return json({task:publicAgentTask(task)},200,{...cors,"Cache-Control":"no-store"});
+    }catch{return json({error:"Görev güvenli biçimde okunamadı."},503,cors);}
+  }
   const approverTaskApprovalMatch=url.pathname.match(/^\/api\/approver\/tasks\/([A-Za-z0-9._:-]{8,128})\/approve$/);
   if(approverTaskApprovalMatch&&request.method==="POST"){
     if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
