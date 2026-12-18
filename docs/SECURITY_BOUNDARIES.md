@@ -16,6 +16,15 @@
 - TOTP accepts a narrow clock window and persists the last accepted step in D1 using a conditional update, preventing replay. Missing secret, invalid code, unavailable D1, and replay all fail closed.
 - The admin UI now collects a six-digit TOTP and sends `X-Mina-TOTP` for discipline review and self-healing proposal review/patch generation. The code is cleared after each attempt; a fresh authenticator code is required for every protected action. Secret provisioning remains an out-of-band Cloudflare Worker Secret operation.
 
+## Agent-task approval and execution gate
+
+- The current authentication model issues sessions for one configured administrator identity only. That identity cannot independently approve its own task.
+- Agent tasks created through the API require approval. Until a separate approver identity, server-verified approval record, exact task/request fingerprint binding, expiry, and atomic one-time consumption are implemented, approval writes return `independent_approver_identity_unavailable`.
+- The task planner rejects caller-supplied approval flags. The D1 claim statement additionally requires `requires_approval = 0`; a stale `approved_at` value cannot bypass this gate.
+- No agent-task claim, execution, recovery, or retry HTTP endpoints are exposed. Repository lifecycle helpers are not evidence that a public execution path exists.
+- Do not enable task execution or add an approval endpoint by trusting client fields such as `verified: true`, `approved: true`, `approverId`, or `used: false`. A future implementation must authenticate a distinct approver and atomically consume its server-side approval record in the same D1 transaction as the task approval and audit event.
+- The task API currently supports authenticated task creation, owner-scoped reads, and constrained versioned status transitions only.
+
 ## Browser request boundaries and payloads
 
 - Requests with an `Origin` header are accepted only when the exact origin is in `ALLOWED_ORIGINS`. Localhost is accepted only in development/Preview with `ALLOW_LOCAL_ORIGINS=true`.
