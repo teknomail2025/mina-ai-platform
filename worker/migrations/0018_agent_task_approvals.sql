@@ -2,6 +2,7 @@
 CREATE TABLE IF NOT EXISTS mina_task_approver_mfa_state (
   approver_id TEXT PRIMARY KEY,
   last_accepted_step INTEGER NOT NULL DEFAULT -1 CHECK (last_accepted_step >= -1),
+  last_approval_id TEXT,
   updated_at INTEGER NOT NULL
 );
 
