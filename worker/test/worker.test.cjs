@@ -3853,12 +3853,16 @@ test("independent approval migration enforces consumed-only, distinct, expiring 
   assert.match(migration, /last_accepted_step INTEGER NOT NULL DEFAULT -1 CHECK \(last_accepted_step >= -1\)/);
 });
 
-test("task claim requires the exact consumed independent approval ledger entry", async () => {
+test("task claim requires the exact consumed independent approval ledger entry and an unexpired approval", async () => {
   const statements = [];
   const db = {
     prepare(sql) {
-      statements.push(sql);
-      return { bind() { return { run: async () => ({ meta: { changes: 1 } }) }; } };
+      const statement = { sql, values: [] };
+      statements.push(statement);
+      return { bind(...values) {
+        statement.values = values;
+        return { run: async () => ({ meta: { changes: 1 } }) };
+      } };
     },
     async batch(items) { return items.map(() => ({ meta: { changes: 1 } })); }
   };
@@ -3873,7 +3877,7 @@ test("task claim requires the exact consumed independent approval ledger entry",
     leaseToken: "lease-token-0123456789", now: 1_800_000_000_000
   });
   assert.equal(result.claimed, true);
-  const claimSql = statements[0];
+  const claimSql = statements[0].sql;
   assert.match(claimSql, /approval\.task_id = mina_agent_work_items\.id/);
   assert.match(claimSql, /approval\.owner_id = mina_agent_work_items\.owner_id/);
   assert.match(claimSql, /approval\.requester_id = mina_agent_work_items\.owner_id/);
@@ -3883,4 +3887,10 @@ test("task claim requires the exact consumed independent approval ledger entry",
   assert.match(claimSql, /approval\.action_scope = 'execute'/);
   assert.match(claimSql, /approval\.status = 'consumed'/);
   assert.match(claimSql, /approval\.expires_at > approval\.consumed_at/);
+  assert.match(claimSql, /approval\.expires_at > \?/);
+  assert.deepEqual(statements[0].values, [
+    "lease-token-0123456789", 1_800_000_060_000, 1_800_000_000_000,
+    "task-claim-0001", "request-owner", 1_800_000_000_000,
+    1_800_000_000_000, 1_800_000_000_000
+  ]);
 });
