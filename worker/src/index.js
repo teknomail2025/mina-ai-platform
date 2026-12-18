@@ -562,6 +562,25 @@ async function verifySession(request, env) {
     return !!session;
   } catch { return false; }
 }
+async function verifyTaskApproverStepUp(request, env, approverId) {
+  const secret = env.TASK_APPROVER_TOTP_SECRET;
+  const code = request.headers.get("X-Mina-TOTP") || "";
+  if (!secret || !env.MINA_DB || typeof approverId !== "string" || !approverId
+    || code.length !== 6 || !Array.from(code).every(character => character >= "0" && character <= "9")) return false;
+  try {
+    const current = await env.MINA_DB.prepare("SELECT last_accepted_step FROM mina_task_approver_mfa_state WHERE approver_id = ?").bind(approverId).first();
+    const result = await verifyTotp(secret, code, { lastAcceptedStep: Number(current?.last_accepted_step ?? -1), window: 1 });
+    if (!result.valid || !Number.isSafeInteger(result.matchedStep)) return false;
+    const consumed = await env.MINA_DB.prepare(
+      "INSERT INTO mina_task_approver_mfa_state (approver_id, last_accepted_step, updated_at) VALUES (?, ?, ?) " +
+      "ON CONFLICT(approver_id) DO UPDATE SET last_accepted_step = excluded.last_accepted_step, updated_at = excluded.updated_at " +
+      "WHERE mina_task_approver_mfa_state.last_accepted_step < excluded.last_accepted_step RETURNING last_accepted_step"
+    ).bind(approverId, result.matchedStep, Date.now()).first();
+    return !!consumed;
+  } catch {
+    return false;
+  }
+}
 async function verifyTaskApproverSession(request, env) {
   try {
     if (!env.MINA_DB || !env.TASK_APPROVER_USERNAME || env.TASK_APPROVER_USERNAME === env.ADMIN_USERNAME) return false;
@@ -679,7 +698,7 @@ async function cleanupExpiredDailyUsage(db,now=Date.now()) {
 }
 function publicAgentTask(task) {
   if (!task) return null;
-  const { ownerId, idempotencyKey, requestFingerprint, leaseToken, ...safe } = task;
+  const { ownerId, idempotencyKey, requestFingerprint, leaseToken, approvalId, ...safe } = task;
   return safe;
 }
 async function fingerprintAgentTaskRequest(value) {
@@ -961,6 +980,32 @@ export default {
     if(!(await recordLoginSecurityEvent(env,request,"login_succeeded","authenticated"))) { await env.MINA_DB.prepare("DELETE FROM mina_admin_sessions WHERE jti = ?").bind(jti).run(); return json({error:"Güvenlik olayı kaydedilemedi; oturum açılmadı."},503,cors); }
     const token=await signSession({sub:env.ADMIN_USERNAME,role:"admin",iat:now,exp:expiresAt,remembered:rememberMe,jti},env.SESSION_SECRET);
     return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME,role:"admin"}},200,{...cors,"Cache-Control":"no-store"});
+  }
+  const approverTaskApprovalMatch=url.pathname.match(/^\/api\/approver\/tasks\/([A-Za-z0-9._:-]{8,128})\/approve$/);
+  if(approverTaskApprovalMatch&&request.method==="POST"){
+    if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
+    if(!env.TASK_APPROVER_TOTP_SECRET)return json({error:"Görev onaylayıcı TOTP sırrı yapılandırılmamış."},503,cors);
+    const parsed=await readJsonLimited(request,1024);
+    if(parsed.tooLarge)return json({error:"Onay isteği çok büyük."},413,cors);
+    if(parsed.invalid||!parsed.value||typeof parsed.value!=="object"||Array.isArray(parsed.value)
+      ||Object.keys(parsed.value).some(key=>!["expectedVersion","actionScope"].includes(key))
+      ||!Number.isInteger(parsed.value.expectedVersion)||parsed.value.expectedVersion<1||parsed.value.actionScope!=="execute")return json({error:"Geçerli expectedVersion ve execute actionScope gerekli."},400,cors);
+    if(!(await verifyTaskApproverStepUp(request,env,env.TASK_APPROVER_USERNAME)))return json({error:"Görev onayı için geçerli ve kullanılmamış onaylayıcı TOTP kodu gerekli."},403,cors);
+    try{
+      const repository=createAgentTaskRepository(env.MINA_DB);
+      const taskId=approverTaskApprovalMatch[1];
+      const task=await repository.get(taskId,env.ADMIN_USERNAME);
+      if(!task)return json({error:"Görev bulunamadı."},404,cors);
+      if(task.status!=="planned"||!task.requiresApproval||task.version!==parsed.value.expectedVersion||!/^([a-f0-9]{64})$/.test(task.requestFingerprint||""))return json({error:"Görev sürümü, durumu veya onay kapsamı değişmiş. Yeniden kontrol edin."},409,cors);
+      const now=Date.now(),expiresAt=now+5*60*1000,approvalId=crypto.randomUUID();
+      const result=await repository.approve({
+        taskId,ownerId:task.ownerId,requesterId:task.ownerId,approverId:env.TASK_APPROVER_USERNAME,
+        expectedVersion:task.version,requestFingerprint:task.requestFingerprint,actionScope:"execute",
+        approvalId,expiresAt,now
+      });
+      if(!result.approved)return json({approved:false,error:result.reason},result.reason?.includes("conflict")?409:503,cors);
+      return json({approved:true,approvalId:result.approvalId,expiresAt:result.expiresAt,version:result.version,actionScope:"execute"},200,{...cors,"Cache-Control":"no-store"});
+    }catch{return json({approved:false,error:"Görev onayı güvenli biçimde kaydedilemedi."},503,cors);}
   }
   if(url.pathname==="/api/approver/me"&&request.method==="GET"){
     if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);

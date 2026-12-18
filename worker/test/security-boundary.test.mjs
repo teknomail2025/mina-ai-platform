@@ -82,6 +82,40 @@ test("admin routes require admin sessions while approver routes use an isolated 
   assert.match(workerSource, /isAdminSessionPrincipal/);
 });
 
+test("task approval is isolated to the approver role and requires its own replay-protected TOTP", () => {
+  const fetchStart = workerSource.indexOf("async fetch(request,env)");
+  const approvalRoute = workerSource.indexOf("approverTaskApprovalMatch", fetchStart);
+  const adminGate = workerSource.indexOf("if(!(await verifySession(request,env)))", fetchStart);
+  const approvalSection = workerSource.slice(approvalRoute, adminGate);
+  assert.ok(approvalRoute > fetchStart && adminGate > approvalRoute);
+  assert.match(approvalSection, /verifyTaskApproverSession/);
+  assert.match(approvalSection, /verifyTaskApproverStepUp/);
+  assert.match(approvalSection, /repository\.approve/);
+  assert.match(approvalSection, /task\.requestFingerprint/);
+  assert.match(approvalSection, /TASK_APPROVER_TOTP_SECRET/);
+  assert.doesNotMatch(approvalSection, /parsed\.value\.requestFingerprint|parsed\.value\.approverId|parsed\.value\.verified|parsed\.value\.approved/);
+});
+
+test("task approval migration enforces independent identity, exact scope, version and one-use ledger", () => {
+  const migration = readFileSync(new URL("../migrations/0018_task_approvals.sql", import.meta.url), "utf8");
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS mina_agent_task_approvals/);
+  assert.match(migration, /request_fingerprint TEXT NOT NULL CHECK\(length\(request_fingerprint\) = 64\)/);
+  assert.match(migration, /action_scope TEXT NOT NULL CHECK\(action_scope = 'execute'\)/);
+  assert.match(migration, /CHECK\(approver_id <> requester_id\)/);
+  assert.match(migration, /UNIQUE\(task_id, owner_id, task_version, action_scope\)/);
+  assert.match(migration, /mina_task_approver_mfa_state/);
+});
+
+test("task claim requires an unexpired ledger record matching the task's current approved version", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const store = await readFile(new URL("../src/agent-task-store.mjs", import.meta.url), "utf8");
+  assert.match(store, /approval\.request_fingerprint = mina_agent_work_items\.request_fingerprint/);
+  assert.match(store, /approval\.approver_id <> approval\.requester_id/);
+  assert.match(store, /approval\.expires_at > \?/);
+  assert.match(store, /approval\.approved_version = mina_agent_work_items\.version/);
+  assert.match(store, /approval_id = NULL/);
+});
+
 test("sensitive admin review and self-healing changes require replay-protected TOTP", () => {
   assert.match(workerSource, /verifyAdminStepUp/);
   assert.match(workerSource, /last_accepted_step/);
