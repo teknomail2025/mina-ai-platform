@@ -125,7 +125,11 @@ test("59: concurrent claim is a single conditional update with lease and approva
   assert.match(statement, /status = 'planned'/);
   assert.match(statement, /lease_until IS NULL OR lease_until <=/);
   assert.match(statement, /requires_approval = 0/);
-  assert.doesNotMatch(statement, /approved_at IS NOT NULL/);
+  assert.match(statement, /approved_by IS NULL AND approved_at IS NULL/);
+  assert.match(statement, /mina_agent_task_approvals/);
+  assert.match(statement, /approval.request_fingerprint = mina_agent_work_items.request_fingerprint/);
+  assert.match(statement, /approval.task_version = mina_agent_work_items.version - 1/);
+  assert.match(statement, /approval.approver_id = mina_agent_work_items.approved_by/);
 });
 
 test("the live Worker system prompt includes the task safety policy", async () => {
