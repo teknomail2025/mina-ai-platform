@@ -141,6 +141,7 @@ test("independent approver portal keeps its token in tab-scoped storage and uses
   const approverSource = readFileSync(new URL("../../approver.js", import.meta.url), "utf8");
   const approverHtml = readFileSync(new URL("../../approver.html", import.meta.url), "utf8");
   const mainHtml = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+  assert.doesNotThrow(() => new Function(approverSource));
   assert.match(approverSource, /sessionStorage\.setItem/);
   assert.match(approverSource, /mina-task-approver-session-v1/);
   assert.doesNotMatch(approverSource, /localStorage/);
