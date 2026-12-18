@@ -1380,6 +1380,49 @@ test("task approver has a separate role-scoped login and cannot access admin API
   assert.equal(revoked.status,401);
 });
 
+test("administrator sessions cannot read approver queues or submit approvals", async () => {
+  const { worker, adminSessions } = createWorker();
+  const adminLogin = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }
+  });
+  assert.equal(adminLogin.status, 200);
+  const before = adminSessions.size;
+
+  const queue = await call(worker, "/api/approver/agent/tasks", {
+    token: adminLogin.data.token,
+    env: {
+      TASK_APPROVER_USERNAME: "MinaReviewer",
+      TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
+      TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
+    }
+  });
+  assert.equal(queue.status, 401);
+
+  const history = await call(worker, "/api/approver/agent/approvals", {
+    token: adminLogin.data.token,
+    env: {
+      TASK_APPROVER_USERNAME: "MinaReviewer",
+      TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
+      TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
+    }
+  });
+  assert.equal(history.status, 401);
+
+  const approve = await call(worker, "/api/approver/agent/tasks/task-12345678/approve", {
+    method: "POST",
+    token: adminLogin.data.token,
+    body: { expectedVersion: 1 },
+    env: {
+      TASK_APPROVER_USERNAME: "MinaReviewer",
+      TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
+      TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
+    }
+  });
+  assert.equal(approve.status, 401);
+  assert.equal(adminSessions.size, before, "role-denied requests must not create or revoke sessions");
+});
+
 test("approver login rejects untrusted browser origins before rate-limit or session writes", async () => {
   const { worker, adminSessions, loginAttempts } = createWorker();
   const request = new Request("https://mina-test.workers.dev/api/approver/login", {
