@@ -124,8 +124,10 @@ test("59: concurrent claim is a single conditional update with lease and approva
   assert.equal(result.claimed, false);
   assert.match(statement, /status = 'planned'/);
   assert.match(statement, /lease_until IS NULL OR lease_until <=/);
-  assert.match(statement, /requires_approval = 0/);
-  assert.doesNotMatch(statement, /approved_at IS NOT NULL/);
+  assert.match(statement, /requires_approval = 0 OR/);
+  assert.match(statement, /mina_agent_task_approvals/);
+  assert.match(statement, /approval\.expires_at > \?/);
+  assert.match(statement, /approval\.approved_version = mina_agent_work_items\.version/);
 });
 
 test("the live Worker system prompt includes the task safety policy", async () => {
@@ -339,21 +341,61 @@ test("57: repository independently allowlists lifecycle transitions", async () =
   assert.equal(result.reason, "invalid_status_transition");
 });
 
-test("57: task approval fails closed until a distinct approver identity and one-time ledger exist", async () => {
-  let prepared = 0, batches = 0;
+test("55: atomic task approval binds a distinct approver to the exact fingerprint and version", async () => {
+  const statements = [];
   const db = {
-    prepare() { prepared++; return { bind() { return {}; } }; },
-    async batch() { batches++; return []; }
+    prepare(sql) { return { bind(...values) { return { sql, values }; }; },
+    async batch(items) { statements.push(...items); return items.map(() => ({ meta: { changes: 1 } })); }
   };
-  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
-  const repo = createAgentTaskRepository(db);
+  const repo = (await import("../src/agent-task-store.mjs")).createAgentTaskRepository(db);
   const result = await repo.approve({
-    taskId: task.id, ownerId: "admin-001", task: { ...task, version: 7 },
-    approval: validApproval, expectedVersion: 7, now: 1000
+    taskId: "task-approval-001", ownerId: "admin-001", requesterId: "admin-001", approverId: "reviewer-001",
+    expectedVersion: 7, requestFingerprint: "a".repeat(64), actionScope: "execute",
+    approvalId: "123e4567-e89b-42d3-a456-426614174000", expiresAt: 1300, now: 1000
   });
-  assert.deepEqual(result, { approved: false, reason: "independent_approver_identity_unavailable" });
-  assert.equal(prepared, 0, "unverified approval must not reach D1");
-  assert.equal(batches, 0, "unverified approval must not mutate task state");
+  assert.equal(result.approved, true);
+  assert.equal(result.version, 8);
+  assert.equal(statements.length, 3);
+  assert.match(statements[0].sql, /INSERT INTO mina_agent_task_approvals/);
+  assert.match(statements[0].sql, /request_fingerprint = \?/);
+  assert.match(statements[0].sql, /approver_id <> t\.owner_id/);
+  assert.match(statements[1].sql, /approval_id = \?/);
+  assert.match(statements[1].sql, /approved_version = \?/);
+  assert.match(statements[2].sql, /'approved'/);
+  assert.ok(statements.every(statement => !statement.sql.includes("verified")));
+});
+
+test("55: task approval rejects self-approval, expiry, fingerprint and scope errors before D1", async () => {
+  let prepared = 0, batches = 0;
+  const db = { prepare() { prepared++; return { bind() { return {}; } }; }, async batch() { batches++; return []; } };
+  const repo = (await import("../src/agent-task-store.mjs")).createAgentTaskRepository(db);
+  const base = {
+    taskId: "task-approval-001", ownerId: "admin-001", requesterId: "admin-001", approverId: "reviewer-001",
+    expectedVersion: 7, requestFingerprint: "a".repeat(64), actionScope: "execute",
+    approvalId: "123e4567-e89b-42d3-a456-426614174000", expiresAt: 1300, now: 1000
+  };
+  assert.equal((await repo.approve({ ...base, approverId: "admin-001" })).reason, "invalid_approval_request");
+  assert.equal((await repo.approve({ ...base, expiresAt: 1000 })).reason, "invalid_approval_request");
+  assert.equal((await repo.approve({ ...base, actionScope: "delete" })).reason, "invalid_approval_request");
+  assert.equal((await repo.approve({ ...base, requestFingerprint: "not-a-hash" })).reason, "invalid_approval_request");
+  assert.equal(prepared, 0);
+  assert.equal(batches, 0);
+});
+
+test("55: task approval refuses non-atomic persistence and failed ledger writes", async () => {
+  const noBatch = { prepare() { return { bind() { return {}; } }; } };
+  const input = {
+    taskId: "task-approval-001", ownerId: "admin-001", requesterId: "admin-001", approverId: "reviewer-001",
+    expectedVersion: 7, requestFingerprint: "a".repeat(64), actionScope: "execute",
+    approvalId: "123e4567-e89b-42d3-a456-426614174000", expiresAt: 1300, now: 1000
+  };
+  const noAtomic = await (await import("../src/agent-task-store.mjs")).createAgentTaskRepository(noBatch).approve(input);
+  assert.deepEqual(noAtomic, { approved: false, reason: "atomic_batch_required" });
+  const failed = await (await import("../src/agent-task-store.mjs")).createAgentTaskRepository({
+    prepare(sql) { return { bind(...values) { return { sql, values }; }; },
+    async batch() { throw new Error("audit unavailable"); }
+  }).approve(input);
+  assert.deepEqual(failed, { approved: false, reason: "approval_persistence_failed" });
 });
 
 
