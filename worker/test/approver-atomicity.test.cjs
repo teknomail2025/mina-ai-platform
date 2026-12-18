@@ -177,6 +177,39 @@ test("D1 atomic approval rolls back TOTP, ledger, task update, and audit when au
   }
 });
 
+test("a zero-row conditional approval write rolls back the consumed TOTP step", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-version-race-0001");
+    const originalBatch = harness.d1.batch.bind(harness.d1);
+    harness.d1.batch = async statements => {
+      // Simulate another writer changing the task after the repository pre-read
+      // but immediately before the approval batch begins.
+      harness.sqlite.prepare(
+        "UPDATE mina_agent_work_items SET version = version + 1 WHERE id = ?"
+      ).run("task-version-race-0001");
+      return originalBatch(statements);
+    };
+
+    const rejected = await harness.repository.approve(approvalArgs(
+      "task-version-race-0001", "123e4567-e89b-42d3-a456-426614174151"
+    ));
+    assert.deepEqual(rejected, { approved: false, reason: "approval_transaction_failed" });
+
+    const task = harness.sqlite.prepare(
+      "SELECT requires_approval, status, version, approved_at, approved_by FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-version-race-0001");
+    assert.deepEqual({ ...task }, {
+      requires_approval: 1, status: "planned", version: 2, approved_at: null, approved_by: null
+    });
+    assert.equal(harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_task_approver_mfa_state").get().count, 0);
+    assert.equal(harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_agent_task_approvals").get().count, 0);
+    assert.equal(harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_agent_work_item_events").get().count, 0);
+  } finally {
+    harness.close();
+  }
+});
+
 test("concurrent approvals using the same TOTP step consume exactly one approval", async () => {
   const harness = createD1Harness();
   try {
