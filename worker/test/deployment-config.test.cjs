@@ -56,8 +56,6 @@ test("production deployment and frontend target mina-ai-api with production stor
   assert.match(deployWorkflow, /environment: production/);
   assert.ok(deployWorkflow.includes("npx --yes wrangler@4.175.0"));
   assert.ok(deployWorkflow.includes('wranglerVersion: "4.175.0"'));
-  assert.ok(deployWorkflow.includes('wranglerVersion: "4.175.0"'));
-  assert.ok(deployWorkflow.includes("npx --yes wrangler@4.175.0"));
   assert.doesNotMatch(deployWorkflow, /branches: \[main\]/);
   assert.match(packageJson.scripts.deploy, /wrangler\.production\.toml/);
   assert.match(packageJson.scripts.test, /^node scripts\/run-tests\.mjs$/);
