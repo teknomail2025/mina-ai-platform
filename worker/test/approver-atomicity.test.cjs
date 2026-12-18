@@ -134,7 +134,7 @@ test("D1 atomic approval rolls back TOTP, ledger, task update, and audit when au
     const taskAfterRollback = harness.sqlite.prepare(
       "SELECT requires_approval, status, version, approved_at, approved_by FROM mina_agent_work_items WHERE id = ?"
     ).get("task-atomic-0001");
-    assert.deepEqual(taskAfterRollback, {
+    assert.deepEqual({ ...taskAfterRollback }, {
       requires_approval: 1, status: "planned", version: 1, approved_at: null, approved_by: null
     });
     assert.equal(harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_task_approver_mfa_state").get().count, 0);
@@ -179,7 +179,7 @@ test("concurrent approvals using the same TOTP step consume exactly one approval
     const task = harness.sqlite.prepare(
       "SELECT requires_approval, status, version, approved_by FROM mina_agent_work_items WHERE id = ?"
     ).get("task-concurrent-0001");
-    assert.deepEqual(task, {
+    assert.deepEqual({ ...task }, {
       requires_approval: 0, status: "planned", version: 2, approved_by: "independent-reviewer"
     });
   } finally {
