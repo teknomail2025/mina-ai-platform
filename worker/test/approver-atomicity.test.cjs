@@ -40,6 +40,7 @@ function createD1Harness() {
       next_attempt_at INTEGER,
       dependencies_json TEXT NOT NULL DEFAULT '[]',
       last_error TEXT,
+      created_at INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL
     );
     CREATE TABLE mina_agent_work_item_events (
