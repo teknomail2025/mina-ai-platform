@@ -67,6 +67,9 @@ function createD1Harness() {
             async run() {
               const result = sqlite.prepare(sql).run(...values);
               return { meta: { changes: Number(result.changes) } };
+            },
+            async all() {
+              return { results: sqlite.prepare(sql).all(...values) };
             }
           };
         }
