@@ -491,23 +491,23 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
         return [changed(1), changed(1)];
       }
       if (statement.sql.startsWith("INSERT INTO mina_task_approver_mfa_state")) {
-        const [approverId,step,updatedAt]=values;
+        const [approverId,step,approvalId,updatedAt]=values;
         const previous=approverMfa.get(approverId);
         if(previous&&previous.last_accepted_step>=step)return statements.map(()=>changed(0));
-        approverMfa.set(approverId,{last_accepted_step:step,updated_at:updatedAt});
+        approverMfa.set(approverId,{last_accepted_step:step,last_approval_id:approvalId,updated_at:updatedAt});
         const ledgerValues=statements[1].values;
-        const [approvalId,ledgerApprover,expiresAt,consumedAt,createdAt,taskId,ownerId,expectedVersion,fingerprint,requesterMustDiffer,ledgerMfaApprover,requiredStep]=ledgerValues;
+        const [ledgerApprovalId,ledgerApprover,expiresAt,consumedAt,createdAt,taskId,ownerId,expectedVersion,fingerprint,requesterMustDiffer,ledgerMfaApprover,requiredStep,requiredApprovalId]=ledgerValues;
         const row=rows.get(taskId);
-        if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.requires_approval!==1||!["proposed","planned","blocked"].includes(row.status)||row.request_fingerprint!==fingerprint||ownerId===ledgerApprover||approverMfa.get(ledgerMfaApprover)?.last_accepted_step!==requiredStep)return [changed(1),changed(0),changed(0),changed(0)];
+        if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||row.requires_approval!==1||!["proposed","planned","blocked"].includes(row.status)||row.request_fingerprint!==fingerprint||ownerId===ledgerApprover||approverMfa.get(ledgerMfaApprover)?.last_accepted_step!==requiredStep||approverMfa.get(ledgerMfaApprover)?.last_approval_id!==requiredApprovalId||ledgerApprovalId!==requiredApprovalId)return [changed(1),changed(0),changed(0),changed(0),changed(0)];
         if([...approvalLedger.values()].some(item=>item.task_id===taskId&&item.task_version===expectedVersion))return [changed(1),changed(0),changed(0),changed(0)];
         approvalLedger.set(approvalId,{approval_id:approvalId,task_id:taskId,owner_id:ownerId,requester_id:ownerId,approver_id:ledgerApprover,task_version:expectedVersion,request_fingerprint:fingerprint,action_scope:"execute",status:"consumed",expires_at:expiresAt,consumed_at:consumedAt,created_at:createdAt});
         const updateValues=statements[2].values;
         const [approvedAt,approvedBy,updatedAt,updateTaskId,updateOwnerId,updateVersion,updateFingerprint,updateApprovalId]=updateValues;
-        if(row.version!==updateVersion||row.request_fingerprint!==updateFingerprint||!approvalLedger.has(updateApprovalId))return [changed(1),changed(1),changed(0),changed(0)];
+        if(row.version!==updateVersion||row.request_fingerprint!==updateFingerprint||!approvalLedger.has(updateApprovalId))return [changed(1),changed(1),changed(0),changed(0),changed(0)];
         Object.assign(row,{status:"planned",requires_approval:0,approved_at:approvedAt,approved_by:approvedBy,version:row.version+1,updated_at:updatedAt});
         const auditValues=statements[3].values;
         const [detailsJson,auditAt,auditTaskId,auditOwnerId,auditVersion,auditApprover,auditApprovedAt,auditApprovalId]=auditValues;
-        if(row.id!==auditTaskId||row.owner_id!==auditOwnerId||row.version!==auditVersion||row.approved_by!==auditApprover||row.approved_at!==auditApprovedAt||!approvalLedger.has(auditApprovalId))return [changed(1),changed(1),changed(1),changed(0)];
+        if(row.id!==auditTaskId||row.owner_id!==auditOwnerId||row.version!==auditVersion||row.approved_by!==auditApprover||row.approved_at!==auditApprovedAt||!approvalLedger.has(auditApprovalId))return [changed(1),changed(1),changed(1),changed(0),changed(0)];
         approvalEvents.push({task_id:auditTaskId,owner_id:auditOwnerId,event:"independent_approval_consumed",details_json:detailsJson,created_at:auditAt});
         const guardValues=statements[4].values;
         const [guardTaskId,guardOwnerId,guardDetails,guardAt,guardApprovalId]=guardValues;
