@@ -21,6 +21,18 @@ export function isAdminSessionPrincipal(payload, expectedAdmin) {
   return payload.role === undefined || payload.role === "admin";
 }
 
+export function isTaskApproverSessionPrincipal(payload, expectedApprover, expectedAdmin) {
+  return !!payload
+    && typeof payload === "object"
+    && typeof expectedApprover === "string"
+    && expectedApprover.length > 0
+    && typeof expectedAdmin === "string"
+    && expectedAdmin.length > 0
+    && expectedApprover !== expectedAdmin
+    && payload.sub === expectedApprover
+    && payload.role === "task_approver";
+}
+
 export function isTextFilePayload(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) return false;
   if (bytes.some(byte => byte === 0 || byte < 32 && byte !== 9 && byte !== 10 && byte !== 13)) return false;
