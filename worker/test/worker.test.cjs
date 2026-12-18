@@ -542,7 +542,9 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
   assert.equal(transitioned.status, 200);
   assert.equal(transitioned.data.task.status, "planned");
   assert.equal(transitioned.data.task.version, 2);
-  const stale = await call(worker, "/api/agent/tasks/" + taskId + "/transition", { method: "POST", body: { expectedVersion: 1, nextStatus: "cancelled" }, token, env: { MINA_DB: agentDb }   const approverEnv = {
+  const stale = await call(worker, "/api/agent/tasks/" + taskId + "/transition", { method: "POST", body: { expectedVersion: 1, nextStatus: "cancelled" }, token, env: { MINA_DB: agentDb } });
+  assert.equal(stale.status, 409);
+  const approverEnv = {
     MINA_DB: agentDb,
     TASK_APPROVER_USERNAME: "MinaReviewer",
     TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
@@ -569,8 +571,6 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
     headers: { "X-Mina-TOTP": "123456" }, env: approverEnv
   });
   assert.equal(replay.status, 409);
-});
-  assert.equal(stale.status, 409);
 });
 
 test("durable tasks are owner-scoped, versioned, resumable, and bounded", async () => {
