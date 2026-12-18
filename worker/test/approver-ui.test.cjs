@@ -65,3 +65,17 @@ test("approval UI retains accessible feedback and responsive layout", () => {
   assert.match(css, /@media\(max-width:680px\)/);
   assert.match(css, /prefers-reduced-motion/);
 });
+
+test("approval audit history uses a dedicated endpoint and safe text rendering", () => {
+  assert.match(html, /id="approvalHistoryTitle"/);
+  assert.match(html, /id="approvalHistoryList"/);
+  assert.match(html, /id="refreshApprovalHistoryButton"/);
+  assert.match(js, /\/api\/approver\/agent\/approvals\?limit=50/);
+  assert.match(js, /Array\.isArray\(data\.history\)/);
+  assert.match(js, /title\.textContent = record\.taskTitle/);
+  assert.match(js, /taskId\.textContent = "Görev kimliği: "/);
+  assert.match(js, /createMeta\("Onaylayan"/);
+  assert.match(js, /createMeta\("Görev sürümü"/);
+  assert.match(js, /approvalHistoryList\.replaceChildren\(fragment\)/);
+  assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|outerHTML/);
+});
