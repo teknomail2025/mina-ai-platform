@@ -643,6 +643,7 @@ async function releaseTaskLease(db,task,leaseToken,{now=Date.now(),errorCode=nul
   return {status,nextAttemptAt,willRetry:canRetry};
 }
 async function runOneBackgroundTask(env,now=Date.now()) {
+  if(env?.MINA_TASK_EXECUTION_TEST_MODE!=="true")return {ran:false,reason:"independent_approval_required"};
   if(!env.MINA_DB||!env.GEMINI_API_KEY)return {ran:false,reason:"not_configured"};
   await ensureTaskSchema(env.MINA_DB);
   const task=await env.MINA_DB.prepare("SELECT id,version FROM mina_tasks WHERE execution_mode='background' AND status='queued' AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY COALESCE(next_attempt_at,0),created_at LIMIT 1").bind(now).first();
@@ -734,6 +735,7 @@ async function handleAgentTaskApi(request, env, cors, url) {
 }
 
 async function handleTaskAdvance(request,env,cors,taskId){
+  if(env?.MINA_TASK_EXECUTION_TEST_MODE!=="true")return json({error:"Görev yürütme, bağımsız onaylayıcı ve tek kullanımlık sunucu onayı hazır olana kadar kapalı.",code:"independent_approval_required"},423,cors);
   const advanceRequest=await readJsonLimited(request,1024);
       if(advanceRequest.tooLarge)return json({error:"Görev adımı isteği çok büyük."},413,cors);
       if(advanceRequest.invalid||!advanceRequest.value||typeof advanceRequest.value!=="object"||!Number.isInteger(advanceRequest.value.expectedVersion))return json({error:"Görev adımı için geçerli expectedVersion gerekli."},400,cors);
@@ -1158,6 +1160,7 @@ export default {
   }
   if(taskMatch&&taskMatch[2]==="advance"&&request.method==="POST")return handleTaskAdvance(request,env,cors,taskMatch[1]);
   if(taskMatch&&taskMatch[2]==="run"&&request.method==="POST"){
+    if(env?.MINA_TASK_EXECUTION_TEST_MODE!=="true")return json({error:"Görev yürütme, bağımsız onaylayıcı ve tek kullanımlık sunucu onayı hazır olana kadar kapalı.",code:"independent_approval_required"},423,cors);
     const runRequest=await readJsonLimited(request,1024);
     const body=runRequest.value;
     if(runRequest.tooLarge)return json({error:"Görev devam isteği çok büyük."},413,cors);
@@ -1585,6 +1588,7 @@ export default {
   if(body.taskMode!==undefined){
     const taskMode=body.taskMode;
     if(!["plan","run","continue","status","list","pause"].includes(taskMode))return json({error:"taskMode yalnızca plan, run, continue, status, list veya pause değerini kabul eder."},400,cors);
+    if((taskMode==="run"||taskMode==="continue")&&env?.MINA_TASK_EXECUTION_TEST_MODE!=="true")return json({error:"Görev yürütme, bağımsız onaylayıcı ve tek kullanımlık sunucu onayı hazır olana kadar kapalı.",code:"independent_approval_required"},423,cors);
     const taskMaxAdvances=body.taskMaxAdvances===undefined?1:body.taskMaxAdvances;
     if((taskMode==="run"||taskMode==="continue")&&(!Number.isInteger(taskMaxAdvances)||taskMaxAdvances<1||taskMaxAdvances>3))return json({error:"taskMode run/continue için taskMaxAdvances 1-3 arasında bir tam sayı olmalı."},400,cors);
     if(taskMode!=="run"&&taskMode!=="continue"&&body.taskMaxAdvances!==undefined)return json({error:"taskMaxAdvances yalnızca run/continue modunda kullanılabilir."},400,cors);
