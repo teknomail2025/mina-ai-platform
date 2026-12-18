@@ -429,6 +429,32 @@ test("55: approval rejects self-approval, stale versions, invalid fingerprints a
   assert.equal((await createAgentTaskRepository({ prepare() { return { bind() { return { async first() { return { request_fingerprint: "a".repeat(64), requires_approval: 1, status: "planned", version: 2 }; } }; } }; } }).approve(base)).reason, "atomic_batch_required");
 });
 
+test("55: a previously consumed TOTP step cannot authorize a different approval attempt", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values, async first() {
+        if (sql.startsWith("SELECT request_fingerprint")) return { request_fingerprint: "b".repeat(64), requires_approval: 1, status: "planned", version: 4 };
+        return null;
+      } }; } };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return [{ meta: { changes: 0 } }, ...items.slice(1).map(() => ({ meta: { changes: 0 } }))];
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const result = await createAgentTaskRepository(db).approve({
+    taskId: "task-approval-replay-01", ownerId: "admin-owner", approverId: "second-admin",
+    expectedVersion: 4, approvalId: "123e4567-e89b-42d3-a456-426614174003",
+    totpStep: 900, now: 100000, expiresAt: 400000
+  });
+  assert.equal(result.approved, false);
+  assert.equal(result.reason, "totp_replay_or_conflict");
+  assert.match(statements[1].sql, /last_approval_id = \?/);
+  assert.ok(statements[1].values.includes("123e4567-e89b-42d3-a456-426614174003"));
+});
+
 test("58 and 60: lease recovery and retry always restore the fresh approval requirement", async () => {
   const statements = [];
   const db = {
