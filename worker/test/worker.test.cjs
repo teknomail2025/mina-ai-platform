@@ -3751,8 +3751,8 @@ test("approval history query is owner-scoped and returns only the public audit p
     taskSafetyHelpersForTests.evaluateAgentTaskRetry
   );
   const history = await repository.listApprovalHistory("owner-alpha", { limit: 7 });
-  assert.match(capturedSql, /WHERE approval\\.owner_id = \\?/);
-  assert.match(capturedSql, /task\\.owner_id = approval\\.owner_id/);
+  assert.ok(capturedSql.includes("WHERE approval.owner_id = ?"));
+  assert.ok(capturedSql.includes("task.owner_id = approval.owner_id"));
   assert.deepEqual(capturedValues, ["owner-alpha", 7]);
   assert.deepEqual(history, [{
     approvalId: "approval-1", taskId: "task-1", taskTitle: "Reviewed task",
