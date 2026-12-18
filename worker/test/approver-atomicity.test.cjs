@@ -322,10 +322,10 @@ test("task claim rejects expired and fingerprint-mismatched approvals but accept
       ).get(taskId);
       assert.deepEqual({ ...task }, {
         requires_approval: 1, status: "planned", version: 3,
-        approved_at: null, approved_by: null, last_error: "independent_approval_expired"
+        approved_at: null, approved_by: null, last_error: "independent_approval_invalidated"
       });
       assert.equal(harness.sqlite.prepare(
-        "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'approval_expired_reapproval_required'"
+        "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'approval_evidence_invalidated_reapproval_required'"
       ).get(taskId).count, 1);
     }
 
