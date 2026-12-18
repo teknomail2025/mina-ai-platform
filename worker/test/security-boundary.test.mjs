@@ -152,7 +152,7 @@ test("independent approver portal keeps its token in tab-scoped storage and uses
   assert.match(approverSource, /actionScope:"execute"/);
   assert.match(approverSource, /codeInput\.value=""/);
   assert.doesNotMatch(approverSource, /innerHTML/);
-  assert.match(approverHtml, /autocomplete="one-time-code"/);
+  assert.match(approverSource, /autocomplete="one-time-code"/);
   assert.match(mainHtml, /href="\.\/approver\.html"/);
 });
 
