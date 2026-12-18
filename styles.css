@@ -620,3 +620,6 @@ body{background:radial-gradient(ellipse at 72% -12%,#30234b 0%,transparent 38%),
 :root[data-theme="light"] .bubble{background:#fff;border-color:#e4deeb}
 :root[data-theme="light"] .user .bubble{background:#f0e9fb;border-color:#dcd0f0}
 :root[data-theme="light"] .sidebar-profile{background:#fff;border-color:#e2dbea}
+
+.approver-entry-link{display:block;margin-top:15px;color:#bba8ff;text-align:center;font-size:11px;text-decoration:none}.approver-entry-link:hover{text-decoration:underline}
+:root[data-theme="light"] .approver-entry-link{color:#6246b4}
