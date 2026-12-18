@@ -358,7 +358,7 @@ test("55: atomic task approval binds a distinct approver to the exact fingerprin
   assert.equal(statements.length, 3);
   assert.match(statements[0].sql, /INSERT INTO mina_agent_task_approvals/);
   assert.match(statements[0].sql, /request_fingerprint = \?/);
-  assert.match(statements[0].sql, /approver_id <> t\.owner_id/);
+  assert.match(statements[0].sql, /\? <> t\.owner_id/);
   assert.match(statements[1].sql, /approval_id = \?/);
   assert.match(statements[1].sql, /approved_version = \?/);
   assert.match(statements[2].sql, /'approved'/);
