@@ -39,6 +39,7 @@ function createD1Harness() {
       attempt_count INTEGER NOT NULL DEFAULT 0,
       next_attempt_at INTEGER,
       dependencies_json TEXT NOT NULL DEFAULT '[]',
+      last_error TEXT,
       updated_at INTEGER NOT NULL
     );
     CREATE TABLE mina_agent_work_item_events (
@@ -267,7 +268,22 @@ test("task claim rejects expired and fingerprint-mismatched approvals but accept
       const task = harness.sqlite.prepare(
         "SELECT status, lease_token, attempt_count FROM mina_agent_work_items WHERE id = ?"
       ).get(taskId);
-      assert.deepEqual({ ...task }, { status: "planned", lease_token: null, attempt_count: 0 });
+      assert.deepEqual({ ...task }, {
+        status: "planned", lease_token: null, attempt_count: 0
+      });
+    }
+
+    for (const taskId of ["task-claim-expired", "task-claim-mismatch"]) {
+      const task = harness.sqlite.prepare(
+        "SELECT requires_approval, status, version, approved_at, approved_by, last_error FROM mina_agent_work_items WHERE id = ?"
+      ).get(taskId);
+      assert.deepEqual({ ...task }, {
+        requires_approval: 1, status: "planned", version: 3,
+        approved_at: null, approved_by: null, last_error: "independent_approval_expired"
+      });
+      assert.equal(harness.sqlite.prepare(
+        "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'approval_expired_reapproval_required'"
+      ).get(taskId).count, 1);
     }
 
     const live = await harness.repository.claim({
