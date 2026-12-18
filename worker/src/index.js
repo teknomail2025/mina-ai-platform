@@ -994,6 +994,19 @@ export default {
       return json({error:"Bağımsız onay bekleyen görevler okunamadı."},503,cors);
     }
   }
+  if(url.pathname==="/api/approver/agent/approvals"&&request.method==="GET"){
+    if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);
+    if(!env.MINA_DB||!env.ADMIN_USERNAME)return json({error:"Görev onay geçmişi veritabanı kullanılamıyor."},503,cors);
+    const requestedLimit=Number(url.searchParams.get("limit")||50);
+    const limit=Number.isInteger(requestedLimit)?Math.min(100,Math.max(1,requestedLimit)):50;
+    try{
+      const repository=createAgentTaskRepository(env.MINA_DB);
+      const history=await repository.listApprovalHistory(env.ADMIN_USERNAME,{limit});
+      return json({history},200,{...cors,"Cache-Control":"no-store"});
+    }catch{
+      return json({error:"Bağımsız görev onay geçmişi okunamadı."},503,{...cors,"Cache-Control":"no-store"});
+    }
+  }
   const approverTaskMatch=url.pathname.match(/^\/api\/approver\/agent\/tasks\/([A-Za-z0-9._:-]{8,128})\/approve$/);
   if(approverTaskMatch&&request.method==="POST"){
     if(!(await verifyTaskApproverSession(request,env)))return json({error:"Bu işlem için bağımsız görev onaylayıcı oturumu gerekiyor."},401,cors);

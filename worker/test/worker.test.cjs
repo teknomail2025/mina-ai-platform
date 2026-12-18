@@ -468,6 +468,7 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
               return changed(1);
             },
             async all() {
+              if (sql.includes("FROM mina_agent_task_approvals approval")) return { results: [...approvalLedger.values()].filter(item => item.owner_id === values[0]).sort((a,b)=>b.created_at-a.created_at).slice(0,values[1]).map(item => ({ approval_id:item.approval_id, task_id:item.task_id, task_title:rows.get(item.task_id)?.title || "", approver_id:item.approver_id, task_version:item.task_version, action_scope:item.action_scope, status:item.status, created_at:item.created_at, consumed_at:item.consumed_at, expires_at:item.expires_at })) };
               if (sql.startsWith("SELECT * FROM mina_agent_work_items") && sql.includes("requires_approval = 1")) return { results: [...rows.values()].filter(row => row.owner_id === values[0] && row.requires_approval === 1 && ["proposed","planned","blocked"].includes(row.status)).sort((a,b)=>a.created_at-b.created_at).slice(0,values[1]).map(row => ({ ...row })) };
               if (sql.startsWith("SELECT * FROM mina_agent_work_items")) return { results: [...rows.values()].filter(row => row.owner_id === values[0]).map(row => ({ ...row })) };
               return { results: [] };
@@ -553,6 +554,8 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
   };
   const adminCannotReadQueue = await call(worker, "/api/approver/agent/tasks", { token, env: approverEnv });
   assert.equal(adminCannotReadQueue.status, 401);
+  const adminCannotReadApprovalHistory = await call(worker, "/api/approver/agent/approvals", { token, env: approverEnv });
+  assert.equal(adminCannotReadApprovalHistory.status, 401);
   const adminCannotApprove = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", { method: "POST", token, body: { expectedVersion: 2 }, headers: { "X-Mina-TOTP": "123456" }, env: approverEnv });
   assert.equal(adminCannotApprove.status, 401);
   const approverLogin = await call(worker, "/api/approver/login", { method: "POST", body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD }, env: approverEnv });
@@ -583,6 +586,18 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
   assert.equal([...approvalLedger.values()][0].request_fingerprint, rows.get(taskId).request_fingerprint);
   assert.equal(approvalEvents.length, 1);
   assert.equal(approvalEvents[0].event, "independent_approval_consumed");
+  const approvalHistory = await call(worker, "/api/approver/agent/approvals?limit=10", { token: approverLogin.data.token, env: approverEnv });
+  assert.equal(approvalHistory.status, 200);
+  assert.equal(approvalHistory.data.history.length, 1);
+  assert.equal(approvalHistory.data.history[0].taskId, taskId);
+  assert.equal(approvalHistory.data.history[0].taskTitle, requestBody.title);
+  assert.equal(approvalHistory.data.history[0].approvedBy, "MinaReviewer");
+  assert.equal(approvalHistory.data.history[0].taskVersion, 2);
+  assert.equal(approvalHistory.data.history[0].actionScope, "execute");
+  assert.equal(approvalHistory.data.history[0].status, "consumed");
+  assert.equal("requestFingerprint" in approvalHistory.data.history[0], false);
+  assert.equal("totpStep" in approvalHistory.data.history[0], false);
+  assert.equal("ownerId" in approvalHistory.data.history[0], false);
   const replay = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", {
     method: "POST", token: approverLogin.data.token, body: { expectedVersion: 3 },
     headers: { "X-Mina-TOTP": "123456" }, env: approverEnv

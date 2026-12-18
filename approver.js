@@ -10,6 +10,8 @@
   const loginMessage = document.getElementById("approverLoginMessage");
   const queueMessage = document.getElementById("queueMessage");
   const taskList = document.getElementById("approverTaskList");
+  const approvalHistoryMessage = document.getElementById("approvalHistoryMessage");
+  const approvalHistoryList = document.getElementById("approvalHistoryList");
   const nativeFetch = window.fetch.bind(window);
 
   const getToken = () => {
@@ -163,6 +165,7 @@
         code.value = "";
         feedback.textContent = "Onay kaydedildi. Görev yeni sürüm " + data.version + " ile planlandı.";
         await loadQueue();
+        await loadApprovalHistory();
       } catch (error) {
         feedback.textContent = error.message || "Onay işlemi tamamlanamadı.";
         code.value = "";
@@ -195,6 +198,49 @@
     }
   }
 
+  function renderApprovalHistoryRecord(record) {
+    const item = document.createElement("article");
+    item.className = "history-card";
+    const title = document.createElement("h3");
+    title.textContent = record.taskTitle || "Başlıksız görev";
+    const taskId = document.createElement("p");
+    taskId.className = "history-task-id";
+    taskId.textContent = "Görev kimliği: " + String(record.taskId || "—");
+    const metadata = document.createElement("div");
+    metadata.className = "history-meta";
+    metadata.append(
+      createMeta("Onaylayan", String(record.approvedBy || "—")),
+      createMeta("Onay kayıt kimliği", String(record.approvalId || "—")),
+      createMeta("Görev sürümü", String(record.taskVersion || "—")),
+      createMeta("İşlem kapsamı", String(record.actionScope || "—")),
+      createMeta("Kayıt durumu", record.status === "consumed" ? "Tek kullanımlık onay tüketildi" : String(record.status || "—")),
+      createMeta("Onay zamanı", formatDate(record.consumedAt)),
+      createMeta("Geçerlilik sonu", formatDate(record.expiresAt))
+    );
+    item.append(title, taskId, metadata);
+    return item;
+  }
+
+  async function loadApprovalHistory() {
+    if (!approvalHistoryList || !approvalHistoryMessage) return;
+    setMessage(approvalHistoryMessage, "Onay geçmişi yükleniyor…");
+    approvalHistoryList.replaceChildren();
+    try {
+      const { response, data } = await api("/api/approver/agent/approvals?limit=50");
+      if (!response.ok || !Array.isArray(data.history)) throw new Error(data.error || "Onay geçmişi okunamadı.");
+      if (!data.history.length) {
+        setMessage(approvalHistoryMessage, "Henüz kaydedilmiş görev onayı yok.", "success");
+        return;
+      }
+      setMessage(approvalHistoryMessage, data.history.length + " onay kaydı gösteriliyor.", "success");
+      const fragment = document.createDocumentFragment();
+      for (const record of data.history) fragment.append(renderApprovalHistoryRecord(record));
+      approvalHistoryList.replaceChildren(fragment);
+    } catch (error) {
+      setMessage(approvalHistoryMessage, error.message || "Onay geçmişi okunamadı.", "error");
+    }
+  }
+
   loginForm.addEventListener("submit", async event => {
     event.preventDefault();
     setMessage(loginMessage, "");
@@ -217,6 +263,7 @@
       setToken(data.token);
       showConsole();
       await loadQueue();
+      await loadApprovalHistory();
     } catch (error) {
       setMessage(loginMessage, error.message || "Sunucuya bağlanılamadı.", "error");
     } finally {
@@ -226,6 +273,7 @@
   });
 
   document.getElementById("refreshQueueButton").addEventListener("click", loadQueue);
+  document.getElementById("refreshApprovalHistoryButton").addEventListener("click", loadApprovalHistory);
   document.getElementById("approverLogoutButton").addEventListener("click", async () => {
     const current = getToken();
     let revoked = !current;
@@ -258,6 +306,7 @@
       }
       showConsole();
       await loadQueue();
+      await loadApprovalHistory();
     } catch {
       showLogin("Sunucuya bağlanılamadı. Bağlantını kontrol edip yeniden dene.");
     }

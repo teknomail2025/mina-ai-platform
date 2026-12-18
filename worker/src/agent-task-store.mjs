@@ -75,6 +75,32 @@ export function createAgentTaskRepository(db) {
       return (result?.results || []).map(mapTask);
     },
 
+    async listApprovalHistory(ownerId, { limit = 50 } = {}) {
+      if (!safeOwner(ownerId)) return [];
+      const bounded = Math.min(100, Math.max(1, Number.isInteger(limit) ? limit : 50));
+      const result = await db.prepare(`SELECT approval.approval_id, approval.task_id, task.title AS task_title,
+        approval.approver_id, approval.task_version, approval.action_scope, approval.status,
+        approval.created_at, approval.consumed_at, approval.expires_at
+        FROM mina_agent_task_approvals approval
+        INNER JOIN mina_agent_work_items task
+          ON task.id = approval.task_id AND task.owner_id = approval.owner_id
+        WHERE approval.owner_id = ?
+        ORDER BY approval.created_at DESC, approval.approval_id DESC
+        LIMIT ?`).bind(ownerId, bounded).all();
+      return (result?.results || []).map(row => ({
+        approvalId: row.approval_id,
+        taskId: row.task_id,
+        taskTitle: row.task_title,
+        approvedBy: row.approver_id,
+        taskVersion: Number(row.task_version),
+        actionScope: row.action_scope,
+        status: row.status,
+        createdAt: Number(row.created_at),
+        consumedAt: Number(row.consumed_at),
+        expiresAt: Number(row.expires_at)
+      }));
+    },
+
     async transition({ taskId, ownerId, expectedVersion, fromStatus, toStatus, note = "", now = Date.now() }) {
       if (!safeOwner(ownerId) || !Number.isInteger(expectedVersion) || typeof fromStatus !== "string" || typeof toStatus !== "string") return { updated: false, reason: "invalid_transition" };
       if (fromStatus === "in_progress" || toStatus === "completed") return { updated: false, reason: "lease_lifecycle_operation_required" };
