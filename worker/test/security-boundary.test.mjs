@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   isAllowedRequestOrigin, isJsonContentType, isAdminSessionPrincipal,
-  isTextFilePayload, apiSecurityHeaders
+  isTaskApproverSessionPrincipal, isTextFilePayload, apiSecurityHeaders
 } from "../src/security-boundary.mjs";
 
 test("origin policy allows configured web origins and origin-less native clients only", () => {
@@ -29,6 +29,14 @@ test("admin session identity cannot be downgraded or forged as a user role", () 
   assert.equal(isAdminSessionPrincipal({ sub: "user", role: "user" }, "admin"), false);
   assert.equal(isAdminSessionPrincipal({ sub: "admin", role: "user" }, "admin"), false);
   assert.equal(isAdminSessionPrincipal({ sub: "admin", role: "owner" }, "admin"), false);
+});
+
+test("task approver identity is distinct and cannot be treated as an admin", () => {
+  assert.equal(isTaskApproverSessionPrincipal({sub:"reviewer",role:"task_approver"},"reviewer","admin"),true);
+  assert.equal(isTaskApproverSessionPrincipal({sub:"admin",role:"task_approver"},"admin","admin"),false);
+  assert.equal(isTaskApproverSessionPrincipal({sub:"reviewer",role:"admin"},"reviewer","admin"),false);
+  assert.equal(isTaskApproverSessionPrincipal({sub:"reviewer"},"reviewer","admin"),false);
+  assert.equal(isAdminSessionPrincipal({sub:"reviewer",role:"task_approver"},"admin"),false);
 });
 
 test("text file validation rejects binary and malformed UTF-8 payloads", () => {
@@ -60,12 +68,17 @@ test("Worker applies origin and JSON content-type checks before routing", () => 
   assert.ok(boundary.includes("status:originAllowed?204:403"));
 });
 
-test("all non-public API routes are behind the admin session check", () => {
+test("admin routes require admin sessions while approver routes use an isolated verifier", () => {
   const fetchStart = workerSource.indexOf("async fetch(request,env)");
   const authGate = workerSource.indexOf("if(!(await verifySession(request,env)))", fetchStart);
-  const firstProtectedRoute = workerSource.indexOf('if(url.pathname==="/api/tasks/plan"', fetchStart);
-  assert.ok(authGate > fetchStart && firstProtectedRoute > authGate);
+  const firstAdminRoute = workerSource.indexOf('if(url.pathname==="/api/tasks/plan"', fetchStart);
+  const approverMe = workerSource.indexOf('if(url.pathname==="/api/approver/me"', fetchStart);
+  assert.ok(authGate > fetchStart && firstAdminRoute > authGate);
+  assert.ok(approverMe > fetchStart && approverMe < authGate);
+  assert.match(workerSource, /verifyTaskApproverSession/);
+  assert.match(workerSource, /isTaskApproverSessionPrincipal/);
   assert.match(workerSource, /role:"admin"/);
+  assert.match(workerSource, /role:"task_approver"/);
   assert.match(workerSource, /isAdminSessionPrincipal/);
 });
 
