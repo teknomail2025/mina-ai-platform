@@ -3812,11 +3812,8 @@ test("approval repository rejects malformed stored fingerprints before any appro
   assert.equal(batchCalls, 0);
 });
 
-test("approval transaction audit guard is constrained to an exact matching audit event", async () => {
-  const { result } = await tools.mcp__GitHub__fetch_file({
-    repository_full_name: repo, path: "worker/src/agent-task-store.mjs", ref: branch
-  });
-  const source = result.content;
+test("approval transaction audit guard is constrained to an exact matching audit event", () => {
+  const source = fs.readFileSync(path.resolve(workerDir, "src/agent-task-store.mjs"), "utf8");
   assert.match(source, /event = 'independent_approval_consumed'/);
   assert.match(source, /details_json = \?/);
   assert.match(source, /ELSE 'audit_missing' END/);
