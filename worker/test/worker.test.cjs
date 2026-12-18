@@ -550,8 +550,12 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
     TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
     TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
   };
+  const adminCannotApprove = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", { method: "POST", token, body: { expectedVersion: 2 }, headers: { "X-Mina-TOTP": "123456" }, env: approverEnv });
+  assert.equal(adminCannotApprove.status, 401);
   const approverLogin = await call(worker, "/api/approver/login", { method: "POST", body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD }, env: approverEnv });
   assert.equal(approverLogin.status, 200);
+  const missingTotp = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", { method: "POST", token: approverLogin.data.token, body: { expectedVersion: 2 }, env: approverEnv });
+  assert.equal(missingTotp.status, 403);
   const approved = await call(worker, "/api/approver/agent/tasks/" + taskId + "/approve", {
     method: "POST", token: approverLogin.data.token, body: { expectedVersion: 2 },
     headers: { "X-Mina-TOTP": "123456" }, env: approverEnv
