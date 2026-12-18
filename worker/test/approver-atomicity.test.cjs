@@ -34,6 +34,11 @@ function createD1Harness() {
       version INTEGER NOT NULL,
       approved_at INTEGER,
       approved_by TEXT,
+      lease_token TEXT,
+      lease_until INTEGER,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at INTEGER,
+      dependencies_json TEXT NOT NULL DEFAULT '[]',
       updated_at INTEGER NOT NULL
     );
     CREATE TABLE mina_agent_work_item_events (
@@ -93,6 +98,22 @@ function createD1Harness() {
           (id, owner_id, request_fingerprint, requires_approval, status, version, updated_at)
         VALUES (?, 'request-owner', ?, 1, 'planned', 1, ?)
       `).run(taskId, fingerprint, now);
+    },
+    seedConsumedApproval(taskId, { expiresAt, ledgerFingerprint = fingerprint }) {
+      const consumedAt = now - 1000;
+      const approverId = "independent-reviewer";
+      this.seed(taskId);
+      sqlite.prepare(`
+        UPDATE mina_agent_work_items
+        SET requires_approval = 0, version = 2, approved_at = ?, approved_by = ?
+        WHERE id = ?
+      `).run(consumedAt, approverId, taskId);
+      sqlite.prepare(`
+        INSERT INTO mina_agent_task_approvals
+          (approval_id, task_id, owner_id, requester_id, approver_id, task_version,
+           request_fingerprint, action_scope, status, expires_at, consumed_at, created_at)
+        VALUES (?, ?, 'request-owner', 'request-owner', ?, 1, ?, 'execute', 'consumed', ?, ?, ?)
+      `).run(`approval-${taskId}`, taskId, approverId, ledgerFingerprint, expiresAt, consumedAt, consumedAt);
     },
     close() {
       sqlite.close();
@@ -181,6 +202,51 @@ test("concurrent approvals using the same TOTP step consume exactly one approval
     ).get("task-concurrent-0001");
     assert.deepEqual({ ...task }, {
       requires_approval: 0, status: "planned", version: 2, approved_by: "independent-reviewer"
+    });
+  } finally {
+    harness.close();
+  }
+});
+
+
+test("task claim rejects expired and fingerprint-mismatched approvals but accepts exact live evidence", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seedConsumedApproval("task-claim-expired", { expiresAt: now - 1 });
+    harness.seedConsumedApproval("task-claim-mismatch", {
+      expiresAt: now + 60000,
+      ledgerFingerprint: "b".repeat(64)
+    });
+    harness.seedConsumedApproval("task-claim-live", { expiresAt: now + 60000 });
+
+    const expired = await harness.repository.claim({
+      taskId: "task-claim-expired", ownerId: "request-owner",
+      leaseToken: "lease-token-expired-001", now
+    });
+    const mismatch = await harness.repository.claim({
+      taskId: "task-claim-mismatch", ownerId: "request-owner",
+      leaseToken: "lease-token-mismatch-01", now
+    });
+    assert.equal(expired.claimed, false);
+    assert.equal(mismatch.claimed, false);
+
+    for (const taskId of ["task-claim-expired", "task-claim-mismatch"]) {
+      const task = harness.sqlite.prepare(
+        "SELECT status, lease_token, attempt_count FROM mina_agent_work_items WHERE id = ?"
+      ).get(taskId);
+      assert.deepEqual({ ...task }, { status: "planned", lease_token: null, attempt_count: 0 });
+    }
+
+    const live = await harness.repository.claim({
+      taskId: "task-claim-live", ownerId: "request-owner",
+      leaseToken: "lease-token-live-00001", now
+    });
+    assert.equal(live.claimed, true);
+    const claimed = harness.sqlite.prepare(
+      "SELECT status, lease_token, attempt_count FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-claim-live");
+    assert.deepEqual({ ...claimed }, {
+      status: "in_progress", lease_token: "lease-token-live-00001", attempt_count: 1
     });
   } finally {
     harness.close();
