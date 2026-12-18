@@ -67,6 +67,14 @@ export function createAgentTaskRepository(db) {
       return (result?.results || []).map(mapTask);
     },
 
+    async listPendingApprovals(ownerId, { limit = 50 } = {}) {
+      if (!safeOwner(ownerId)) return [];
+      const bounded = Math.min(100, Math.max(1, Number.isInteger(limit) ? limit : 50));
+      const result = await db.prepare("SELECT * FROM mina_agent_work_items WHERE owner_id = ? AND requires_approval = 1 AND status IN ('proposed','planned','blocked') ORDER BY created_at ASC LIMIT ?")
+        .bind(ownerId, bounded).all();
+      return (result?.results || []).map(mapTask);
+    },
+
     async transition({ taskId, ownerId, expectedVersion, fromStatus, toStatus, note = "", now = Date.now() }) {
       if (!safeOwner(ownerId) || !Number.isInteger(expectedVersion) || typeof fromStatus !== "string" || typeof toStatus !== "string") return { updated: false, reason: "invalid_transition" };
       if (fromStatus === "in_progress" || toStatus === "completed") return { updated: false, reason: "lease_lifecycle_operation_required" };
