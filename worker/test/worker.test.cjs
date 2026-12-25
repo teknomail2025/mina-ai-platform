@@ -191,9 +191,9 @@ function createWorker(fetchOverride) {
                 return row&&row.owner_id===values[1]?{id:row.id,status:row.status,current_step:row.current_step,max_steps:row.max_steps,version:row.version}:null;
               }
               if (sql.startsWith("UPDATE mina_tasks SET status='running',lease_token")) {
-                const [leaseToken,leaseUntil,updatedAt,id,ownerId,expectedVersion,now]=values;
+                const [leaseToken,leaseUntil,updatedAt,id,ownerId,expectedVersion,now,retryDueAt]=values;
                 const row=taskStore.get(id);
-                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!(["queued","paused"].includes(row.status)||(row.status==="running"&&(row.lease_until===null||row.lease_until<=now))))return null;
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!(["queued","paused"].includes(row.status)||(row.status==="running"&&(row.lease_until===null||row.lease_until<=now)))||(row.status==="queued"&&Number(row.next_attempt_at||0)>retryDueAt))return null;
                 Object.assign(row,{status:"running",lease_token:leaseToken,lease_until:leaseUntil,attempt_count:(row.attempt_count||0)+1,next_attempt_at:0,last_error:null,version:row.version+1,updated_at:updatedAt});
                 return {...row};
               }
@@ -3674,6 +3674,35 @@ test("scheduled background queue executes one bounded step per minute and resume
   assert.equal(row.lease_token,null);
   assert.equal(row.attempt_count,0);
   assert.equal([...usageStore.values()].reduce((sum,item)=>sum+(item.used||0),0),2);
+});
+
+test("queued background retries cannot be advanced through the API before their deadline", async () => {
+  let providerCalls = 0;
+  const { worker, taskStore } = createWorker(async () => {
+    providerCalls++;
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ summary: "unexpected", checkpoint: {}, done: true }) }] } }] }), { status: 200 });
+  });
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  const created = await call(worker, "/api/tasks", {
+    token: login.data.token,
+    body: { title: "Erken yeniden deneme", goal: "Bekleme süresi dolmadan ilerletme engellenmeli.", executionMode: "background" }
+  });
+  const row = taskStore.get(created.data.task.id);
+  const dueAt = Date.now() + 60_000;
+  row.next_attempt_at = dueAt;
+
+  const early = await call(worker, "/api/tasks/" + row.id + "/advance", {
+    token: login.data.token,
+    body: { expectedVersion: row.version }
+  });
+
+  assert.equal(early.status, 409);
+  assert.equal(early.data.code, "retry_not_due");
+  assert.ok(early.data.retryAfterSeconds >= 1);
+  assert.equal(providerCalls, 0);
+  assert.equal(row.status, "queued");
+  assert.equal(row.attempt_count, 0);
+  assert.equal(row.next_attempt_at, dueAt);
 });
 
 test("background tasks retry transient structured-output failures with backoff and a bounded attempt count", async () => {
