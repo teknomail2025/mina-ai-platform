@@ -34,6 +34,7 @@ class Runner:
         self.stop_event = threading.Event()
         self.armed_event = threading.Event()
         self.paused_event = threading.Event()
+        self.resume_event = threading.Event()
         self.thread = None
         self.page = None
         self.last_prompted_assistant = None
@@ -51,16 +52,9 @@ class Runner:
         self.log("İzleme etkinleştirildi.")
 
     def resume(self):
-        if self.page:
-            try:
-                assistants = self.page.locator(ASSISTANT)
-                if assistants.count():
-                    self.last_prompted_assistant = self.signature(assistants.last)
-            except Exception:
-                pass
-        self.paused_event.clear()
-        self.log("İzleme kullanıcı tarafından yeniden etkinleştirildi.")
-        self.status("İzleme etkin")
+        self.resume_event.set()
+        self.log("Devam isteği alındı.")
+        self.status("Devam ettirme bekleniyor")
 
     def stop(self):
         self.stop_event.set()
@@ -124,6 +118,14 @@ class Runner:
                     self.wait(1)
                 while not self.stop_event.is_set():
                     if self.paused_event.is_set():
+                        if self.resume_event.is_set():
+                            self.resume_event.clear()
+                            paused_assistants = self.page.locator(ASSISTANT)
+                            if paused_assistants.count():
+                                self.last_prompted_assistant = self.signature(paused_assistants.last)
+                            self.paused_event.clear()
+                            self.status("İzleme yeniden etkin")
+                            continue
                         self.status("Duraklatıldı — Devam ettir'e bas")
                         self.wait(1); continue
                     if "chatgpt.com" not in self.page.url or self.generating():
