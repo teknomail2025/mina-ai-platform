@@ -259,7 +259,7 @@ export function createAgentTaskRepository(db) {
         return { claimed: false, reason: "event_record_failed" };
       }
       if (changes(results[0]) !== 1) return { claimed: false, reason: "already_claimed_or_not_ready" };
-      if (changes(results[1]) !== 1 || changes(results[2]) !== 1) return { claimed: false, reason: "event_record_failed" };
+      if (changes(results[1]) !== 1) return { claimed: false, reason: "event_record_failed" };
       return { claimed: true, leaseUntil: now + leaseMs };
     },
 
@@ -295,7 +295,7 @@ export function createAgentTaskRepository(db) {
       try { results = await db.batch([update, event, auditGuard]); }
       catch { return { recorded: false, reason: "event_record_failed" }; }
       if (changes(results[0]) !== 1) return { recorded: false, reason: "lease_or_version_conflict" };
-      if (changes(results[1]) !== 1 || changes(results[2]) !== 1) return { recorded: false, reason: "event_record_failed" };
+      if (changes(results[1]) !== 1) return { recorded: false, reason: "event_record_failed" };
       return { recorded: true, ...decision, status };
     },
 
@@ -309,7 +309,7 @@ export function createAgentTaskRepository(db) {
       try { results = await db.batch([update, event, auditGuard]); }
       catch { return { completed: false, reason: "event_record_failed" }; }
       if (changes(results[0]) !== 1) return { completed: false, reason: "lease_or_version_conflict" };
-      if (changes(results[1]) !== 1 || changes(results[2]) !== 1) return { completed: false, reason: "event_record_failed" };
+      if (changes(results[1]) !== 1) return { completed: false, reason: "event_record_failed" };
       return { completed: true };
     }
   };
