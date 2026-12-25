@@ -259,7 +259,7 @@ export function createAgentTaskRepository(db) {
         return { claimed: false, reason: "event_record_failed" };
       }
       if (changes(results[0]) !== 1) return { claimed: false, reason: "already_claimed_or_not_ready" };
-      if (changes(results[1]) !== 1 || changes(results[2]) !== 1) return { claimed: false, reason: "event_record_failed" };
+      if (changes(results[1]) !== 1) return { claimed: false, reason: "event_record_failed" };
       return { claimed: true, leaseUntil: now + leaseMs };
     },
 
