@@ -246,8 +246,18 @@ export function createAgentTaskRepository(db) {
       }
       const update = db.prepare("UPDATE mina_agent_work_items SET status = 'in_progress', lease_token = ?, lease_until = ?, attempt_count = attempt_count + 1, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND status = 'planned' AND (lease_until IS NULL OR lease_until <= ?) AND (next_attempt_at IS NULL OR next_attempt_at <= ?) AND requires_approval = 0 AND ((approved_by IS NULL AND approved_at IS NULL) OR (approved_by IS NOT NULL AND approved_at IS NOT NULL AND EXISTS (SELECT 1 FROM mina_agent_task_approvals approval WHERE approval.task_id = mina_agent_work_items.id AND approval.owner_id = mina_agent_work_items.owner_id AND approval.requester_id = mina_agent_work_items.owner_id AND approval.approver_id = mina_agent_work_items.approved_by AND approval.task_version = mina_agent_work_items.version - 1 AND approval.request_fingerprint = mina_agent_work_items.request_fingerprint AND approval.action_scope = 'execute' AND approval.status = 'consumed' AND approval.expires_at > approval.consumed_at AND approval.expires_at > ?))) AND NOT EXISTS (SELECT 1 FROM json_each(mina_agent_work_items.dependencies_json) dep LEFT JOIN mina_agent_work_items parent ON parent.id = dep.value AND parent.owner_id = mina_agent_work_items.owner_id WHERE parent.id IS NULL OR parent.status <> 'completed')").bind(leaseToken, now + leaseMs, now, taskId, ownerId, now, now, now);
       if (typeof db.batch !== "function") return { claimed: false, reason: "atomic_batch_required" };
-      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'claimed', ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND lease_token = ? AND lease_until = ? AND status = 'in_progress')").bind(taskId, ownerId, JSON.stringify({ leaseUntil: now + leaseMs }), now, taskId, ownerId, leaseToken, now + leaseMs);
-      const results = await db.batch([update, event]);
+      const claimDetails = JSON.stringify({ leaseUntil: now + leaseMs });
+      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'claimed', ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND lease_token = ? AND lease_until = ? AND status = 'in_progress')").bind(taskId, ownerId, claimDetails, now, taskId, ownerId, leaseToken, now + leaseMs);
+      // A zero-row audit insert does not abort a D1 batch. Force the task CHECK
+      // constraint to fail so a claimed lease cannot persist without its audit row.
+      const auditGuard = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN EXISTS (SELECT 1 FROM mina_agent_work_item_events WHERE task_id = ? AND owner_id = ? AND event = 'claimed' AND details_json = ? AND created_at = ?) THEN status ELSE 'audit_missing' END WHERE id = ? AND owner_id = ? AND lease_token = ? AND lease_until = ? AND status = 'in_progress'")
+        .bind(taskId, ownerId, claimDetails, now, taskId, ownerId, leaseToken, now + leaseMs);
+      let results;
+      try {
+        results = await db.batch([update, event, auditGuard]);
+      } catch {
+        return { claimed: false, reason: "event_record_failed" };
+      }
       if (changes(results[0]) !== 1) return { claimed: false, reason: "already_claimed_or_not_ready" };
       if (changes(results[1]) !== 1) return { claimed: false, reason: "event_record_failed" };
       return { claimed: true, leaseUntil: now + leaseMs };
