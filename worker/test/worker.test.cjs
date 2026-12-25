@@ -4129,6 +4129,9 @@ test("task claim requires the exact consumed independent approval ledger entry a
       } };
     },
     async batch(items) {
+      if (items[0]?.sql?.includes("last_error = 'independent_approval_invalidated'")) {
+        return items.map(() => ({ meta: { changes: 0 } }));
+      }
       return items.map(() => ({ meta: { changes: 1 } }));
     }
   };
