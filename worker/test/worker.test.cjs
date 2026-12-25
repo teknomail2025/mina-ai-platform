@@ -4125,7 +4125,7 @@ test("task claim requires the exact consumed independent approval ledger entry a
       statements.push(statement);
       return { bind(...values) {
         statement.values = values;
-        return { run: async () => ({ meta: { changes: 1 } }) };
+        return { sql, values, run: async () => ({ meta: { changes: 1 } }) };
       } };
     },
     async batch(items) {
