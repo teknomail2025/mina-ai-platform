@@ -166,7 +166,7 @@ test("task status transition rolls back when its audit event is suppressed", asy
     const task = harness.sqlite.prepare(
       "SELECT status, version FROM mina_agent_work_items WHERE id = ?"
     ).get("task-transition-audit-01");
-    assert.deepEqual(task, { status: "planned", version: 1 });
+    assert.deepEqual({ ...task }, { status: "planned", version: 1 });
     assert.equal(harness.sqlite.prepare(
       "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ?"
     ).get("task-transition-audit-01").count, 0);
