@@ -398,6 +398,36 @@ test("expired lease recovery rolls back all recovered tasks when any audit event
   } finally { harness.close(); }
 });
 
+test("concurrent task claims grant exactly one lease and write exactly one claim event", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-claim-race-001");
+    harness.sqlite.prepare("UPDATE mina_agent_work_items SET requires_approval = 0 WHERE id = ?")
+      .run("task-claim-race-001");
+    const [first, second] = await Promise.all([
+      harness.repository.claim({
+        taskId: "task-claim-race-001", ownerId: "request-owner",
+        leaseToken: "lease-race-token-0001", now
+      }),
+      harness.repository.claim({
+        taskId: "task-claim-race-001", ownerId: "request-owner",
+        leaseToken: "lease-race-token-0002", now
+      })
+    ]);
+    assert.equal([first, second].filter(result => result.claimed).length, 1);
+    assert.equal([first, second].filter(result => !result.claimed && result.reason === "already_claimed_or_not_ready").length, 1);
+    const task = harness.sqlite.prepare("SELECT status, version, attempt_count, lease_token FROM mina_agent_work_items WHERE id = ?")
+      .get("task-claim-race-001");
+    assert.equal(task.status, "in_progress");
+    assert.equal(task.version, 2);
+    assert.equal(task.attempt_count, 1);
+    assert.ok(["lease-race-token-0001", "lease-race-token-0002"].includes(task.lease_token));
+    const events = harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'claimed'")
+      .get("task-claim-race-001");
+    assert.equal(events.count, 1);
+  } finally { harness.close(); }
+});
+
 test("task claim rolls back its lease when the claimed audit event is suppressed", async () => {
   const harness = createD1Harness();
   try {
