@@ -433,6 +433,50 @@ test("expired lease recovery rolls back all recovered tasks when any audit event
   } finally { harness.close(); }
 });
 
+test("expired lease recovery blocks missing checkpoints and plans saved checkpoints without auto-resuming", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-recover-no-checkpoint");
+    harness.seed("task-recover-with-checkpoint");
+    harness.sqlite.prepare(
+      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
+    ).run(now - 1000, "independent-reviewer", "lease-no-checkpoint-001", now - 1, null, "task-recover-no-checkpoint");
+    harness.sqlite.prepare(
+      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
+    ).run(now - 1000, "independent-reviewer", "lease-with-checkpoint-01", now - 1, JSON.stringify({ step: 2, cursor: "safe-point" }), "task-recover-with-checkpoint");
+
+    const result = await harness.repository.recoverExpired({ now, limit: 10 });
+    assert.deepEqual(result, { recovered: 2 });
+
+    const withoutCheckpoint = harness.sqlite.prepare(
+      "SELECT status, version, requires_approval, approved_at, approved_by, lease_token, lease_until FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-recover-no-checkpoint");
+    assert.deepEqual({ ...withoutCheckpoint }, {
+      status: "blocked", version: 3, requires_approval: 1,
+      approved_at: null, approved_by: null, lease_token: null, lease_until: null
+    });
+
+    const withCheckpoint = harness.sqlite.prepare(
+      "SELECT status, version, requires_approval, approved_at, approved_by, lease_token, lease_until, checkpoint_json FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-recover-with-checkpoint");
+    assert.deepEqual({ ...withCheckpoint }, {
+      status: "planned", version: 3, requires_approval: 1,
+      approved_at: null, approved_by: null, lease_token: null, lease_until: null,
+      checkpoint_json: JSON.stringify({ step: 2, cursor: "safe-point" })
+    });
+
+    const events = harness.sqlite.prepare(
+      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE event = 'lease_recovered'"
+    ).get();
+    assert.equal(events.count, 2);
+    assert.equal(harness.sqlite.prepare(
+      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'lease_recovered'"
+    ).get("task-recover-with-checkpoint").count, 1);
+  } finally {
+    harness.close();
+  }
+});
+
 test("concurrent task claims grant exactly one lease and write exactly one claim event", async () => {
   const harness = createD1Harness();
   try {
