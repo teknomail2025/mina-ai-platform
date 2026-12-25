@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, re, threading, time
+import hashlib, os, re, threading, time
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
@@ -33,9 +33,12 @@ class Runner:
         self.log, self.status = log, status
         self.stop_event = threading.Event()
         self.armed_event = threading.Event()
+        self.paused_event = threading.Event()
         self.thread = None
         self.page = None
         self.last_prompted_assistant = None
+        self.handoff_assistant_baseline = 0
+        self.pause_reason_signature = None
 
     def start(self):
         if not self.thread or not self.thread.is_alive():
@@ -47,12 +50,42 @@ class Runner:
         self.armed_event.set()
         self.log("İzleme etkinleştirildi.")
 
+    def resume(self):
+        if self.page:
+            try:
+                assistants = self.page.locator(ASSISTANT)
+                if assistants.count():
+                    self.last_prompted_assistant = self.signature(assistants.last)
+            except Exception:
+                pass
+        self.paused_event.clear()
+        self.log("İzleme kullanıcı tarafından yeniden etkinleştirildi.")
+        self.status("İzleme etkin")
+
     def stop(self):
         self.stop_event.set()
         self.armed_event.set()
+        self.paused_event.clear()
         self.status("Durduruluyor")
 
     def wait(self, n): return self.stop_event.wait(n)
+
+    def signature(self, loc):
+        try:
+            message_id = loc.get_attribute("data-message-id", timeout=500)
+        except Exception:
+            message_id = None
+        body = txt(loc)
+        return (message_id or hashlib.sha256(body.encode("utf-8")).hexdigest(), body)
+
+    def latest_message_role(self):
+        try:
+            messages = self.page.locator("[data-message-author-role]")
+            if not messages.count():
+                return None
+            return messages.last.get_attribute("data-message-author-role", timeout=500)
+        except Exception:
+            return None
 
     def generating(self):
         for s in ['button[data-testid="stop-button"]', 'button[aria-label*="Stop generating"]', 'button[aria-label*="Yanıtı durdur"]']:
@@ -84,35 +117,52 @@ class Runner:
                 self.page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 if "chatgpt.com" not in self.page.url:
                     self.page.goto("https://chatgpt.com/", wait_until="domcontentloaded")
+                self.handoff_assistant_baseline = self.page.locator(ASSISTANT).count()
                 self.log("Microsoft Edge açıldı. Mevcut profil oturumu kullanılmalı; Mina AI sohbetini aç.")
                 self.status("Mina sohbetini aç; sonra İzlemeyi başlat")
                 while not self.stop_event.is_set() and not self.armed_event.is_set():
                     self.wait(1)
                 while not self.stop_event.is_set():
+                    if self.paused_event.is_set():
+                        self.status("Duraklatıldı — Devam ettir'e bas")
+                        self.wait(1); continue
                     if "chatgpt.com" not in self.page.url or self.generating():
                         self.wait(2); continue
                     assistants = self.page.locator(ASSISTANT)
-                    users = self.page.locator(USER)
                     if not assistants.count() or not visible(self.page, COMPOSER):
                         self.wait(2); continue
-                    last = txt(assistants.last)
-                    if not last:
+                    if self.latest_message_role() != "assistant":
+                        self.status("Kullanıcı mesajı/yanıt bekleniyor")
                         self.wait(2); continue
-                    if PAUSE.search(last):
-                        self.status("Kullanıcı girdisi gerekebilir")
-                        self.log("Onay/bilgi gerektiren ifade algılandı; otomatik devam durdu.")
-                        self.wait(10); continue
-                    if last == self.last_prompted_assistant:
-                        self.status("Yanıt bekleniyor")
+                    last_signature = self.signature(assistants.last)
+                    last_text = last_signature[1]
+                    if not last_text:
+                        self.wait(2); continue
+                    if PAUSE.search(last_text):
+                        if last_signature != self.pause_reason_signature:
+                            self.pause_reason_signature = last_signature
+                            self.paused_event.set()
+                            self.status("Kullanıcı girdisi gerekebilir — duraklatıldı")
+                            self.log("Onay/bilgi gerektiren yanıt algılandı. Kullanıcı kontrolü olmadan devam edilmeyecek.")
+                        self.wait(1); continue
+                    if last_signature == self.last_prompted_assistant:
+                        self.status("Yeni yanıt bekleniyor")
                         self.wait(3); continue
                     self.wait(4)
-                    if self.stop_event.is_set() or self.generating() or txt(self.page.locator(ASSISTANT).last) != last:
+                    if self.stop_event.is_set() or self.paused_event.is_set() or self.generating():
                         continue
-                    if assistants.count() >= 24:
-                        self.rotate()
+                    current = self.page.locator(ASSISTANT)
+                    if self.latest_message_role() != "assistant" or not current.count() or self.signature(current.last) != last_signature:
+                        continue
+                    if current.count() - self.handoff_assistant_baseline >= 24:
+                        if self.rotate():
+                            continue
+                        self.paused_event.set()
+                        self.status("Sohbet devri güvenli biçimde tamamlanamadı")
+                        self.log("Devir doğrulanamadı; otomatik mesaj gönderimi durduruldu.")
                         continue
                     self.send("devam et")
-                    self.last_prompted_assistant = last
+                    self.last_prompted_assistant = last_signature
                     self.log("Otomatik 'devam et' gönderildi.")
                     self.status("Devam ediyor")
                     self.wait(3)
@@ -162,7 +212,8 @@ class UI:
         row = ttk.Frame(f); row.pack(anchor="w", pady=8)
         ttk.Button(row, text="Tarayıcıyı aç", command=self.runner.start).pack(side="left")
         ttk.Button(row, text="İzlemeyi başlat", command=self.runner.arm).pack(side="left", padx=8)
-        ttk.Button(row, text="Durdur", command=self.runner.stop).pack(side="left")
+        ttk.Button(row, text="Devam ettir", command=self.runner.resume).pack(side="left")
+        ttk.Button(row, text="Durdur", command=self.runner.stop).pack(side="left", padx=8)
         self.logbox = tk.Text(f, height=15, state="disabled", wrap="word"); self.logbox.pack(fill="both", expand=True)
         ttk.Label(f, text="Mevcut Microsoft Edge profili kullanılır. Başlatmadan önce tüm Edge pencerelerini kapat. Oturum profilinde korunur; kota aşılmaz.", wraplength=600).pack(anchor="w", pady=8)
         root.protocol("WM_DELETE_WINDOW", self.close)
