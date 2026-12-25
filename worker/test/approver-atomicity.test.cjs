@@ -30,7 +30,7 @@ function createD1Harness() {
       owner_id TEXT NOT NULL,
       request_fingerprint TEXT NOT NULL,
       requires_approval INTEGER NOT NULL,
-      status TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('proposed','planned','in_progress','blocked','completed','cancelled')),
       version INTEGER NOT NULL,
       approved_at INTEGER,
       approved_by TEXT,
@@ -138,6 +138,42 @@ function approvalArgs(taskId, approvalId) {
     expiresAt: now + 300000
   };
 }
+
+test("task status transition rolls back when its audit event is suppressed", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-transition-audit-01");
+    harness.sqlite.exec(`
+      CREATE TRIGGER suppress_status_change_audit
+      BEFORE INSERT ON mina_agent_work_item_events
+      WHEN NEW.event = 'status_changed'
+      BEGIN
+        SELECT RAISE(IGNORE);
+      END;
+    `);
+
+    const result = await harness.repository.transition({
+      taskId: "task-transition-audit-01",
+      ownerId: "request-owner",
+      expectedVersion: 1,
+      fromStatus: "planned",
+      toStatus: "blocked",
+      note: "regression",
+      now
+    });
+
+    assert.deepEqual(result, { updated: false, reason: "event_record_failed" });
+    const task = harness.sqlite.prepare(
+      "SELECT status, version FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-transition-audit-01");
+    assert.deepEqual(task, { status: "planned", version: 1 });
+    assert.equal(harness.sqlite.prepare(
+      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ?"
+    ).get("task-transition-audit-01").count, 0);
+  } finally {
+    harness.close();
+  }
+});
 
 test("D1 atomic approval rolls back TOTP, ledger, task update, and audit when audit insertion is missing", async () => {
   const harness = createD1Harness();
