@@ -86,6 +86,9 @@ class Runner:
         except Exception:
             return None
 
+    def capture_handoff_baseline(self):
+        self.handoff_assistant_baseline = self.page.locator(ASSISTANT).count()
+
     def generating(self):
         for s in ['button[data-testid="stop-button"]', 'button[aria-label*="Stop generating"]', 'button[aria-label*="Yanıtı durdur"]']:
             try:
@@ -116,11 +119,15 @@ class Runner:
                 self.page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 if "chatgpt.com" not in self.page.url:
                     self.page.goto("https://chatgpt.com/", wait_until="domcontentloaded")
-                self.handoff_assistant_baseline = self.page.locator(ASSISTANT).count()
                 self.log("Microsoft Edge açıldı. Mevcut profil oturumu kullanılmalı; Mina AI sohbetini aç.")
                 self.status("Mina sohbetini aç; sonra İzlemeyi başlat")
                 while not self.stop_event.is_set() and not self.armed_event.is_set():
                     self.wait(1)
+                if self.stop_event.is_set():
+                    return
+                self.capture_handoff_baseline()
+                self.last_prompted_assistant = None
+                self.pause_reason_signature = None
                 while not self.stop_event.is_set():
                     if self.paused_event.is_set():
                         if self.resume_event.is_set():
