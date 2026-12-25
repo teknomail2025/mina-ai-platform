@@ -107,10 +107,20 @@ export function createAgentTaskRepository(db) {
       if (!REPOSITORY_TRANSITIONS[fromStatus]?.has(toStatus)) return { updated: false, reason: "invalid_status_transition" };
       const update = db.prepare("UPDATE mina_agent_work_items SET status = ?, last_error = ?, requires_approval = CASE WHEN approved_at IS NOT NULL OR approved_by IS NOT NULL THEN 1 ELSE requires_approval END, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND version = ? AND status = ?").bind(toStatus, String(note).slice(0, 500), now, taskId, ownerId, expectedVersion, fromStatus);
       if (typeof db.batch !== "function") return { updated: false, reason: "atomic_batch_required" };
-      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'status_changed', ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status = ?)").bind(taskId, ownerId, JSON.stringify({ from: fromStatus, to: toStatus, note: String(note).slice(0, 500), version: expectedVersion + 1 }), now, taskId, ownerId, expectedVersion + 1, toStatus);
-      const results = await db.batch([update, event]);
+      const eventDetails = JSON.stringify({ from: fromStatus, to: toStatus, note: String(note).slice(0, 500), version: expectedVersion + 1 });
+      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'status_changed', ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status = ?)").bind(taskId, ownerId, eventDetails, now, taskId, ownerId, expectedVersion + 1, toStatus);
+      // D1 batches roll back on SQL errors, not on a statement that changes zero rows.
+      // Force a CHECK failure if the transition committed but its audit event did not.
+      const auditGuard = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN EXISTS (SELECT 1 FROM mina_agent_work_item_events WHERE task_id = ? AND owner_id = ? AND event = 'status_changed' AND details_json = ? AND created_at = ?) THEN status ELSE 'audit_missing' END WHERE id = ? AND owner_id = ? AND version = ? AND status = ?")
+        .bind(taskId, ownerId, eventDetails, now, taskId, ownerId, expectedVersion + 1, toStatus);
+      let results;
+      try {
+        results = await db.batch([update, event, auditGuard]);
+      } catch {
+        return { updated: false, reason: "event_record_failed" };
+      }
       if (changes(results[0]) !== 1) return { updated: false, reason: "concurrent_update" };
-      if (changes(results[1]) !== 1) return { updated: false, reason: "event_record_failed" };
+      if (changes(results[1]) !== 1 || changes(results[2]) !== 1) return { updated: false, reason: "event_record_failed" };
       return { updated: true, version: expectedVersion + 1 };
     },
 
