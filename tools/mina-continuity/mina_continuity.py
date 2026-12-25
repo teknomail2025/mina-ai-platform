@@ -175,16 +175,29 @@ class Runner:
 
     def rotate(self):
         self.log("Sohbet devri hazırlanıyor.")
+        before = self.page.locator(ASSISTANT).count()
+        previous = self.signature(self.page.locator(ASSISTANT).last) if before else None
         self.send("Yeni sohbete geçiş için Mina AI projesinin güncel durumunu özetle: son commit ve PR, tamamlanan işler, doğrulanmış testler, açık görevler, güvenlik sınırları ve sıradaki adım. Bilinmeyenleri uydurma. Markdown biçiminde SESSION_HANDOFF.md içeriği üret.")
-        old_count = self.page.locator(ASSISTANT).count()
         deadline = time.time() + 180
+        stable_signature = None
+        stable_checks = 0
         while time.time() < deadline and not self.stop_event.is_set():
-            if not self.generating() and self.page.locator(ASSISTANT).count() > old_count:
-                self.wait(4)
-                if not self.generating(): break
+            if self.latest_message_role() == "assistant" and not self.generating():
+                assistants = self.page.locator(ASSISTANT)
+                if assistants.count() > before:
+                    candidate = self.signature(assistants.last)
+                    if candidate != previous and candidate[1]:
+                        if candidate == stable_signature:
+                            stable_checks += 1
+                        else:
+                            stable_signature, stable_checks = candidate, 0
+                        if stable_checks >= 2:
+                            break
             self.wait(2)
-        if self.stop_event.is_set() or self.generating(): return
-        summary = txt(self.page.locator(ASSISTANT).last)
+        if self.stop_event.is_set() or stable_checks < 2:
+            self.log("Devir özeti zaman aşımına uğradı veya doğrulanamadı; eski yanıt aktarılmayacak.")
+            return False
+        summary = stable_signature[1]
         HANDOFF.write_text("# Mina AI oturum devri\n\nGitHub ve CI bilgilerini yeni sohbette doğrula.\n\n" + summary + "\n", encoding="utf-8")
         clicked = False
         for s in NEW_CHAT:
@@ -196,7 +209,10 @@ class Runner:
         if not clicked: self.page.goto("https://chatgpt.com/", wait_until="domcontentloaded")
         self.page.wait_for_timeout(1600)
         self.send("Mina AI projesine kaldığımız yerden devam et. Önceki oturum devri aşağıdadır. GitHub commit, PR ve CI durumunu doğrula; test edilmemiş işi tamamlanmış sayma. Üretime deploy etme, PR birleştirme, ücretli API çağrısı veya gerçek self-healing çalıştırma.\n\n" + summary)
-        self.log("Yeni sohbet açıldı ve devir özeti gönderildi.")
+        self.handoff_assistant_baseline = 0
+        self.last_prompted_assistant = None
+        self.log("Yeni sohbet açıldı ve doğrulanmış devir özeti gönderildi.")
+        return True
 
 class UI:
     def __init__(self, root):
