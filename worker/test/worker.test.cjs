@@ -4129,9 +4129,6 @@ test("task claim requires the exact consumed independent approval ledger entry a
       } };
     },
     async batch(items) {
-      if (items.length === 3) {
-        return items.map(() => ({ meta: { changes: 0 } }));
-      }
       return items.map(() => ({ meta: { changes: 1 } }));
     }
   };
