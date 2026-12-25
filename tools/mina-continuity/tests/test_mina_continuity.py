@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mina_continuity as continuity
@@ -45,6 +46,8 @@ class FakePage:
     def locator(self, selector):
         if selector == '[data-message-author-role]':
             return FakeCollection(self.messages)
+        if selector == continuity.ASSISTANT:
+            return FakeCollection([m for m in self.messages if m.role == "assistant"])
         raise AssertionError(f"Unexpected selector: {selector}")
 
 
@@ -100,6 +103,22 @@ class ContinuityUnitTests(unittest.TestCase):
         self.assertTrue(runner.stop_event.is_set())
         self.assertTrue(runner.armed_event.is_set())
         self.assertFalse(runner.paused_event.is_set())
+
+    def test_handoff_timeout_never_writes_the_previous_assistant_answer(self):
+        runner = self.make_runner()
+        old_answer = FakeMessage(role="assistant", message_id="old-message", body="Önceki yanıt")
+        runner.page = FakePage([old_answer])
+        runner.send = Mock()
+        runner.generating = Mock(return_value=False)
+        runner.wait = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            handoff_path = Path(directory) / "SESSION_HANDOFF.md"
+            with patch.object(continuity, "HANDOFF", handoff_path), patch.object(
+                continuity.time, "time", side_effect=[100.0, 281.0]
+            ):
+                self.assertFalse(runner.rotate())
+            self.assertFalse(handoff_path.exists())
+        runner.send.assert_called_once()
 
 
 if __name__ == "__main__":
