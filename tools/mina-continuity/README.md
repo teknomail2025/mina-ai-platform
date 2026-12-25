@@ -20,14 +20,16 @@ The app launches Microsoft Edge using the existing Windows Default profile at `%
 
 - Watches the active ChatGPT conversation.
 - Waits for the assistant response to stabilize, then sends "devam et".
-- Pauses on common approval, credential, payment, or deployment phrases.
+- Pauses on common approval, credential, payment, or deployment phrases; the UI provides an explicit **Devam ettir** control after the user has handled the request.
 - After 24 assistant messages, asks for a project handoff summary, saves it locally, opens a new chat, and sends the summary.
 
 ## Limitations and safety
 
 - This is not an official ChatGPT background-agent API. It automates the visible web UI, which can change and break selectors.
 - It does not bypass ChatGPT plan limits, message quotas, rate limits, or outages. When a quota is exhausted, it must wait for reset.
-- Natural-language pause detection is heuristic and cannot guarantee detection of every request for user input. Supervise initial tests.
+- Natural-language pause detection is heuristic and cannot guarantee detection of every request for user input. Supervise initial tests. Resume only after reviewing the request and providing any required input.
+- Automatic continuation is sent only when the latest visible conversation message is an assistant response. User messages and pending responses are never auto-continued.
+- A handoff is saved and transferred only after a new assistant response is detected and remains stable; on timeout, the app stops instead of reusing an older response.
 - It does not auto-start with Windows until manually tested.
 - It never merges PRs, deploys production, makes paid API calls, or triggers real self-healing.
 - Verify GitHub commit, PR, and CI state after every handoff.
