@@ -44,6 +44,8 @@ class Runner:
     def start(self):
         if not self.thread or not self.thread.is_alive():
             self.stop_event.clear()
+            self.paused_event.clear()
+            self.resume_event.clear()
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
 
@@ -52,9 +54,12 @@ class Runner:
         self.log("İzleme etkinleştirildi.")
 
     def resume(self):
-        self.resume_event.set()
-        self.log("Devam isteği alındı.")
-        self.status("Devam ettirme bekleniyor")
+        if self.paused_event.is_set():
+            self.resume_event.set()
+            self.log("Devam isteği alındı.")
+            self.status("Devam ettirme bekleniyor")
+        else:
+            self.log("İzleme zaten duraklatılmış değil.")
 
     def stop(self):
         self.stop_event.set()
