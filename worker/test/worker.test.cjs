@@ -3676,6 +3676,35 @@ test("scheduled background queue executes one bounded step per minute and resume
   assert.equal([...usageStore.values()].reduce((sum,item)=>sum+(item.used||0),0),2);
 });
 
+test("queued background retries cannot be advanced through the API before their deadline", async () => {
+  let providerCalls = 0;
+  const { worker, taskStore } = createWorker(async () => {
+    providerCalls++;
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ summary: "unexpected", checkpoint: {}, done: true }) }] } }] }), { status: 200 });
+  });
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  const created = await call(worker, "/api/tasks", {
+    token: login.data.token,
+    body: { title: "Erken yeniden deneme", goal: "Bekleme süresi dolmadan ilerletme engellenmeli.", executionMode: "background" }
+  });
+  const row = taskStore.get(created.data.task.id);
+  const dueAt = Date.now() + 60_000;
+  row.next_attempt_at = dueAt;
+
+  const early = await call(worker, "/api/tasks/" + row.id + "/advance", {
+    token: login.data.token,
+    body: { expectedVersion: row.version }
+  });
+
+  assert.equal(early.status, 409);
+  assert.equal(early.data.code, "retry_not_due");
+  assert.ok(early.data.retryAfterSeconds >= 1);
+  assert.equal(providerCalls, 0);
+  assert.equal(row.status, "queued");
+  assert.equal(row.attempt_count, 0);
+  assert.equal(row.next_attempt_at, dueAt);
+});
+
 test("background tasks retry transient structured-output failures with backoff and a bounded attempt count", async () => {
   let providerCalls=0;
   const {worker,taskStore,mockDb,mockR2}=createWorker(async ()=>{
