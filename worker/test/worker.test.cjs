@@ -191,9 +191,9 @@ function createWorker(fetchOverride) {
                 return row&&row.owner_id===values[1]?{id:row.id,status:row.status,current_step:row.current_step,max_steps:row.max_steps,version:row.version}:null;
               }
               if (sql.startsWith("UPDATE mina_tasks SET status='running',lease_token")) {
-                const [leaseToken,leaseUntil,updatedAt,id,ownerId,expectedVersion,now]=values;
+                const [leaseToken,leaseUntil,updatedAt,id,ownerId,expectedVersion,now,retryDueAt]=values;
                 const row=taskStore.get(id);
-                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!(["queued","paused"].includes(row.status)||(row.status==="running"&&(row.lease_until===null||row.lease_until<=now))))return null;
+                if(!row||row.owner_id!==ownerId||row.version!==expectedVersion||!(["queued","paused"].includes(row.status)||(row.status==="running"&&(row.lease_until===null||row.lease_until<=now)))||(row.status==="queued"&&Number(row.next_attempt_at||0)>retryDueAt))return null;
                 Object.assign(row,{status:"running",lease_token:leaseToken,lease_until:leaseUntil,attempt_count:(row.attempt_count||0)+1,next_attempt_at:0,last_error:null,version:row.version+1,updated_at:updatedAt});
                 return {...row};
               }
