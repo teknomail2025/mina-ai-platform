@@ -477,6 +477,47 @@ test("expired lease recovery blocks missing checkpoints and plans saved checkpoi
   }
 });
 
+test("scheduled retries cannot be claimed early and still require fresh independent approval", async () => {
+  const harness = createD1Harness();
+  try {
+    const dueAt = now + 5000;
+    harness.seedConsumedApproval("task-retry-due-window", { expiresAt: now + 60000 });
+    harness.sqlite.prepare("UPDATE mina_agent_work_items SET next_attempt_at = ? WHERE id = ?")
+      .run(dueAt, "task-retry-due-window");
+
+    const early = await harness.repository.claim({
+      taskId: "task-retry-due-window", ownerId: "request-owner",
+      leaseToken: "lease-retry-early-0001", now
+    });
+    assert.deepEqual(early, { claimed: false, reason: "already_claimed_or_not_ready" });
+
+    const onTime = await harness.repository.claim({
+      taskId: "task-retry-due-window", ownerId: "request-owner",
+      leaseToken: "lease-retry-due-0001", now: dueAt
+    });
+    assert.equal(onTime.claimed, true);
+
+    harness.seed("task-retry-needs-approval");
+    harness.sqlite.prepare("UPDATE mina_agent_work_items SET next_attempt_at = ? WHERE id = ?")
+      .run(dueAt, "task-retry-needs-approval");
+    const dueWithoutApproval = await harness.repository.claim({
+      taskId: "task-retry-needs-approval", ownerId: "request-owner",
+      leaseToken: "lease-retry-no-approval-001", now: dueAt
+    });
+    assert.deepEqual(dueWithoutApproval, {
+      claimed: false, reason: "already_claimed_or_not_ready"
+    });
+    const pending = harness.sqlite.prepare(
+      "SELECT status, requires_approval, next_attempt_at, attempt_count FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-retry-needs-approval");
+    assert.deepEqual({ ...pending }, {
+      status: "planned", requires_approval: 1, next_attempt_at: dueAt, attempt_count: 0
+    });
+  } finally {
+    harness.close();
+  }
+});
+
 test("concurrent task claims grant exactly one lease and write exactly one claim event", async () => {
   const harness = createD1Harness();
   try {
