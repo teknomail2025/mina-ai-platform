@@ -84,6 +84,17 @@ class ContinuityUnitTests(unittest.TestCase):
         runner.page = FakePage([])
         self.assertIsNone(runner.latest_message_role())
 
+    def test_handoff_baseline_counts_only_assistant_messages_in_selected_chat(self):
+        runner = self.make_runner()
+        runner.page = FakePage([
+            FakeMessage(role="user", body="Eski soru"),
+            FakeMessage(role="assistant", body="Eski yanıt"),
+            FakeMessage(role="user", body="Yeni soru"),
+            FakeMessage(role="assistant", body="Yeni yanıt"),
+        ])
+        runner.capture_handoff_baseline()
+        self.assertEqual(runner.handoff_assistant_baseline, 2)
+
     def test_resume_requests_owner_thread_to_resume_without_clearing_pause(self):
         runner = self.make_runner()
         runner.paused_event.set()
