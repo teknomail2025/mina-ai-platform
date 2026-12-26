@@ -91,7 +91,7 @@ test("Pages browser smoke test allows localhost only in its local development Wo
   const browserTest = pagesWorkflow.split("      - name: Browser UI language runtime test")[1]?.split("      - name: Verify required frontend files")[0] || "";
   assert.match(browserTest, /--var DEPLOYMENT_ENV:development/);
   assert.match(browserTest, /--var ALLOW_LOCAL_ORIGINS:true/);
-  assert.match(browserTest, /--var ALLOWED_ORIGINS:[^\\n]*127\\.0\\.0\\.1:8000/);
+  assert.match(browserTest, /--var ALLOWED_ORIGINS:[^\n]*127\.0\.0\.1:8000/);
   assert.match(productionConfig, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
 });
 
