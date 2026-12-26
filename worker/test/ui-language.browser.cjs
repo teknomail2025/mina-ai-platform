@@ -15,6 +15,9 @@ const watchdog = setTimeout(() => {
   page.setDefaultNavigationTimeout(30000);
   const pageErrors = [];
   page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("response", response => {
+    if (new URL(response.url()).pathname === "/api/auth/login") console.log("AUTH_LOGIN_STATUS", response.status());
+  });
   await page.addInitScript(() => { window.MINA_API_BASE = "http://127.0.0.1:8787"; });
 
   const untranslatedTurkishUi = () => page.evaluate(() => {
