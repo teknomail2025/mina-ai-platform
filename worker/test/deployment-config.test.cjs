@@ -10,7 +10,7 @@ const previewConfig = fs.readFileSync(path.join(root, "worker/wrangler.toml"), "
 const productionConfig = fs.readFileSync(path.join(root, "worker/wrangler.production.toml"), "utf8");
 const previewMigrationConfig = fs.readFileSync(path.join(root, "worker/wrangler.preview-migrations.toml"), "utf8");
 const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy-worker.yml"), "utf8");
-const pagesWorkflow = fs.readFileSync(path.join(root, ".github/workflows/pages.yml"), "utf8");
+const pagesWorkflow = fs.readFileSync(path.join(root, ".github/workflows/pages.yml"), "utf8");.replace(/\\r\\n/g, "\\n")
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 
