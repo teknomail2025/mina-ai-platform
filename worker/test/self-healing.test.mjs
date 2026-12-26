@@ -23,7 +23,27 @@ test("diagnosis parser validates required fields and filters suggested files", (
     risk_level: "high",
     recommended_steps: ["Check provider response"],
     suggested_files: ["worker/src/index.js", "../../secrets.env"],
-    test_plan: "Add a timeout regression test"
+    test_plan: "Add a timeout regression test",
+    solution_options: [
+      {
+        title: "Gather provider timing evidence",
+        approach: "Record safe timing and status metadata before changing retry behavior.",
+        benefits: ["Confirms whether the timeout is upstream or local."],
+        risks: ["Adds bounded diagnostic data."],
+        effort: "low",
+        recommended: true,
+        required_tests: ["Verify sensitive values stay redacted."]
+      },
+      {
+        title: "Add a bounded timeout regression test",
+        approach: "Cover the observed timeout path in an isolated test.",
+        benefits: ["Prevents the same regression from returning."],
+        risks: ["The test may need updates if the API contract changes."],
+        effort: "medium",
+        recommended: false,
+        required_tests: ["Run the Worker suite."]
+      }
+    ]
   }));
   assert.equal(parsed.risk_level, "high");
   assert.deepEqual(parsed.suggested_files, ["worker/src/index.js"]);
