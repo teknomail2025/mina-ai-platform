@@ -36,8 +36,8 @@ function isValidMemoryText(value) {
     && new TextEncoder().encode(value).byteLength <= 8000
     && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
 }
-const MEMORY_STOP_WORDS = new Set(["ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
-const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü","a","e"];
+const MEMORY_STOP_WORDS = new Set(["mina","ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
+const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü"];
 function memoryTokenRoots(value) {
   const normalized=String(value||"").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i");
   const tokens=normalized.match(/[a-z0-9]{3,}/g)||[];
@@ -57,13 +57,20 @@ function selectRelevantMemoryNotes(memoryText,messages,maxCharacters=1200){
   const queryRoots=memoryTokenRoots(recentUserText);
   if(queryRoots.size===0)return "";
   const notes=memoryText.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const noteRoots=notes.map(note=>memoryTokenRoots(note));
   const frequency=new Map();
-  for(const note of notes)for(const root of memoryTokenRoots(note))frequency.set(root,(frequency.get(root)||0)+1);
+  for(const roots of noteRoots)for(const root of roots)frequency.set(root,(frequency.get(root)||0)+1);
   const ranked=notes.map((note,index)=>{
-    const noteRoots=memoryTokenRoots(note);let overlap=0;
-    for(const root of noteRoots)if(queryRoots.has(root)&&frequency.get(root)===1)overlap++;
-    return {note,index,overlap};
-  }).filter(item=>item.overlap>0).sort((a,b)=>b.overlap-a.overlap||a.index-b.index);
+    let overlap=0,score=0;
+    for(const root of noteRoots[index]){
+      if(!queryRoots.has(root))continue;
+      overlap++;
+      score+=1/(frequency.get(root)||1);
+    }
+    const coverage=overlap/queryRoots.size;
+    return {note,index,overlap,score:score+coverage};
+  }).filter(item=>item.overlap>0)
+    .sort((a,b)=>b.score-a.score||b.overlap-a.overlap||a.index-b.index);
   const selected=[];let used=0;
   for(const item of ranked){
     const separator=selected.length?1:0;
