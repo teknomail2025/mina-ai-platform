@@ -11,6 +11,8 @@ const productionConfig = fs.readFileSync(path.join(root, "worker/wrangler.produc
 const previewMigrationConfig = fs.readFileSync(path.join(root, "worker/wrangler.preview-migrations.toml"), "utf8");
 const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy-worker.yml"), "utf8");
 const pagesWorkflow = fs.readFileSync(path.join(root, ".github/workflows/pages.yml"), "utf8");
+const backupWorkflow = fs.readFileSync(path.join(root, ".github/workflows/backup-production.yml"), "utf8");
+const restoreDrillWorkflow = fs.readFileSync(path.join(root, ".github/workflows/restore-backup-drill.yml"), "utf8");
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 
@@ -96,7 +98,15 @@ test("Pages browser smoke test allows localhost only in its local development Wo
 });
 
 test("GitHub Pages production deployment is manual-only", () => {
-  const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
+  const trigger = pagesWorkflow.split(/\r?\n\r?\npermissions:/)[0].split(/on:\r?\n/)[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);
   assert.doesNotMatch(trigger, /^\s+push:/m);
+});
+
+test("production backup and restore workflows run only from trusted main", () => {
+  for (const workflow of [backupWorkflow, restoreDrillWorkflow]) {
+    assert.match(workflow, /if: github\.repository == 'teknomail2025\/mina-ai-platform' && github\.ref == 'refs\/heads\/main'/);
+    assert.match(workflow, /ref: main/);
+    assert.match(workflow, /persist-credentials: false/);
+  }
 });

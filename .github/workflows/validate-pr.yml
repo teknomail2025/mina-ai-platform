@@ -23,6 +23,10 @@ jobs:
         run: |
           node --check voice.js
           node --check worker/src/index.js
+      - name: Validate backup script syntax
+        run: |
+          bash -n worker/scripts/backup-production.sh
+          bash -n worker/scripts/restore-backup-drill.sh
       - name: Run Worker regression tests
         run: |
           node --test worker/test/*.test.cjs
