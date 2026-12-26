@@ -66,6 +66,7 @@ jobs:
             kill -- "-$WRANGLER_PID" 2>/dev/null || kill "$WRANGLER_PID" 2>/dev/null || true
             wait "$WRANGLER_PID" 2>/dev/null || true
             rm -rf worker/.wrangler
+            return "$status"
           }
           trap cleanup EXIT
           READY=false
