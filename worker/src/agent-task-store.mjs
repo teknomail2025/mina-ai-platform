@@ -266,12 +266,15 @@ export function createAgentTaskRepository(db) {
     async recoverExpired({ now = Date.now(), limit = 50 } = {}) {
       const boundedLimit = Math.min(100, Math.max(1, Number.isInteger(limit) ? limit : 50));
       if (typeof db.batch !== "function") return { recovered: 0, reason: "atomic_batch_required" };
-      const details = JSON.stringify({ checkpointRequired: true, freshApprovalRequired: true });
+      const recoveryId = crypto.randomUUID();
+      const details = JSON.stringify({ checkpointRequired: true, freshApprovalRequired: true, recoveryId });
+      const recoveryMarker = `lease_expired_recovered:${recoveryId}`;
       const audit = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT id, owner_id, 'lease_recovered', ?, ? FROM mina_agent_work_items WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(details, now, now, boundedLimit);
-      const update = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN checkpoint_json IS NULL THEN 'blocked' ELSE 'planned' END, lease_token = NULL, lease_until = NULL, requires_approval = 1, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ?, last_error = 'lease_expired_recovered' WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit);
-      const guard = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN EXISTS (SELECT 1 FROM mina_agent_work_item_events event WHERE event.task_id = mina_agent_work_items.id AND event.owner_id = mina_agent_work_items.owner_id AND event.event = 'lease_recovered' AND event.details_json = ? AND event.created_at = ?) THEN status ELSE 'audit_missing' END WHERE updated_at = ? AND last_error = 'lease_expired_recovered' AND requires_approval = 1 AND lease_token IS NULL AND lease_until IS NULL").bind(details, now, now);
+      const update = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN checkpoint_json IS NULL THEN 'blocked' ELSE 'planned' END, lease_token = NULL, lease_until = NULL, requires_approval = 1, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ?, last_error = ? WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, recoveryMarker, now, boundedLimit);
+      const guard = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN EXISTS (SELECT 1 FROM mina_agent_work_item_events event WHERE event.task_id = mina_agent_work_items.id AND event.owner_id = mina_agent_work_items.owner_id AND event.event = 'lease_recovered' AND event.details_json = ? AND event.created_at = ?) THEN status ELSE 'audit_missing' END WHERE last_error = ? AND requires_approval = 1 AND lease_token IS NULL AND lease_until IS NULL").bind(details, now, recoveryMarker);
+      const finalize = db.prepare("UPDATE mina_agent_work_items SET last_error = 'lease_expired_recovered' WHERE last_error = ?").bind(recoveryMarker);
       try {
-        const results = await db.batch([audit, update, guard]);
+        const results = await db.batch([audit, update, guard, finalize]);
         if (changes(results[2]) !== changes(results[1])) return { recovered: 0, reason: "event_record_failed" };
         return { recovered: changes(results[1]) };
       } catch {
