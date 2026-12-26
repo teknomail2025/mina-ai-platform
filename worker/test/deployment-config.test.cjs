@@ -83,6 +83,10 @@ test("GitHub Pages deployment actions are pinned to immutable commit SHAs", () =
   for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "Pages deployment action must be SHA-pinned: " + ref);
 });
 
+test("GitHub Pages memory smoke test uses the required compare-and-swap version", () => {
+  assert.match(pagesWorkflow, /expectedUpdatedAt:\\s*null/);
+});
+
 test("GitHub Pages production deployment is manual-only", () => {
   const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);
