@@ -1,5 +1,5 @@
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
+  if (typeof module === "object" && module.exports && typeof globalThis.document === "undefined") module.exports = factory();
   else root.MinaMedia = factory();
 })(globalThis, function () {
   function createCameraController({ dialog, video, status, captureButton, mediaDevices, document, translate, onCapture }) {
