@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature, classifyRuntimeError } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature, classifyRuntimeError, buildIncidentEvidenceAnalysis } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -579,4 +579,41 @@ test("incident serialization includes a deterministic classification without cha
   assert.match(source, /classification:\s*classifyRuntimeError\(row\.message\)/);
   assert.match(source, /classification:\s*classifyRuntimeError\(incident\.message\)/);
   assert.doesNotMatch(source, /ALTER TABLE mina_self_healing_incidents/);
+});
+
+
+test("incident evidence analysis separates observed facts from missing evidence", () => {
+  const analysis = buildIncidentEvidenceAnalysis({
+    source: "worker",
+    route: "/api/chat",
+    message: "D1 database transaction failed",
+    stack: "Error: D1 database transaction failed\n    at query (worker/src/index.js:120:8)"
+  });
+  assert.equal(analysis.category, "database");
+  assert.equal(analysis.severity, "high");
+  assert.equal(analysis.confidence, "medium");
+  assert.ok(analysis.observedSignals.some(item => /stack trace mevcut/i.test(item)));
+  assert.ok(analysis.missingEvidence.includes("HTTP sağlayıcı durum kodu"));
+  assert.ok(analysis.verificationSteps.some(item => item.includes("migration")));
+});
+
+test("incident evidence analysis lowers confidence and asks for evidence when stack is absent", () => {
+  const analysis = buildIncidentEvidenceAnalysis({
+    source: "worker",
+    route: "/api/chat",
+    message: "Something unexpected happened",
+    stack: ""
+  });
+  assert.equal(analysis.category, "unknown");
+  assert.equal(analysis.confidence, "low");
+  assert.ok(analysis.missingEvidence.includes("Stack trace ve kaynak satırı"));
+  assert.ok(analysis.verificationSteps.some(item => item.includes("hata kodunu")));
+});
+
+test("diagnosis prompt consumes evidence analysis and requires hypotheses to be labelled", async () => {
+  const fs = await import("node:fs");
+  const source = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(source, /evidenceAnalysis:\s*buildIncidentEvidenceAnalysis\(incident\)/);
+  assert.match(source, /Separate observed signals from hypotheses/);
+  assert.match(source, /root_cause must distinguish confirmed evidence from plausible hypotheses/);
 });
