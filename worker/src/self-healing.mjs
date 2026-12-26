@@ -453,7 +453,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       let baseShaResponse;
       try {
         baseShaResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/commits/main", {
-          headers: { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+          headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
           signal: AbortSignal.timeout(10000)
         });
       } catch { return json({ error: "GitHub kaynak sürümü doğrulanamadı." }, 502, cors); }
@@ -474,9 +474,14 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const sourceFiles = [];
       let sourceSize = 0;
       for (const filePath of evidenceSupportedFiles) {
-        const sourceUrl = "https://raw.githubusercontent.com/" + SANDBOX_RUNNER_REPOSITORY + "/" + baseSha + "/" + filePath.split("/").map(encodeURIComponent).join("/");
+        const sourceUrl = "https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/contents/" + filePath.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(baseSha);
         let sourceResponse;
-        try { sourceResponse = await fetch(sourceUrl, { signal: AbortSignal.timeout(15000) }); }
+        try {
+          sourceResponse = await fetch(sourceUrl, {
+            headers: { "Accept": "application/vnd.github.raw+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+            signal: AbortSignal.timeout(15000)
+          });
+        }
         catch { return json({ error: "Kaynak dosyalar GitHub üzerinden alınamadı." }, 502, cors); }
         if (!sourceResponse.ok) return json({ error: "İzin verilen kaynak dosya bulunamadı: " + filePath }, 502, cors);
         const rawContent = await sourceResponse.text();
