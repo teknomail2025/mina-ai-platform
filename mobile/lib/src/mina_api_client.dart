@@ -45,6 +45,9 @@ class MinaApiClient {
     final uri = Uri.tryParse(value);
     if (uri == null ||
         !uri.hasAuthority ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
         (uri.scheme != 'https' &&
             !(uri.scheme == 'http' &&
                 (uri.host == 'localhost' || uri.host == '127.0.0.1')))) {
@@ -86,7 +89,7 @@ class MinaApiClient {
         response.statusCode >= 300 ||
         token is! String ||
         token.isEmpty) {
-      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+      throw MinaApiException(response.statusCode, _safeMessage());
     }
     await _tokenStore.write(token);
     return data;
@@ -99,7 +102,7 @@ class MinaApiClient {
     );
     final data = _decode(response);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+      throw MinaApiException(response.statusCode, _safeMessage());
     }
     return data;
   }
@@ -131,10 +134,9 @@ class MinaApiClient {
     return const {};
   }
 
-  String _safeMessage(Object? value) {
-    if (value is String && value.length <= 240) return value;
-    return 'Mina API request failed.';
-  }
+  // Server error strings are untrusted and may contain upstream details.
+  // Keep client-facing errors generic; never echo raw response fields.
+  String _safeMessage() => 'Mina API request failed.';
 
   void close() => _http.close();
 }
