@@ -95,8 +95,16 @@ test("Pages browser smoke test allows localhost only in its local development Wo
   assert.match(productionConfig, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
 });
 
+test("PR browser smoke test allows only loopback origins in its local Worker", () => {
+  const testPrWorkflow = fs.readFileSync(path.join(root, ".github/workflows/test-pr.yml"), "utf8");
+  assert.match(testPrWorkflow, /wrangler@4 dev[^\r\n]*--local/);
+  assert.ok(testPrWorkflow.includes("--var DEPLOYMENT_ENV:development"));
+  assert.ok(testPrWorkflow.includes("--var ALLOW_LOCAL_ORIGINS:true"));
+  assert.ok(testPrWorkflow.includes("--var ALLOWED_ORIGINS:http://localhost:8000,http://127.0.0.1:8000"));
+});
+
 test("GitHub Pages production deployment is manual-only", () => {
-  const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
+  const trigger = pagesWorkflow.split(/\r?\n\r?\npermissions:/)[0].split(/on:\r?\n/)[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);
   assert.doesNotMatch(trigger, /^\s+push:/m);
 });

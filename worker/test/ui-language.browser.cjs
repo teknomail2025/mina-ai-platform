@@ -15,6 +15,9 @@ const watchdog = setTimeout(() => {
   page.setDefaultNavigationTimeout(30000);
   const pageErrors = [];
   page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("response", response => {
+    if (new URL(response.url()).pathname === "/api/auth/login") console.log("AUTH_LOGIN_STATUS", response.status());
+  });
   await page.addInitScript(() => { window.MINA_API_BASE = "http://127.0.0.1:8787"; });
 
   const untranslatedTurkishUi = () => page.evaluate(() => {
@@ -57,6 +60,74 @@ const watchdog = setTimeout(() => {
     await page.locator("#minaPassword").fill("ci-test-password-at-least-12");
     await page.locator("#minaLoginSubmit").click();
     await page.locator("body.mina-authenticated").waitFor();
+
+
+    // Capture the actual authenticated workspace in desktop dark/light and mobile layouts.
+    const fs = require("node:fs");
+    fs.mkdirSync("artifacts", { recursive: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator("#themeToggle").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#fileChip").isVisible(), false, "empty attachment chip must stay hidden");
+    assert.equal(await page.locator("#newChatBtn svg").count(), 1, "new chat action must use a visible inline icon");
+    assert.equal(await page.locator("#addProjectBtn svg").count(), 1, "add project action must use a visible inline icon");
+    await page.screenshot({ path: "artifacts/mina-dark-desktop.png", fullPage: true });
+    await page.locator("#themeToggle").click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "light", "header control must switch to light theme");
+    await page.waitForTimeout(250);
+    const lightSuggestionStyle = await page.locator(".suggestion").first().evaluate(element => ({
+      background: getComputedStyle(element).backgroundColor,
+      text: getComputedStyle(element.querySelector("b")).color
+    }));
+    const lightThemeDiagnostics = await page.evaluate(() => ({ theme: document.documentElement.getAttribute("data-theme"), panel: getComputedStyle(document.documentElement).getPropertyValue("--panel").trim(), disabled: document.querySelector(".suggestion")?.disabled, opacity: getComputedStyle(document.querySelector(".suggestion")).opacity }));
+    console.log("LIGHT_THEME_DIAGNOSTICS", JSON.stringify({ ...lightThemeDiagnostics, ...lightSuggestionStyle }));
+    await page.screenshot({ path: "artifacts/mina-light-desktop.png", fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(300);
+    await page.locator("#sidebar").evaluate(element => element.classList.remove("open"));
+    assert.equal(await page.locator("#sidebar").evaluate(element => getComputedStyle(element).position), "fixed", "mobile sidebar must leave the main workspace flow");
+    const mobileSidebarMetrics = await page.locator("#sidebar").evaluate(element => ({
+      className: element.className,
+      transform: getComputedStyle(element).transform,
+      left: element.getBoundingClientRect().left,
+      right: element.getBoundingClientRect().right,
+      width: element.getBoundingClientRect().width,
+      viewport: document.documentElement.clientWidth
+    }));
+    console.log("MOBILE_SIDEBAR_METRICS", JSON.stringify(mobileSidebarMetrics));
+    assert.ok(mobileSidebarMetrics.right <= 0, "mobile drawer must be hidden");
+    const mobileMainWidth = await page.locator(".main-panel").evaluate(element => element.getBoundingClientRect().width);
+    assert.ok(mobileMainWidth >= 380, "mobile chat must use the available viewport width");
+    const mobileComposerMetrics = await page.evaluate(() => {
+      const selectors = [".composer", "#messageInput", "#toolsToggle", "#voiceInputBtn", "#sendBtn"];
+      return Object.fromEntries(selectors.map(selector => {
+        const element = document.querySelector(selector);
+        const rect = element.getBoundingClientRect();
+        return [selector, {
+          visible: rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== "hidden",
+          left: rect.left,
+          right: rect.right,
+          width: rect.width
+        }];
+      }));
+    });
+    console.log("MOBILE_COMPOSER_METRICS", JSON.stringify(mobileComposerMetrics));
+    assert.equal(await page.locator(".composer").evaluate(element => getComputedStyle(element).flexWrap), "wrap", "mobile composer must wrap controls and message input");
+    for (const [selector, metrics] of Object.entries(mobileComposerMetrics)) {
+      assert.ok(metrics.visible, selector + " must remain visible on mobile");
+      assert.ok(metrics.left >= 0 && metrics.right <= 390, selector + " must stay inside the mobile viewport");
+    }
+    assert.ok(mobileComposerMetrics["#messageInput"].width >= 180, "mobile message input must remain comfortably usable");
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+      "mobile layout must not introduce horizontal page scrolling"
+    );
+    await page.screenshot({ path: "artifacts/mina-light-mobile.png", fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.waitForTimeout(300);
+    await page.locator("#themeToggle").click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark", "header control must restore dark theme after mobile check");
+
+
     stage = "checking deployed camera controller and fake-camera capture";
     await page.context().grantPermissions(["camera"], { origin: "http://127.0.0.1:8000" });
     assert.equal(await page.evaluate(() => typeof window.MinaMedia?.createCameraController), "function", "media.js must load and expose the camera controller");
@@ -85,6 +156,7 @@ const watchdog = setTimeout(() => {
     await page.waitForFunction(() => !document.getElementById("cameraCaptureBtn").disabled, null, { timeout: 15000 });
     await page.locator("#cameraCancelBtn").click();
     await page.waitForFunction(() => document.getElementById("cameraDialog").hidden && document.getElementById("cameraPreview").srcObject === null);
+
     await page.locator("#sidebarProfile").click();
     assert.equal(await page.locator(".profile-menu-heading span").innerText(), "Hesap ve ayarlar");
     await page.locator('[data-settings-section="language"]').click();
@@ -148,7 +220,8 @@ const watchdog = setTimeout(() => {
     });
     assert.equal(await page.locator(".bubble img").getAttribute("alt"), "Image generated by Mina");
 
-    await page.locator("#minaThemeSelect").selectOption("light");
+    // Theme switching is exercised above while the header is not covered by the settings dialog.
+        await page.locator("#minaThemeSelect").selectOption("light");
     await page.waitForFunction(() => document.getElementById("preferencesSyncStatus").textContent === "Settings synced to the cloud.", null, { timeout: 15000 });
     await page.evaluate(() => {
       Object.defineProperty(navigator, "mediaDevices", {

@@ -820,7 +820,7 @@ test("admin logout revokes the server-side session immediately", async () => {
   const after = await call(worker, "/api/auth/me", { token: login.data.token });
   assert.equal(after.status, 401, "revoked token must stop authorizing protected routes");
 });
- 
+
 test("health endpoint is public and reports service status", async () => {
   const { worker } = createWorker();
   const result = await call(worker, "/api/health");
