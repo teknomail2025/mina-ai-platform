@@ -6,6 +6,21 @@
 
   // Keep all interface copy in one source-of-truth dictionary.
   const UI_TEXT = Object.freeze({
+    "Kamerayı aç": "Open camera",
+    "Kamerayı kapat": "Close camera",
+    "Kamerayla fotoğraf çek": "Take a photo with camera",
+    "Kamera hazırlanıyor…": "Preparing camera…",
+    "Kameradan çekilen fotoğraf": "Photo captured from camera",
+    "Kamera görüntüsü henüz hazır değil.": "The camera image is not ready yet.",
+    "Bu tarayıcı kamera erişimini desteklemiyor. Resim ekle seçeneğini kullanabilirsin.": "This browser does not support camera access. You can use Add image instead.",
+    "Kamera izni reddedildi. Tarayıcı ayarlarından kamera iznini aç.": "Camera permission was denied. Enable camera access in your browser settings.",
+    "Kamera açılamadı: ": "Could not open camera: ",
+    "Hazır. Fotoğrafı çekebilirsin.": "Ready. You can take a photo.",
+    "Bilinmeyen hata": "Unknown error",
+    "Fotoğraf hazırlanamadı.": "Could not prepare the photo.",
+    "Fotoğraf 8 MB sınırını aşıyor. Daha düşük çözünürlükle yeniden dene.": "The photo exceeds 8 MB. Try again at a lower resolution.",
+    "Fotoğrafı çek ve ekle": "Capture and attach photo",
+    "İptal": "Cancel",
     "Türkçe yapay zekâ": "Turkish AI",
     "ÖZEL YÖNETİCİ ALANI": "PRIVATE ADMIN AREA",
     "Devam etmek için yönetici hesabınla giriş yap.": "Sign in with your administrator account to continue.",
