@@ -170,8 +170,9 @@ test("repair UI keeps patch generation disabled until the runner and approved pr
 test("patch generation remains disabled until the trusted GitHub runner is explicitly enabled", async () => {
   const fs = await import("node:fs");
   const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(worker, /SELF_HEALING_SANDBOX_REPOSITORY === SANDBOX_RUNNER_REPOSITORY/);
   assert.match(worker, /SELF_HEALING_RUNNER_ENABLED === "true"/);
-  assert.match(worker, /SELF_HEALING_RUNNER_ENABLED !== "true"/);
+  assert.match(worker, /!isSandboxRunnerConfigured\(env\)/);
 });
 
 
@@ -198,12 +199,15 @@ test("self-healing patch dispatch claims an approved proposal atomically before 
   const fs = await import("node:fs");
   const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
   const claim = worker.indexOf("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'");
-  const save = worker.indexOf("INSERT INTO mina_self_healing_patches", claim);
+  const save = worker.indexOf("UPDATE mina_self_healing_patches SET patch_text = ?");
   const dispatch = worker.indexOf("/actions/workflows/mina-self-healing-runner.yml/dispatches", save);
-  assert.ok(claim >= 0, "patch dispatch must claim the approved proposal with compare-and-set");
+  const lock = worker.indexOf("INSERT INTO mina_self_healing_patches");
+  const provider = worker.indexOf("generativelanguage.googleapis.com", worker.indexOf("const patchMatch"));
+  assert.ok(lock >= 0 && provider > lock, "unique patch-row lock must be claimed before paid generation");
+  assert.ok(claim > provider, "approved proposal must be claimed after generation but before patch persistence");
   assert.ok(save > claim, "patch data must not be persisted before the proposal claim");
   assert.ok(dispatch > save, "runner dispatch must happen only after the claim and patch save");
-  assert.match(worker, /claim\.meta\?\.changes \?\? claim\.changes \?\? 0/);
+  assert.match(worker, /proposalClaim\.meta\?\.changes \?\? proposalClaim\.changes \?\? 0/);
   assert.match(worker, /UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = \? AND status = 'patch_queued'/);
   assert.match(worker, /Bu önerinin patch süreci başka bir istek tarafından başlatıldı/);
 });
@@ -219,7 +223,7 @@ test("self-healing runner dispatch timeout fails closed instead of allowing a du
   const ambiguous = worker.slice(dispatchStart, rejectedStart);
   const rejected = worker.slice(rejectedStart, successStart);
   assert.match(ambiguous, /catch \{/);
-  assert.match(ambiguous, /SET status = 'dispatch_unknown'/);
+  assert.match(ambiguous, /SET status = 'dispatch_uncertain'/);
   assert.match(ambiguous, /dispatchStatus: "unknown"/);
   assert.doesNotMatch(ambiguous, /SET status = 'approved_for_manual_test'/);
   assert.match(rejected, /SET status = 'dispatch_failed'/);
@@ -564,7 +568,7 @@ test("patch generation verifies the sandbox workflow and atomically claims befor
   const sourceCheck = route.indexOf("/commits/main");
   const claim = route.indexOf("INSERT INTO mina_self_healing_patches");
   const provider = route.indexOf("generativelanguage.googleapis.com");
-  assert.ok(sandboxCheck >= 0 && workflowCheck > sandboxCheck && sourceCheck > workflowCheck);
+  assert.ok(sandboxCheck >= 0 && sourceCheck > sandboxCheck && workflowCheck > sourceCheck);
   assert.ok(claim > sourceCheck && provider > claim, "atomic patch claim must precede any paid model request");
   assert.match(route, /status = 'generating'/);
   assert.match(route, /status = 'dispatch_uncertain'/);
