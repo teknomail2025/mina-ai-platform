@@ -77,6 +77,12 @@ test("README documents manual-only deployment and opt-in background task safety"
   assert.match(deployWorkflow, /workflow_dispatch:/);
 });
 
+test("GitHub Pages deployment actions are pinned to immutable commit SHAs", () => {
+  const actionRefs = [...pagesWorkflow.matchAll(/^\s+uses:\s+([^\s#]+)(?:\s+#.*)?$/gm)].map(match => match[1]);
+  assert.equal(actionRefs.length, 5);
+  for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "Pages deployment action must be SHA-pinned: " + ref);
+});
+
 test("GitHub Pages production deployment is manual-only", () => {
   const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);
