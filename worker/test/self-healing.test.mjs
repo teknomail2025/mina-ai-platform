@@ -676,6 +676,7 @@ test("isolated self-healing runner keeps untrusted patch tests separate from wri
   const fs = await import("node:fs");
   const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
   assert.ok(workflow.includes("workflow_dispatch:"));
+  assert.equal((workflow.match(/if: github\.repository == 'teknomail2025\/mina-ai-platform' && github\.ref == 'refs\/heads\/main'/g) || []).length, 2);
   assert.ok(workflow.includes("Validate patch in isolated runner"));
   assert.ok(workflow.includes("git apply --check"));
   assert.ok(workflow.includes("node --test worker/test"));
