@@ -592,7 +592,7 @@ test("incident evidence analysis separates observed facts from missing evidence"
   assert.equal(analysis.category, "database");
   assert.equal(analysis.severity, "high");
   assert.equal(analysis.confidence, "medium");
-  assert.ok(analysis.observedSignals.some(item => item.includes("stack trace mevcut")));
+  assert.ok(analysis.observedSignals.some(item => /stack trace mevcut/i.test(item)));
   assert.ok(analysis.missingEvidence.includes("HTTP sağlayıcı durum kodu"));
   assert.ok(analysis.verificationSteps.some(item => item.includes("migration")));
 });
