@@ -94,6 +94,8 @@ test("isolated repair workflow tests without secrets and creates only a review p
   assert.ok(actionRefs.length >= 4, "all external actions must be enumerated");
   for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "external action must use an immutable 40-character commit SHA: " + ref);
 
+  assert.match(workflow, /run-name: Mina self-healing \\$\{\\{ inputs\\.proposal_id \\}\\}/);
+  assert.equal((workflow.match(/if: github\\.repository == 'teknomail2025\\/mina-ai-platform-sandbox'/g) || []).length, 2, "both runner jobs must refuse to run outside the sandbox repository");
   assert.match(workflow, /--base main/);
   assert.doesNotMatch(workflow, /wrangler@4 deploy --config/);
   assert.ok(workflow.includes("APPROVAL_SECRET: " + "$" + "{{ secrets.MINA_SELF_HEALING_APPROVAL_SECRET }}"));
