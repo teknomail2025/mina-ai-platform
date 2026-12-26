@@ -10,7 +10,7 @@ export function isSandboxRunnerConfigured(env) {
 }
 
 export function isSandboxSourceTreeCurrent(canonicalTree, sandboxTree) {
-  if (!Array.isArray(canonicalTree?.tree) || !Array.isArray(sandboxTree?.tree)) return false;
+  if (!Array.isArray(canonicalTree?.tree) || !Array.isArray(sandboxTree?.tree) || canonicalTree.truncated === true || sandboxTree.truncated === true) return false;
   const canonicalFiles = new Map(canonicalTree.tree.filter(entry => entry?.type === "blob" && typeof entry.path === "string").map(entry => [entry.path, entry.sha]));
   const sandboxFiles = new Map(sandboxTree.tree.filter(entry => entry?.type === "blob" && typeof entry.path === "string").map(entry => [entry.path, entry.sha]));
   if (!canonicalFiles.size || !sandboxFiles.size) return false;
