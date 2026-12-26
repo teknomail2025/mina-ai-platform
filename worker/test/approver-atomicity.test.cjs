@@ -398,6 +398,28 @@ test("expired lease recovery rolls back all recovered tasks when any audit event
   } finally { harness.close(); }
 });
 
+test("expired lease recovery scopes its audit guard to each call at the same timestamp", async () => {
+  const harness = createD1Harness();
+  try {
+    for (const taskId of ["task-recover-same-time-a", "task-recover-same-time-b"]) {
+      harness.seed(taskId);
+      harness.sqlite.prepare("UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, lease_token = ?, lease_until = ?, version = 2 WHERE id = ?")
+        .run(`lease-${taskId}`, now - 1, taskId);
+    }
+
+    const first = await harness.repository.recoverExpired({ now, limit: 1 });
+    const second = await harness.repository.recoverExpired({ now, limit: 1 });
+    assert.deepEqual(first, { recovered: 1 });
+    assert.deepEqual(second, { recovered: 1 });
+    const tasks = harness.sqlite.prepare("SELECT id, status, version, lease_token, requires_approval, last_error FROM mina_agent_work_items ORDER BY id").all();
+    assert.deepEqual(tasks.map(({ id, status, version, lease_token, requires_approval, last_error }) => ({ id, status, version, lease_token, requires_approval, last_error })), [
+      { id: "task-recover-same-time-a", status: "blocked", version: 3, lease_token: null, requires_approval: 1, last_error: "lease_expired_recovered" },
+      { id: "task-recover-same-time-b", status: "blocked", version: 3, lease_token: null, requires_approval: 1, last_error: "lease_expired_recovered" }
+    ]);
+    assert.equal(harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE event = 'lease_recovered'").get().count, 2);
+  } finally { harness.close(); }
+});
+
 test("task claim rolls back its lease when the claimed audit event is suppressed", async () => {
   const harness = createD1Harness();
   try {
