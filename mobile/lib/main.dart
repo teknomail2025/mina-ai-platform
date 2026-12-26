@@ -305,10 +305,12 @@ class _MinaCompanionAppState extends State<MinaCompanionApp> {
       }
       if (mounted) setState(() => _listening = true);
       await _speech.listen(
-        localeId: turkishLocale.localeId,
-        listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 3),
-        listenMode: ListenMode.dictation,
+        listenOptions: SpeechListenOptions(
+          localeId: turkishLocale.localeId,
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 3),
+          listenMode: ListenMode.dictation,
+        ),
         onResult: (result) {
           if (!mounted) return;
           setState(() {
