@@ -1,4 +1,5 @@
 const SANDBOX_RUNNER_REPOSITORY = "teknomail2025/mina-ai-platform-sandbox";
+const SANDBOX_RUNNER_WORKFLOW_BLOB_SHA = "37c895d35f6ca7c16891898c9693fe46dfde03ca";
 const CANONICAL_SOURCE_REPOSITORY = "teknomail2025/mina-ai-platform";
 const SANDBOX_ONLY_SOURCE_PATHS = new Set(["README.md", ".github/workflows/mina-self-healing-runner.yml", "SANDBOX_SECURITY.md"]);
 
@@ -9,7 +10,7 @@ export function isSandboxRunnerConfigured(env) {
 }
 
 export function isSandboxSourceTreeCurrent(canonicalTree, sandboxTree) {
-  if (!Array.isArray(canonicalTree?.tree) || !Array.isArray(sandboxTree?.tree)) return false;
+  if (!Array.isArray(canonicalTree?.tree) || !Array.isArray(sandboxTree?.tree) || canonicalTree.truncated === true || sandboxTree.truncated === true) return false;
   const canonicalFiles = new Map(canonicalTree.tree.filter(entry => entry?.type === "blob" && typeof entry.path === "string").map(entry => [entry.path, entry.sha]));
   const sandboxFiles = new Map(sandboxTree.tree.filter(entry => entry?.type === "blob" && typeof entry.path === "string").map(entry => [entry.path, entry.sha]));
   if (!canonicalFiles.size || !sandboxFiles.size) return false;
@@ -18,6 +19,7 @@ export function isSandboxSourceTreeCurrent(canonicalTree, sandboxTree) {
     if (sandboxFiles.get(path) !== sha) return false;
   }
   for (const path of SANDBOX_ONLY_SOURCE_PATHS) if (!sandboxFiles.has(path)) return false;
+  if (sandboxFiles.get(".github/workflows/mina-self-healing-runner.yml") !== SANDBOX_RUNNER_WORKFLOW_BLOB_SHA) return false;
   for (const path of sandboxFiles.keys()) {
     if (!canonicalFiles.has(path) && path !== "SANDBOX_SECURITY.md") return false;
   }

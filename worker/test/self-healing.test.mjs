@@ -558,15 +558,18 @@ test("sandbox source tree must exactly match canonical main except for sandbox-o
   ] };
   const sandbox = { tree: [
     { path: "README.md", type: "blob", sha: "sandbox-banner-readme" },
-    { path: ".github/workflows/mina-self-healing-runner.yml", type: "blob", sha: "isolated-runner" },
+    { path: ".github/workflows/mina-self-healing-runner.yml", type: "blob", sha: "37c895d35f6ca7c16891898c9693fe46dfde03ca" },
     { path: "app.js", type: "blob", sha: "app-v1" },
     { path: "worker/src/index.js", type: "blob", sha: "worker-v1" },
     { path: "SANDBOX_SECURITY.md", type: "blob", sha: "security-doc" }
   ] };
   assert.equal(isSandboxSourceTreeCurrent(canonical, sandbox), true);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.map(item => item.path === ".github/workflows/mina-self-healing-runner.yml" ? { ...item, sha: "unreviewed-runner-workflow" } : item) }), false);
   assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.map(item => item.path === "app.js" ? { ...item, sha: "stale-app" } : item) }), false);
   assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.filter(item => item.path !== "worker/src/index.js") }), false);
   assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: [...sandbox.tree, { path: "stale-secret.js", type: "blob", sha: "extra" }] }), false);
+  assert.equal(isSandboxSourceTreeCurrent({ tree: [], truncated: true }, sandbox), false);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree, truncated: true }), false);
   assert.equal(isSandboxSourceTreeCurrent({ tree: [] }, sandbox), false);
 });
 
