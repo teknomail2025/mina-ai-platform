@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, isSandboxRunnerConfigured, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -540,4 +540,33 @@ test("self-healing diagnosis uses an atomic expiring lease to prevent concurrent
   assert.ok(route.includes("lease_until < ?"));
   assert.ok(route.includes("WHERE incident_id = ? AND claim_token = ? AND status = 'running'"));
   assert.ok(worker.includes("DELETE FROM mina_self_healing_diagnosis_claims WHERE incident_id IN"));
+});
+
+
+test("self-healing runner is enabled only for the exact dedicated sandbox repository", () => {
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true" }), true);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform", SELF_HEALING_RUNNER_ENABLED: "true" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "false" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "other/repository", SELF_HEALING_RUNNER_ENABLED: "true" }), false);
+});
+
+test("patch generation verifies the sandbox workflow and atomically claims before paid provider generation", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf("const patchMatch = path.match");
+  const end = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")', start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const sandboxCheck = route.indexOf("isSandboxRunnerConfigured(env)");
+  const workflowCheck = route.indexOf("/actions/workflows/mina-self-healing-runner.yml");
+  const sourceCheck = route.indexOf("/commits/main");
+  const claim = route.indexOf("INSERT INTO mina_self_healing_patches");
+  const provider = route.indexOf("generativelanguage.googleapis.com");
+  assert.ok(sandboxCheck >= 0 && workflowCheck > sandboxCheck && sourceCheck > workflowCheck);
+  assert.ok(claim > sourceCheck && provider > claim, "atomic patch claim must precede any paid model request");
+  assert.match(route, /status = 'generating'/);
+  assert.match(route, /status = 'dispatch_uncertain'/);
+  assert.match(route, /status IN \('generating', 'generated'\)/);
+  assert.match(worker, /api\.github\.com\/repos\/" \+ SANDBOX_RUNNER_REPOSITORY/);
+  assert.doesNotMatch(worker, /api\.github\.com\/repos\/teknomail2025\/mina-ai-platform\/actions\/workflows\/mina-self-healing-runner/);
 });
