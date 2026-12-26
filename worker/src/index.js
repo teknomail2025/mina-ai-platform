@@ -41,16 +41,16 @@ function classifyExplicitMemoryNote(value) {
   if(!note)return {accepted:false,reason:"empty"};
   if(containsSensitiveMemoryData(note))return {accepted:false,reason:"sensitive"};
   const temporaryPatterns=[
-    /\b(?:bugün|yarın|dün|bu akşam|bu gece|şu an|az sonra|birazdan)\b/i,
-    /\b(?:haftaya|gelecek hafta|önümüzdeki hafta|bu hafta|önümüzdeki günlerde)\b/i,
-    /\b(?:hatırlat|hatırlatma|geçici görev|tek seferlik|sadece bugün|bu seferlik)\b/i,
-    /\b(?:saat\s*\d{1,2}(?::\d{2})?|\d{1,2}\s*(?:dakika|saat) sonra)\b/i
+    /(?:^|[^\p{L}\p{N}_])(?:bugün|yarın|dün|bu akşam|bu gece|şu an|az sonra|birazdan)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:haftaya|gelecek hafta|önümüzdeki hafta|bu hafta|önümüzdeki günlerde)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:hatırlat|hatırlatma|geçici görev|tek seferlik|sadece bugün|bu seferlik)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:saat\s*\d{1,2}(?::\d{2})?|\d{1,2}\s*(?:dakika|saat) sonra)(?=$|[^\p{L}\p{N}_])/iu
   ];
   if(temporaryPatterns.some(pattern=>pattern.test(note)))return {accepted:false,reason:"temporary"};
   return {accepted:true,reason:"explicit_durable_request"};
 }
-const MEMORY_STOP_WORDS = new Set(["ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
-const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü","a","e"];
+const MEMORY_STOP_WORDS = new Set(["mina","ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
+const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü"];
 function memoryTokenRoots(value) {
   const normalized=String(value||"").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i");
   const tokens=normalized.match(/[a-z0-9]{3,}/g)||[];
