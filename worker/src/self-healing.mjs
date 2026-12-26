@@ -522,11 +522,11 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         if (!generated) return json({ error: "AI güvenli ve doğrulanabilir bir unified diff üretemedi. Kod değiştirilmedi." }, 422, cors);
         const approvalIssuedAt = String(Date.now());
         const approvalSignature = await createRunnerApprovalSignature({ proposalId, baseSha, patch: generated.patch, issuedAt: approvalIssuedAt, secret: env.SELF_HEALING_APPROVAL_SECRET });
+        const proposalClaim = await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'").bind(proposalId).run();
+        if (Number(proposalClaim.meta?.changes ?? proposalClaim.changes ?? 0) !== 1) return json({ error: "Önerinin onay durumu değişti; runner çağrısı yapılmadı." }, 409, cors);
         const patchSave = await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET patch_text = ?, explanation = ?, files_json = ?, status = 'generated', created_at = ? WHERE id = ? AND proposal_id = ? AND status = 'generating'")
           .bind(generated.patch, generated.explanation, JSON.stringify(generated.files), Date.now(), patchId, proposalId).run();
         if (Number(patchSave.meta?.changes ?? patchSave.changes ?? 0) !== 1) return json({ error: "Patch kilidi kayboldu; runner çağrısı yapılmadı." }, 409, cors);
-        const proposalClaim = await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'").bind(proposalId).run();
-        if (Number(proposalClaim.meta?.changes ?? proposalClaim.changes ?? 0) !== 1) return json({ error: "Önerinin onay durumu değişti; runner çağrısı yapılmadı." }, 409, cors);
         let dispatchResponse;
         try {
           dispatchResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml/dispatches", {
@@ -538,7 +538,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         } catch {
           patchClaimFinalized = true;
           await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_uncertain' WHERE id = ? AND status = 'generated'").bind(patchId).run();
-          return json({ error: "Sandbox runner isteğinin sonucu doğrulanamadı. Yinelenen çalışma riskini önlemek için yeniden deneme kilitlendi; yönetici incelemesi gerekiyor.", patchGenerated: true, runnerDispatched: "unknown" }, 202, { ...cors, "Cache-Control": "no-store" });
+          return json({ error: "Sandbox runner isteğinin sonucu doğrulanamadı. Yinelenen çalışma riskini önlemek için yeniden deneme kilitlendi; yönetici incelemesi gerekiyor.", patchGenerated: true, runnerDispatched: "unknown", dispatchStatus: "unknown" }, 202, { ...cors, "Cache-Control": "no-store" });
         }
         if (!dispatchResponse.ok) {
           if (dispatchResponse.status >= 500) {
@@ -557,6 +557,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       } finally {
         if (!patchClaimFinalized) {
           await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_failed' WHERE id = ? AND status IN ('generating', 'generated')").bind(patchId).run().catch(() => {});
+          await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run().catch(() => {});
         }
       }
     }
