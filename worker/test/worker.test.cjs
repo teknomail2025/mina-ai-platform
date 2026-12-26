@@ -2725,7 +2725,7 @@ test("chat loads durable D1 memory into Gemini system context and reports genera
   assert.equal(saved.status, 200);
   const result = await call(worker, "/api/chat", {
     token: login.data.token,
-    body: { messages: [{ role: "user", content: "Mina projesinde nelere dikkat edelim?" }] }
+    body: { messages: [{ role: "user", content: "Mina değişikliklerini yayımlamadan önce test etmeli miyim?" }] }
   });
   assert.equal(result.status, 200);
   const systemPrompt = capturedPayload.systemInstruction.parts[0].text;
