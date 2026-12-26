@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 51102)
-Total output lines: 3450
-
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -1596,7 +1593,86 @@ test("chat accepts a validated temporary text attachment and accounts its origin
   let capturedPayload;
   const { worker } = createWorker(async (url, options) => {
     capturedPayload=JSON.parse(options.body||"{}");
-    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:"Dosya incelendi."}…1102 tokens truncated…v.ADMIN_PASSWORD }
+    return new Response(JSON.stringify({candidates:[{content:{parts:[{text:"Dosya incelendi."}]}}]}),{status:200});
+  });
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const content="label start:\\n    return";
+  const uploaded=await call(worker,"/api/files",{token:login.data.token,method:"POST",body:{name:"script.rpy",data:Buffer.from(content).toString("base64")}});
+  assert.equal(uploaded.status,201);
+  const result=await call(worker,"/api/chat",{token:login.data.token,body:{
+    messages:[{role:"user",content:"Bu Ren'Py dosyasını incele."}],
+    fileAttachment:{name:"script.rpy"},
+    storedFileId:uploaded.data.id
+  }});
+  assert.equal(result.status,200);
+  assert.ok(capturedPayload.contents[0].parts[1].text.includes("script.rpy"));
+  assert.ok(capturedPayload.contents[0].parts[1].text.includes(JSON.stringify(content)), "stored file text must be JSON-encoded as untrusted data");
+  assert.ok(!capturedPayload.contents[0].parts[1].text.includes("CLIENT-SUPPLIED"));
+  const usage=await call(worker,"/api/usage",{token:login.data.token});
+  assert.equal(usage.data.usage.files.usedBytes,new TextEncoder().encode(content).byteLength);
+});
+
+test("chat rejects client-supplied text content and requires the R2 source file", async () => {
+  const { worker, requestedModels }=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const original="trusted stored source";
+  const uploaded=await call(worker,"/api/files",{token:login.data.token,method:"POST",body:{name:"source.txt",data:Buffer.from(original).toString("base64")}});
+  assert.equal(uploaded.status,201);
+  const result=await call(worker,"/api/chat",{token:login.data.token,body:{
+    messages:[{role:"user",content:"Read the file"}],
+    fileAttachment:{name:"source.txt",content:"forged client content"},
+    storedFileId:uploaded.data.id
+  }});
+  assert.equal(result.status,400);
+  assert.equal(requestedModels.length,0);
+});
+
+test("file upload rejects files larger than 10 MB", async () => {
+  const { worker, r2Objects }=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const result=await call(worker,"/api/files",{token:login.data.token,method:"POST",body:{
+    name:"large.txt",data:Buffer.alloc(10*1024*1024+1,120).toString("base64")
+  }});
+  assert.equal(result.status,400);
+  assert.equal(r2Objects.size,0);
+});
+
+test("chat rejects stored PDF attachments for providers that cannot receive PDF bytes", async () => {
+  const { worker }=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const pdf=Buffer.from("%PDF-1.4\\n%%EOF").toString("base64");
+  const uploaded=await call(worker,"/api/files",{token:login.data.token,method:"POST",body:{name:"report.pdf",data:pdf}});
+  assert.equal(uploaded.status,201);
+  const result=await call(worker,"/api/chat",{token:login.data.token,env:{OPENAI_API_KEY:"test-openai-key"},body:{
+    provider:"openai",
+    messages:[{role:"user",content:"Bu PDF dosyasını özetle."}],
+    document:{mimeType:"application/pdf",data:pdf},
+    storedFileId:uploaded.data.id
+  }});
+  assert.equal(result.status,400);
+  assert.match(result.data.error,/yalnızca Gemini/);
+});
+
+test("chat rejects a conversation that does not end with a user message before quota reservation", async () => {
+  const { worker, usageStore, requestedModels }=createWorker();
+  const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
+  const result=await call(worker,"/api/chat",{
+    token:login.data.token,
+    body:{messages:[
+      {role:"user",content:"Önceki soru."},
+      {role:"assistant",content:"Önceki yanıt."}
+    ]}
+  });
+  assert.equal(result.status,400);
+  assert.match(result.data.error,/Mesaj biçimi geçersiz/);
+  assert.equal(usageStore.size,0,"malformed conversation order must not reserve quota");
+  assert.equal(requestedModels.length,0,"malformed conversation order must not call a provider");
+});
+
+test("chat rejects aggregate conversation context above 64 KiB before quota reservation", async () => {
+  const { worker, usageStore, requestedModels } = createWorker();
+  const login = await call(worker, "/api/auth/login", {
+    method: "POST", body: { username: "Argion", password: env.ADMIN_PASSWORD }
   });
   const messages = [
     { role: "user", content: "a".repeat(16000) },
