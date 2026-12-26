@@ -696,15 +696,14 @@ test("isolated validation is passed only when syntax, regression tests, dry-run 
 test("rollback workflow is main-only, validates an exact allowlisted commit, and creates a review PR only", async () => {
   const { readFile } = await import("node:fs/promises");
   const workflow = await readFile(new URL("../../.github/workflows/mina-self-healing-rollback.yml", import.meta.url), "utf8");
-  assert.match(workflow, /^on:\\s*\\n\\s+workflow_dispatch:/m);
-  assert.match(workflow, /validate-rollback-target:\\n\\s+if: github\\.ref == 'refs\\/heads\\/main'/);
-  assert.match(workflow, /create-review-rollback-pr:\\n\\s+if: github\\.ref == 'refs\\/heads\\/main'/);
-  assert.match(workflow, /TARGET_SHA.*\\[\\[.*\\^\\[0-9a-f\\]\\{40\\}/s);
+  assert.match(workflow, /^on:\s*\n\s+workflow_dispatch:/m);
+  assert.match(workflow, /validate-rollback-target:\n\s+if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /create-review-rollback-pr:\n\s+if: github\.ref == 'refs\/heads\/main'/);
+  assert.ok(workflow.includes('if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then'));
   assert.match(workflow, /git merge-base --is-ancestor/);
-  assert.match(workflow, /worker\\/src\\/index\\.js/);
+  assert.ok(workflow.includes("worker/src/index.js\napp.js\nauth.js\nvoice.js\ni18n.js"));
   assert.match(workflow, /git revert --no-edit/);
   assert.match(workflow, /gh pr create --base main/);
-  assert.doesNotMatch(workflow, /wrangler\\s+(?:deploy|publish)/i);
-  assert.match(workflow, /contents: write[\\s\\S]*pull-requests: write/);
+  assert.doesNotMatch(workflow, /wrangler\s+(?:deploy|publish)/i);
+  assert.ok(workflow.includes("permissions:\n      contents: write\n      pull-requests: write"));
 });
-
