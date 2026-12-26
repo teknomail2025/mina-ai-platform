@@ -1,9 +1,27 @@
 const SANDBOX_RUNNER_REPOSITORY = "teknomail2025/mina-ai-platform-sandbox";
+const CANONICAL_SOURCE_REPOSITORY = "teknomail2025/mina-ai-platform";
+const SANDBOX_ONLY_SOURCE_PATHS = new Set(["README.md", ".github/workflows/mina-self-healing-runner.yml", "SANDBOX_SECURITY.md"]);
 
 export function isSandboxRunnerConfigured(env) {
   return env?.SELF_HEALING_SANDBOX_REPOSITORY === SANDBOX_RUNNER_REPOSITORY
     && env?.SELF_HEALING_RUNNER_ENABLED === "true"
     && env?.SELF_HEALING_SANDBOX_READY === "true";
+}
+
+export function isSandboxSourceTreeCurrent(canonicalTree, sandboxTree) {
+  if (!Array.isArray(canonicalTree?.tree) || !Array.isArray(sandboxTree?.tree)) return false;
+  const canonicalFiles = new Map(canonicalTree.tree.filter(entry => entry?.type === "blob" && typeof entry.path === "string").map(entry => [entry.path, entry.sha]));
+  const sandboxFiles = new Map(sandboxTree.tree.filter(entry => entry?.type === "blob" && typeof entry.path === "string").map(entry => [entry.path, entry.sha]));
+  if (!canonicalFiles.size || !sandboxFiles.size) return false;
+  for (const [path, sha] of canonicalFiles) {
+    if (path === "README.md" || path === ".github/workflows/mina-self-healing-runner.yml") continue;
+    if (sandboxFiles.get(path) !== sha) return false;
+  }
+  for (const path of SANDBOX_ONLY_SOURCE_PATHS) if (!sandboxFiles.has(path)) return false;
+  for (const path of sandboxFiles.keys()) {
+    if (!canonicalFiles.has(path) && path !== "SANDBOX_SECURITY.md") return false;
+  }
+  return true;
 }
 
 const ALLOWED_SOURCE_PATHS = Object.freeze([
@@ -462,6 +480,34 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const baseCommit = await baseShaResponse.json();
       const baseSha = baseCommit?.sha;
       if (typeof baseSha !== "string" || !/^[0-9a-f]{40}$/i.test(baseSha)) return json({ error: "GitHub kaynak sürümü geçerli bir commit değil." }, 502, cors);
+      let canonicalCommitResponse;
+      try {
+        canonicalCommitResponse = await fetch("https://api.github.com/repos/" + CANONICAL_SOURCE_REPOSITORY + "/commits/main", {
+          headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+          signal: AbortSignal.timeout(10000)
+        });
+      } catch { return json({ error: "Ana kaynak sürümü doğrulanamadı; sandbox eşitliği kanıtlanamadı." }, 503, cors); }
+      if (!canonicalCommitResponse.ok) return json({ error: "Ana kaynak sürümü alınamadı; patch üretimi durduruldu.", providerStatus: canonicalCommitResponse.status }, 503, cors);
+      const canonicalCommit = await canonicalCommitResponse.json();
+      const canonicalSha = canonicalCommit?.sha;
+      if (typeof canonicalSha !== "string" || !/^[0-9a-f]{40}$/i.test(canonicalSha)) return json({ error: "Ana kaynak commit kimliği geçersiz." }, 503, cors);
+      let canonicalTreeResponse;
+      let sandboxTreeResponse;
+      try {
+        [canonicalTreeResponse, sandboxTreeResponse] = await Promise.all([
+          fetch("https://api.github.com/repos/" + CANONICAL_SOURCE_REPOSITORY + "/git/trees/" + encodeURIComponent(canonicalSha) + "?recursive=1", {
+            headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+            signal: AbortSignal.timeout(10000)
+          }),
+          fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/git/trees/" + encodeURIComponent(baseSha) + "?recursive=1", {
+            headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+            signal: AbortSignal.timeout(10000)
+          })
+        ]);
+      } catch { return json({ error: "Kaynak ağaçları doğrulanamadı; sandbox senkronizasyonu kanıtlanamadı." }, 503, cors); }
+      if (!canonicalTreeResponse.ok || !sandboxTreeResponse.ok) return json({ error: "Kaynak ağaçları alınamadı; patch üretimi güvenlik nedeniyle durduruldu." }, 503, cors);
+      const [canonicalTreePayload, sandboxTreePayload] = await Promise.all([canonicalTreeResponse.json(), sandboxTreeResponse.json()]);
+      if (!isSandboxSourceTreeCurrent(canonicalTreePayload, sandboxTreePayload)) return json({ error: "Sandbox kaynak kodu ana depoyla aynı sürümde değil. Önce özel sandbox deposunu güncelle; ücretli patch üretimi başlatılmadı." }, 409, cors);
       let workflowResponse;
       try {
         workflowResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml", {

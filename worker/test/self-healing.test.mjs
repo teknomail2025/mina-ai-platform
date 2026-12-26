@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, isSandboxRunnerConfigured, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, isSandboxRunnerConfigured, isSandboxSourceTreeCurrent, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -549,6 +549,27 @@ test("self-healing diagnosis uses an atomic expiring lease to prevent concurrent
 });
 
 
+test("sandbox source tree must exactly match canonical main except for sandbox-owned metadata", () => {
+  const canonical = { tree: [
+    { path: "README.md", type: "blob", sha: "canonical-readme" },
+    { path: ".github/workflows/mina-self-healing-runner.yml", type: "blob", sha: "canonical-runner" },
+    { path: "app.js", type: "blob", sha: "app-v1" },
+    { path: "worker/src/index.js", type: "blob", sha: "worker-v1" }
+  ] };
+  const sandbox = { tree: [
+    { path: "README.md", type: "blob", sha: "sandbox-banner-readme" },
+    { path: ".github/workflows/mina-self-healing-runner.yml", type: "blob", sha: "isolated-runner" },
+    { path: "app.js", type: "blob", sha: "app-v1" },
+    { path: "worker/src/index.js", type: "blob", sha: "worker-v1" },
+    { path: "SANDBOX_SECURITY.md", type: "blob", sha: "security-doc" }
+  ] };
+  assert.equal(isSandboxSourceTreeCurrent(canonical, sandbox), true);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.map(item => item.path === "app.js" ? { ...item, sha: "stale-app" } : item) }), false);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.filter(item => item.path !== "worker/src/index.js") }), false);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: [...sandbox.tree, { path: "stale-secret.js", type: "blob", sha: "extra" }] }), false);
+  assert.equal(isSandboxSourceTreeCurrent({ tree: [] }, sandbox), false);
+});
+
 test("self-healing runner is enabled only for the exact dedicated sandbox repository", () => {
   assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_READY: "true" }), true);
   assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_READY: "false" }), false);
@@ -568,10 +589,13 @@ test("patch generation verifies the sandbox workflow and atomically claims befor
   const sandboxCheck = route.indexOf("isSandboxRunnerConfigured(env)");
   const workflowCheck = route.indexOf("/actions/workflows/mina-self-healing-runner.yml");
   const sourceCheck = route.indexOf("/commits/main");
+  const treeCheck = route.indexOf("isSandboxSourceTreeCurrent(canonicalTreePayload, sandboxTreePayload)");
   const claim = route.indexOf("INSERT INTO mina_self_healing_patches");
   const provider = route.indexOf("generativelanguage.googleapis.com");
-  assert.ok(sandboxCheck >= 0 && sourceCheck > sandboxCheck && workflowCheck > sourceCheck);
-  assert.ok(claim > sourceCheck && provider > claim, "atomic patch claim must precede any paid model request");
+  assert.ok(sandboxCheck >= 0 && sourceCheck > sandboxCheck && treeCheck > sourceCheck && workflowCheck > treeCheck);
+  assert.ok(claim > treeCheck && provider > claim, "sandbox freshness and atomic patch claim must precede any paid model request");
+  assert.match(route, /git\/trees\//);
+  assert.match(worker, /CANONICAL_SOURCE_REPOSITORY/);
   assert.match(route, /status = 'generating'/);
   assert.match(route, /status = 'dispatch_uncertain'/);
   assert.match(route, /status IN \('generating', 'generated'\)/);
