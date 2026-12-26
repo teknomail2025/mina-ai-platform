@@ -701,7 +701,10 @@ test("rollback workflow is main-only, validates an exact allowlisted commit, and
   assert.match(workflow, /create-review-rollback-pr:\n\s+if: github\.ref == 'refs\/heads\/main'/);
   assert.ok(workflow.includes('if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then'));
   assert.match(workflow, /git merge-base --is-ancestor/);
-  assert.match(workflow, /ALLOWED=\
+  for (const path of ["worker/src/index.js", "app.js", "auth.js", "voice.js", "i18n.js"]) {
+    assert.ok(workflow.includes(path), `rollback allowlist must retain ${path}`);
+  }
+  assert.ok(workflow.includes("git diff-tree --no-commit-id --name-only -r"));
   assert.match(workflow, /git revert --no-edit/);
   assert.match(workflow, /gh pr create --base main/);
   assert.doesNotMatch(workflow, /wrangler\s+(?:deploy|publish)/i);
