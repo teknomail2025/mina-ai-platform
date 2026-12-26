@@ -843,3 +843,7 @@ body{background:var(--bg)!important;color:var(--text)}
 .new-chat{display:flex;align-items:center;gap:9px}
 .new-chat svg,.clear-chats-btn svg{width:13px;height:13px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .clear-chats-btn{display:inline-flex;align-items:center;gap:4px}
+
+
+/* Let the mobile composer wrap its message field below the action buttons. */
+@media(max-width:620px){.composer{flex-wrap:wrap}.composer textarea{min-width:100%;order:5}}
