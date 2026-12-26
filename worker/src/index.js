@@ -485,7 +485,7 @@ export default {
     const token=await signSession({sub:env.ADMIN_USERNAME,iat:now,exp:now+expiresIn,remembered:rememberMe,jti},env.SESSION_SECRET);
     return json({token,expires_in:expiresIn,remembered:rememberMe,user:{username:env.ADMIN_USERNAME}},200,{...cors,"Cache-Control":"no-store"});
   }
-  if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET&&env.MINA_DB),memoryConfigured:!!env.MINA_DB},200,cors);
+  if(url.pathname==="/api/health"&&request.method==="GET"){let databaseReady=false;if(env.MINA_DB){try{const probe=await env.MINA_DB.prepare("SELECT 1 AS ok").first();databaseReady=Number(probe?.ok)===1;}catch{databaseReady=false;}}return json({ok:databaseReady,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET&&databaseReady),memoryConfigured:databaseReady,databaseReady,fileStorageConfigured:!!env.MINA_FILES},databaseReady?200:503,cors);}
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
@@ -772,16 +772,14 @@ export default {
           uses:1,
           expireTime:new Date(Date.now()+30*60*1000).toISOString(),
           newSessionExpireTime:new Date(Date.now()+60*1000).toISOString(),
-          liveConnectConstraints:{
+          bidiGenerateContentSetup:{
             model:"models/"+liveModel,
-            config:{
             generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:"Aoede"}}}},
             inputAudioTranscription:{},
             outputAudioTranscription:{},
             sessionResumption:{},
             realtimeInputConfig:{automaticActivityDetection:{disabled:false}},
             systemInstruction:{parts:[{text:SYSTEM_PROMPT+" Sesli konuşmada kısa, anlaşılır ve doğal cevaplar ver. Kullanıcı sözünü keserse hemen dinlemeye geç."+buildDurableMemoryInstruction(liveDurableMemory)+liveConversationInstruction}]}
-            }
           }
         })
       });
@@ -893,6 +891,7 @@ export default {
   }
   if(body.image&&!imageDataIsValid(body.image)) return json({error:"Resim biçimi desteklenmiyor veya dosya çok büyük. JPG, PNG ya da WEBP ve en fazla yaklaşık 8 MB kullan."},400,cors);
   const provider=["gemini","openai","anthropic","huggingface"].includes(body.provider)?body.provider:"gemini";
+  if(body.document&&provider!=="gemini")return json({error:"PDF belge analizi şu anda yalnızca Gemini sağlayıcısında destekleniyor."},400,cors);
   if(body.video&&provider!=="gemini")return json({error:"Video analizi şu anda yalnızca Gemini sağlayıcısında etkin."},400,cors);
   const apiKey={gemini:env.GEMINI_API_KEY,openai:env.OPENAI_API_KEY,anthropic:env.ANTHROPIC_API_KEY,huggingface:env.HF_TOKEN}[provider];
   if(!apiKey) return json({error:provider+" sağlayıcısı sunucuda yapılandırılmamış. Cloudflare Worker Secrets bölümüne API anahtarını ekleyin."},503,cors);

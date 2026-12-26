@@ -1,11 +1,6 @@
 name: Deploy Mina AI Worker to Cloudflare
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "worker/**"
-      - ".github/workflows/deploy-worker.yml"
   workflow_dispatch:
 
 permissions:
@@ -13,10 +8,12 @@ permissions:
 
 concurrency:
   group: mina-cloudflare-worker
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -26,13 +23,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Validate Worker and run tests
+      - name: Validate Worker and run complete test suite
+        working-directory: worker
         run: |
-          node --check worker/src/index.js
-          node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)
-          npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.production.toml
-          npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.toml
-          npx --yes wrangler@4 deploy --dry-run --config wrangler.toml
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm test
+          npx wrangler deploy --dry-run --config wrangler.production.toml
+          npx wrangler deploy --dry-run --config wrangler.toml
+          npx wrangler deploy --dry-run --config ../wrangler.toml
+      - name: Apply pending production D1 migrations
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply mina-ai-db --remote --config wrangler.production.toml
       - name: Deploy Worker to Cloudflare
         uses: cloudflare/wrangler-action@v3
         with:
@@ -40,4 +45,4 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
           command: deploy --config wrangler.production.toml
-          wranglerVersion: "4"
+          wranglerVersion: "4.167.0"
