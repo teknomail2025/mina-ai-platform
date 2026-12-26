@@ -16,6 +16,19 @@ void main() {
       client.close();
     });
 
+    test('rejects API base URLs with credentials, query strings, or fragments', () {
+      for (final value in [
+        'https://user:secret@example.com',
+        'https://example.com?token=secret',
+        'https://example.com#session',
+      ]) {
+        expect(
+          () => MinaApiClient(tokenStore: _FakeTokenStore(), apiBase: value),
+          throwsArgumentError,
+        );
+      }
+    });
+
     test('rejects insecure non-local API endpoints', () {
       expect(
         () => MinaApiClient(
@@ -88,7 +101,7 @@ void main() {
         tokenStore: tokenStore,
         httpClient: _FakeHttpClient(
           (_) => http.Response(
-            jsonEncode({'error': 'Kullanıcı adı veya şifre hatalı.'}),
+            jsonEncode({'error': 'Mina API request failed.'}),
             401,
             headers: {'content-type': 'application/json'},
           ),
@@ -100,7 +113,7 @@ void main() {
         throwsA(
           isA<MinaApiException>()
               .having((error) => error.statusCode, 'statusCode', 401)
-              .having((error) => error.message, 'message', 'Kullanıcı adı veya şifre hatalı.'),
+              .having((error) => error.message, 'message', 'Mina API request failed.'),
         ),
       );
       expect(tokenStore.token, isNull);
