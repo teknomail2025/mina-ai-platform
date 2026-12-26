@@ -56,6 +56,11 @@ jobs:
           python3 -m http.server 8000 --bind 127.0.0.1 > /tmp/mina-browser-http.log 2>&1 &
           HTTP_PID=$!
           cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              cat /tmp/mina-browser-worker.log || true
+              cat /tmp/mina-browser-http.log || true
+            fi
             kill "$HTTP_PID" 2>/dev/null || true
             wait "$HTTP_PID" 2>/dev/null || true
             kill -- "-$WRANGLER_PID" 2>/dev/null || kill "$WRANGLER_PID" 2>/dev/null || true
