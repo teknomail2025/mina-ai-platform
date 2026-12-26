@@ -1,6 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { createCameraController, readImageFile } = require("../../media.js");
+
+test("file attachment chip stays hidden when no attachment is selected", () => {
+  const stylesheet = fs.readFileSync(path.resolve(__dirname, "../../styles.css"), "utf8");
+  assert.match(stylesheet, /\.file-chip\[hidden\]\s*\{\s*display:\s*none\s*!important\s*;?\s*\}/);
+});
 
 function createHarness({ dataUrl = "data:image/jpeg;base64,aGVsbG8=", mediaDevices } = {}) {
   const tracks = [];
