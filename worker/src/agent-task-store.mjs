@@ -265,11 +265,21 @@ export function createAgentTaskRepository(db) {
 
     async recoverExpired({ now = Date.now(), limit = 50 } = {}) {
       const boundedLimit = Math.min(100, Math.max(1, Number.isInteger(limit) ? limit : 50));
-      const audit = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT id, owner_id, 'lease_recovered', '{\"checkpointRequired\":true,\"freshApprovalRequired\":true}', ? FROM mina_agent_work_items WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit);
-      const update = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN checkpoint_json IS NULL THEN 'blocked' ELSE 'planned' END, lease_token = NULL, lease_until = NULL, requires_approval = 1, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ?, last_error = 'lease_expired_recovered' WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, now, boundedLimit);
       if (typeof db.batch !== "function") return { recovered: 0, reason: "atomic_batch_required" };
-      const results = await db.batch([audit, update]);
-      return { recovered: changes(results[1]) };
+      const recoveryId = crypto.randomUUID();
+      const details = JSON.stringify({ checkpointRequired: true, freshApprovalRequired: true, recoveryId });
+      const recoveryMarker = `lease_expired_recovered:${recoveryId}`;
+      const audit = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT id, owner_id, 'lease_recovered', ?, ? FROM mina_agent_work_items WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(details, now, now, boundedLimit);
+      const update = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN checkpoint_json IS NULL THEN 'blocked' ELSE 'planned' END, lease_token = NULL, lease_until = NULL, requires_approval = 1, approved_at = NULL, approved_by = NULL, version = version + 1, updated_at = ?, last_error = ? WHERE id IN (SELECT id FROM mina_agent_work_items WHERE status = 'in_progress' AND lease_until <= ? ORDER BY lease_until LIMIT ?)").bind(now, recoveryMarker, now, boundedLimit);
+      const guard = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN EXISTS (SELECT 1 FROM mina_agent_work_item_events event WHERE event.task_id = mina_agent_work_items.id AND event.owner_id = mina_agent_work_items.owner_id AND event.event = 'lease_recovered' AND event.details_json = ? AND event.created_at = ?) THEN status ELSE 'audit_missing' END WHERE last_error = ? AND requires_approval = 1 AND lease_token IS NULL AND lease_until IS NULL").bind(details, now, recoveryMarker);
+      const finalize = db.prepare("UPDATE mina_agent_work_items SET last_error = 'lease_expired_recovered' WHERE last_error = ?").bind(recoveryMarker);
+      try {
+        const results = await db.batch([audit, update, guard, finalize]);
+        if (changes(results[2]) !== changes(results[1])) return { recovered: 0, reason: "event_record_failed" };
+        return { recovered: changes(results[1]) };
+      } catch {
+        return { recovered: 0, reason: "event_record_failed" };
+      }
     },
 
     async recordFailure({ taskId, ownerId, leaseToken, failureCode, expectedVersion, now = Date.now() }) {
@@ -280,20 +290,29 @@ export function createAgentTaskRepository(db) {
       const status = decision.retry ? "planned" : "blocked";
       if (typeof db.batch !== "function") return { recorded: false, reason: "atomic_batch_required" };
       const update = db.prepare("UPDATE mina_agent_work_items SET status = ?, retry_count = retry_count + ?, next_attempt_at = ?, lease_token = NULL, lease_until = NULL, requires_approval = 1, approved_at = NULL, approved_by = NULL, last_error = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND lease_token = ? AND version = ? AND status = 'in_progress'").bind(status, decision.retry ? 1 : 0, decision.retry ? decision.nextAttemptAt : null, String(failureCode).slice(0, 80), now, taskId, ownerId, leaseToken, expectedVersion);
-      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status = ?)").bind(taskId, ownerId, decision.retry ? "retry_scheduled" : "blocked_after_failure", JSON.stringify({ failureCode, retry: decision.retry, nextAttemptAt: decision.nextAttemptAt ?? null }), now, taskId, ownerId, expectedVersion + 1, status);
-      const results = await db.batch([update, event]);
+      const eventName = decision.retry ? "retry_scheduled" : "blocked_after_failure";
+      const eventDetails = JSON.stringify({ failureCode, retry: decision.retry, nextAttemptAt: decision.nextAttemptAt ?? null });
+      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status = ?)").bind(taskId, ownerId, eventName, eventDetails, now, taskId, ownerId, expectedVersion + 1, status);
+      const guard = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN EXISTS (SELECT 1 FROM mina_agent_work_item_events WHERE task_id = ? AND owner_id = ? AND event = ? AND details_json = ? AND created_at = ?) THEN status ELSE 'audit_missing' END WHERE id = ? AND owner_id = ? AND version = ? AND status = ?").bind(taskId, ownerId, eventName, eventDetails, now, taskId, ownerId, expectedVersion + 1, status);
+      let results;
+      try { results = await db.batch([update, event, guard]); }
+      catch { return { recorded: false, reason: "event_record_failed" }; }
       if (changes(results[0]) !== 1) return { recorded: false, reason: "lease_or_version_conflict" };
-      if (changes(results[1]) !== 1) return { recorded: false, reason: "event_record_failed" };
+      if (changes(results[1]) !== 1 || changes(results[2]) !== 1) return { recorded: false, reason: "event_record_failed" };
       return { recorded: true, ...decision, status };
     },
 
     async complete({ taskId, ownerId, leaseToken, expectedVersion, now = Date.now() }) {
       if (typeof db.batch !== "function") return { completed: false, reason: "atomic_batch_required" };
       const update = db.prepare("UPDATE mina_agent_work_items SET status = 'completed', lease_token = NULL, lease_until = NULL, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND lease_token = ? AND version = ? AND status = 'in_progress'").bind(now, taskId, ownerId, leaseToken, expectedVersion);
-      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'completed', '{}', ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status = 'completed')").bind(taskId, ownerId, now, taskId, ownerId, expectedVersion + 1);
-      const results = await db.batch([update, event]);
+      const details = "{}";
+      const event = db.prepare("INSERT INTO mina_agent_work_item_events (task_id, owner_id, event, details_json, created_at) SELECT ?, ?, 'completed', ?, ? WHERE EXISTS (SELECT 1 FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND version = ? AND status = 'completed')").bind(taskId, ownerId, details, now, taskId, ownerId, expectedVersion + 1);
+      const guard = db.prepare("UPDATE mina_agent_work_items SET status = CASE WHEN EXISTS (SELECT 1 FROM mina_agent_work_item_events WHERE task_id = ? AND owner_id = ? AND event = 'completed' AND details_json = ? AND created_at = ?) THEN status ELSE 'audit_missing' END WHERE id = ? AND owner_id = ? AND version = ? AND status = 'completed'").bind(taskId, ownerId, details, now, taskId, ownerId, expectedVersion + 1);
+      let results;
+      try { results = await db.batch([update, event, guard]); }
+      catch { return { completed: false, reason: "event_record_failed" }; }
       if (changes(results[0]) !== 1) return { completed: false, reason: "lease_or_version_conflict" };
-      if (changes(results[1]) !== 1) return { completed: false, reason: "event_record_failed" };
+      if (changes(results[1]) !== 1 || changes(results[2]) !== 1) return { completed: false, reason: "event_record_failed" };
       return { completed: true };
     }
   };
