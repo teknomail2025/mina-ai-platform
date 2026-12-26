@@ -550,10 +550,12 @@ test("self-healing diagnosis uses an atomic expiring lease to prevent concurrent
 
 
 test("self-healing runner is enabled only for the exact dedicated sandbox repository", () => {
-  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true" }), true);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_READY: "true" }), true);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_READY: "false" }), false);
   assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform", SELF_HEALING_RUNNER_ENABLED: "true" }), false);
-  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "false" }), false);
-  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "other/repository", SELF_HEALING_RUNNER_ENABLED: "true" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "false", SELF_HEALING_SANDBOX_READY: "true" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "other/repository", SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_READY: "true" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true" }), false);
 });
 
 test("patch generation verifies the sandbox workflow and atomically claims before paid provider generation", async () => {
