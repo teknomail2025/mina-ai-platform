@@ -96,3 +96,7 @@ Worker, kimlik doğrulama yapılandırılmadığında yönetici girişini redded
 - GitHub OAuth/depo yazma işlemleri henüz etkin değildir.
 - Otomatik testler sağlayıcıya gerçek Gemini isteği, gerçek mikrofon izni veya canlı WebSocket ses oturumu testi yapmaz.
 - Ücretsiz model kullanımı sağlayıcının güncel kota ve şartlarına bağlıdır; sınırsız ücretsiz kullanım garantisi yoktur.
+
+## VPS güvenli ilk kurulum standardı
+
+VPS kurulumu öncesi işletim sistemi, SSH, güvenlik duvarı, Docker, sır yönetimi, yedekleme, izleme ve kabul testleri için [güvenli VPS ilk kurulum standardını](docs/VPS_SECURE_BOOTSTRAP.md) izleyin. Bu belge sunucuya kurulum yapıldığı anlamına gelmez; gerçek kurulum ve testler yetkili VPS erişimi gerektirir.
