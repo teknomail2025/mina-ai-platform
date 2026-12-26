@@ -21,14 +21,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Validate JavaScript syntax
         run: |
           node --check auth.js
+          node --check media.js
           node --check i18n.js
           node --check app.js
           node --check voice.js
@@ -86,7 +87,7 @@ jobs:
           assert.equal(profile.status, 200);
           const profileData = await profile.json();
           assert.equal(profileData.user.username, "Argion");
-          const memorySave = await fetch(base + "/api/memory", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + loginData.token }, body: JSON.stringify({ memory: "CI MinaData persistence check" }) });
+          const memorySave = await fetch(base + "/api/memory", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + loginData.token }, body: JSON.stringify({ memory: "CI MinaData persistence check", expectedUpdatedAt: null }) });
           assert.equal(memorySave.status, 200, "authenticated D1 memory write must work");
           const memoryLoad = await fetch(base + "/api/memory", { headers: { Authorization: "Bearer " + loginData.token } });
           assert.equal(memoryLoad.status, 200, "authenticated D1 memory read must work");
@@ -115,7 +116,10 @@ jobs:
             --var ADMIN_USERNAME:Argion \
             --var ADMIN_PASSWORD:ci-test-password-at-least-12 \
             --var SESSION_SECRET:ci-session-secret-at-least-32-characters-long \
-            --var GEMINI_API_KEY:ci-fake-gemini-key > /tmp/mina-browser-worker.log 2>&1 &
+            --var GEMINI_API_KEY:ci-fake-gemini-key \
+            --var DEPLOYMENT_ENV:development \
+            --var ALLOWED_ORIGINS:https://teknomail2025.github.io,http://localhost:8000,http://127.0.0.1:8000 \
+            --var ALLOW_LOCAL_ORIGINS:true > /tmp/mina-browser-worker.log 2>&1 &
           WRANGLER_PID=$!
           cd ..
           python3 -m http.server 8000 --bind 127.0.0.1 > /tmp/mina-browser-http.log 2>&1 &
@@ -163,11 +167,11 @@ jobs:
           test -s worker/migrations/0001_auth_and_user_data.sql
           test -s worker/migrations/0002_mina_admin_memory.sql
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
       - name: Upload site artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: .
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

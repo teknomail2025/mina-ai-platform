@@ -11,6 +11,8 @@ const productionConfig = fs.readFileSync(path.join(root, "worker/wrangler.produc
 const previewMigrationConfig = fs.readFileSync(path.join(root, "worker/wrangler.preview-migrations.toml"), "utf8");
 const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy-worker.yml"), "utf8");
 const pagesWorkflow = fs.readFileSync(path.join(root, ".github/workflows/pages.yml"), "utf8");
+const backupWorkflow = fs.readFileSync(path.join(root, ".github/workflows/backup-production.yml"), "utf8");
+const restoreDrillWorkflow = fs.readFileSync(path.join(root, ".github/workflows/restore-backup-drill.yml"), "utf8");
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 
@@ -77,8 +79,34 @@ test("README documents manual-only deployment and opt-in background task safety"
   assert.match(deployWorkflow, /workflow_dispatch:/);
 });
 
+test("GitHub Pages deployment actions are pinned to immutable commit SHAs", () => {
+  const actionRefs = [...pagesWorkflow.matchAll(/^\s+uses:\s+([^\s#]+)(?:\s+#.*)?$/gm)].map(match => match[1]);
+  assert.equal(actionRefs.length, 5);
+  for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "Pages deployment action must be SHA-pinned: " + ref);
+});
+
+test("GitHub Pages memory smoke test uses the required compare-and-swap version", () => {
+  assert.match(pagesWorkflow, /expectedUpdatedAt:\s*null/);
+});
+
+test("Pages browser smoke test allows localhost only in its local development Worker", () => {
+  const browserTest = pagesWorkflow.split("      - name: Browser UI language runtime test")[1]?.split("      - name: Verify required frontend files")[0] || "";
+  assert.match(browserTest, /--var DEPLOYMENT_ENV:development/);
+  assert.match(browserTest, /--var ALLOW_LOCAL_ORIGINS:true/);
+  assert.match(browserTest, /--var ALLOWED_ORIGINS:[^\n]*127\.0\.0\.1:8000/);
+  assert.match(productionConfig, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
+});
+
 test("GitHub Pages production deployment is manual-only", () => {
-  const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
+  const trigger = pagesWorkflow.split(/\r?\n\r?\npermissions:/)[0].split(/on:\r?\n/)[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);
   assert.doesNotMatch(trigger, /^\s+push:/m);
+});
+
+test("production backup and restore workflows run only from trusted main", () => {
+  for (const workflow of [backupWorkflow, restoreDrillWorkflow]) {
+    assert.match(workflow, /if: github\.repository == 'teknomail2025\/mina-ai-platform' && github\.ref == 'refs\/heads\/main'/);
+    assert.match(workflow, /ref: main/);
+    assert.match(workflow, /persist-credentials: false/);
+  }
 });

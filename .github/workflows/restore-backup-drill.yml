@@ -17,11 +17,15 @@ concurrency:
 
 jobs:
   restore-drill:
+    if: github.repository == 'teknomail2025/mina-ai-platform' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
       - name: Install restore tools
         run: |
           sudo apt-get update
