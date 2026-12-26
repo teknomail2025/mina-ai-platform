@@ -1,3 +1,10 @@
+const SANDBOX_RUNNER_REPOSITORY = "teknomail2025/mina-ai-platform-sandbox";
+
+export function isSandboxRunnerConfigured(env) {
+  return env?.SELF_HEALING_SANDBOX_REPOSITORY === SANDBOX_RUNNER_REPOSITORY
+    && env?.SELF_HEALING_RUNNER_ENABLED === "true";
+}
+
 const ALLOWED_SOURCE_PATHS = Object.freeze([
   "worker/src/index.js",
   "app.js",
@@ -273,9 +280,10 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         enabled: true,
         incidentCapture: true,
         aiDiagnosis: !!env.GEMINI_API_KEY,
-        patchGeneration: !!(env.GEMINI_API_KEY && env.GITHUB_ACTIONS_TOKEN && env.SELF_HEALING_APPROVAL_SECRET && env.SELF_HEALING_RUNNER_ENABLED === "true"),
-        isolatedTestRunner: !!(env.GITHUB_ACTIONS_TOKEN && env.SELF_HEALING_RUNNER_ENABLED === "true"),
-        runnerWorkflowEnabled: env.SELF_HEALING_RUNNER_ENABLED === "true",
+        patchGeneration: !!(env.GEMINI_API_KEY && env.GITHUB_ACTIONS_TOKEN && env.SELF_HEALING_APPROVAL_SECRET && isSandboxRunnerConfigured(env)),
+        isolatedTestRunner: !!(env.GITHUB_ACTIONS_TOKEN && env.SELF_HEALING_APPROVAL_SECRET && isSandboxRunnerConfigured(env)),
+        runnerWorkflowEnabled: isSandboxRunnerConfigured(env),
+        sandboxConfigured: isSandboxRunnerConfigured(env),
         patchExecution: false,
         automaticCodeChanges: false,
         approvalRequired: true,
@@ -314,7 +322,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (parent.patch_status !== "runner_dispatched") return json({ error: "Yalnızca gönderilmiş runner çalışmaları teşhis kaydına dönüştürülebilir." }, 409, cors);
       let runsResponse;
       try {
-        runsResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/runs?per_page=100", {
+        runsResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml/runs?per_page=100", {
           headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
           signal: AbortSignal.timeout(10000)
         });
@@ -329,7 +337,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (run.status !== "completed" || run.conclusion !== "failure") return json({ error: "Yalnızca tamamlanmış ve başarısız runner çalışmaları yeni teşhis kaydı oluşturabilir." }, 409, cors);
       let jobsResponse;
       try {
-        jobsResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/runs/" + encodeURIComponent(String(run.id)) + "/jobs?per_page=100", {
+        jobsResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/runs/" + encodeURIComponent(String(run.id)) + "/jobs?per_page=100", {
           headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
           signal: AbortSignal.timeout(7000)
         });
@@ -426,15 +434,16 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
     if (patchMatch && request.method === "POST") {
       if (!env.GEMINI_API_KEY) return json({ error: "Düzeltme üretimi için GEMINI_API_KEY gerekli." }, 503, cors);
       if (!env.GITHUB_ACTIONS_TOKEN) return json({ error: "İzole test başlatmak için Cloudflare Worker Secret olarak GITHUB_ACTIONS_TOKEN eklenmeli." }, 503, cors);
-      if (env.SELF_HEALING_RUNNER_ENABLED !== "true") return json({ error: "GitHub Actions onarım iş akışı varsayılan dala alınıp SELF_HEALING_RUNNER_ENABLED=true ayarlanana kadar düzeltme üretimi kapalı." }, 503, cors);
+      if (!isSandboxRunnerConfigured(env)) return json({ error: "Ayrılmış sandbox deposu ve etkin runner yapılandırılmadan düzeltme üretimi kapalı." }, 503, cors);
       if (typeof env.SELF_HEALING_APPROVAL_SECRET !== "string" || env.SELF_HEALING_APPROVAL_SECRET.length < 32) return json({ error: "İmzalı onay doğrulaması için SELF_HEALING_APPROVAL_SECRET yapılandırılmalı." }, 503, cors);
       const proposalId = patchMatch[1];
       const proposal = await env.MINA_DB.prepare("SELECT id, incident_id, summary, root_cause, risk_level, files_json, test_plan, status FROM mina_self_healing_proposals WHERE id = ?").bind(proposalId).first();
       if (!proposal) return json({ error: "Teşhis önerisi bulunamadı." }, 404, cors);
       if (proposal.status !== "approved_for_manual_test") return json({ error: "Önce teşhis önerisini manuel test için onaylamalısın." }, 409, cors);
       if (proposal.risk_level === "critical") return json({ error: "Kritik riskli öneriler için otomatik patch üretimi engellendi." }, 403, cors);
-      const existingPatch = await env.MINA_DB.prepare("SELECT id, status FROM mina_self_healing_patches WHERE proposal_id = ?").bind(proposalId).first();
-      if (existingPatch && existingPatch.status !== "dispatch_failed") return json({ error: "Bu öneri için patch süreci zaten başlatılmış." }, 409, cors);
+      const existingPatch = await env.MINA_DB.prepare("SELECT id, status, created_at FROM mina_self_healing_patches WHERE proposal_id = ?").bind(proposalId).first();
+      const staleGeneration = existingPatch?.status === "generating" && Date.now() - Number(existingPatch.created_at) > 5 * 60 * 1000;
+      if (existingPatch && existingPatch.status !== "dispatch_failed" && !staleGeneration) return json({ error: "Bu öneri için patch süreci zaten başlatılmış." }, 409, cors);
       const suggestedFiles = [...new Set(JSON.parse(proposal.files_json || "[]").filter(isAllowedDiagnosticPath))].slice(0, 5);
       if (!suggestedFiles.length) return json({ error: "Teşhis önerisinde güvenli kaynak dosyası bulunamadı." }, 400, cors);
       const incident = await env.MINA_DB.prepare("SELECT source, route, message, stack FROM mina_self_healing_incidents WHERE id = ?").bind(proposal.incident_id).first();
@@ -443,8 +452,8 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (!evidenceSupportedFiles.length) return json({ error: "Onarım dosyaları için doğrulanabilir Worker stack konum kanıtı yok. Yeni patch üretilmedi." }, 400, cors);
       let baseShaResponse;
       try {
-        baseShaResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/commits/main", {
-          headers: { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+        baseShaResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/commits/main", {
+          headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
           signal: AbortSignal.timeout(10000)
         });
       } catch { return json({ error: "GitHub kaynak sürümü doğrulanamadı." }, 502, cors); }
@@ -452,12 +461,27 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const baseCommit = await baseShaResponse.json();
       const baseSha = baseCommit?.sha;
       if (typeof baseSha !== "string" || !/^[0-9a-f]{40}$/i.test(baseSha)) return json({ error: "GitHub kaynak sürümü geçerli bir commit değil." }, 502, cors);
+      let workflowResponse;
+      try {
+        workflowResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml", {
+          headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+          signal: AbortSignal.timeout(10000)
+        });
+      } catch { return json({ error: "Sandbox runner iş akışı doğrulanamadı; ücretli patch üretimi başlatılmadı." }, 503, cors); }
+      if (!workflowResponse.ok) return json({ error: "Sandbox deposunda mina-self-healing-runner.yml bulunamadı; ücretli patch üretimi başlatılmadı.", providerStatus: workflowResponse.status }, 503, cors);
+      const workflowMetadata = await workflowResponse.json();
+      if (workflowMetadata?.state !== "active") return json({ error: "Sandbox runner iş akışı etkin değil; ücretli patch üretimi başlatılmadı." }, 503, cors);
       const sourceFiles = [];
       let sourceSize = 0;
       for (const filePath of evidenceSupportedFiles) {
-        const sourceUrl = "https://raw.githubusercontent.com/teknomail2025/mina-ai-platform/" + baseSha + "/" + filePath.split("/").map(encodeURIComponent).join("/");
+        const sourceUrl = "https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/contents/" + filePath.split("/").map(encodeURIComponent).join("/") + "?ref=" + encodeURIComponent(baseSha);
         let sourceResponse;
-        try { sourceResponse = await fetch(sourceUrl, { signal: AbortSignal.timeout(15000) }); }
+        try {
+          sourceResponse = await fetch(sourceUrl, {
+            headers: { "Accept": "application/vnd.github.raw+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+            signal: AbortSignal.timeout(15000)
+          });
+        }
         catch { return json({ error: "Kaynak dosyalar GitHub üzerinden alınamadı." }, 502, cors); }
         if (!sourceResponse.ok) return json({ error: "İzin verilen kaynak dosya bulunamadı: " + filePath }, 502, cors);
         const rawContent = await sourceResponse.text();
@@ -478,54 +502,69 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
         "Approved diagnosis: " + JSON.stringify({ summary: proposal.summary, root_cause: proposal.root_cause, risk_level: proposal.risk_level, test_plan: proposal.test_plan }),
         "Source files: " + JSON.stringify(sourceFiles)
       ].join("\n");
-      let providerResponse;
-      try {
-        providerResponse = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(env.GEMINI_MODEL || "gemini-3.8-flash") + ":generateContent", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.1, maxOutputTokens: 8000 } }),
-          signal: AbortSignal.timeout(45000)
-        });
-      } catch { return json({ error: "AI düzeltme üretim servisine ulaşılamadı." }, 502, cors); }
-      if (!providerResponse.ok) return json({ error: "AI düzeltme üretim servisi isteği reddetti.", providerStatus: providerResponse.status }, 502, cors);
-      let providerData;
-      try { providerData = await providerResponse.json(); } catch { return json({ error: "AI düzeltmesi geçerli JSON döndürmedi." }, 502, cors); }
-      const raw = providerData.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
-      const generated = parsePatchOutput(raw, evidenceSupportedFiles);
-      if (!generated) return json({ error: "AI güvenli ve doğrulanabilir bir unified diff üretemedi. Kod değiştirilmedi." }, 422, cors);
-      const approvalIssuedAt = String(Date.now());
-      const approvalSignature = await createRunnerApprovalSignature({ proposalId, baseSha, patch: generated.patch, issuedAt: approvalIssuedAt, secret: env.SELF_HEALING_APPROVAL_SECRET });
-      const claim = await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'").bind(proposalId).run();
-      if (Number(claim.meta?.changes ?? claim.changes ?? 0) !== 1) {
-        return json({ error: "Bu önerinin patch süreci başka bir istek tarafından başlatıldı. Güncel durumu yeniden yükle." }, 409, cors);
-      }
       const patchId = existingPatch?.id || crypto.randomUUID();
-      const now = Date.now();
+      const claimTime = Date.now();
+      const claimStaleBefore = claimTime - 5 * 60 * 1000;
+      const patchClaim = await env.MINA_DB.prepare("INSERT INTO mina_self_healing_patches (id, proposal_id, patch_text, explanation, files_json, status, created_at) VALUES (?, ?, '', '', '[]', 'generating', ?) ON CONFLICT(proposal_id) DO UPDATE SET id = excluded.id, patch_text = '', explanation = '', files_json = '[]', status = 'generating', created_at = excluded.created_at WHERE mina_self_healing_patches.status = 'dispatch_failed' OR (mina_self_healing_patches.status = 'generating' AND mina_self_healing_patches.created_at < ?)")
+        .bind(patchId, proposalId, claimTime, claimStaleBefore).run();
+      if (Number(patchClaim.meta?.changes ?? patchClaim.changes ?? 0) !== 1) return json({ error: "Bu öneri için başka bir onarım isteği zaten işleniyor veya başlatıldı." }, 409, cors);
+      let patchClaimFinalized = false;
       try {
-        await env.MINA_DB.prepare("INSERT INTO mina_self_healing_patches (id, proposal_id, patch_text, explanation, files_json, status, created_at) VALUES (?, ?, ?, ?, ?, 'generated', ?) ON CONFLICT(proposal_id) DO UPDATE SET patch_text = excluded.patch_text, explanation = excluded.explanation, files_json = excluded.files_json, status = 'generated', created_at = excluded.created_at").bind(patchId, proposalId, generated.patch, generated.explanation, JSON.stringify(generated.files), now).run();
-      } catch (error) {
-        await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run();
-        throw error;
+        let providerResponse;
+        try {
+          providerResponse = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(env.GEMINI_MODEL || "gemini-3.8-flash") + ":generateContent", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+            body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.1, maxOutputTokens: 8000 } }),
+            signal: AbortSignal.timeout(45000)
+          });
+        } catch { return json({ error: "AI düzeltme üretim servisine ulaşılamadı." }, 502, cors); }
+        if (!providerResponse.ok) return json({ error: "AI düzeltme üretim servisi isteği reddetti.", providerStatus: providerResponse.status }, 502, cors);
+        let providerData;
+        try { providerData = await providerResponse.json(); } catch { return json({ error: "AI düzeltmesi geçerli JSON döndürmedi." }, 502, cors); }
+        const raw = providerData.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
+        const generated = parsePatchOutput(raw, evidenceSupportedFiles);
+        if (!generated) return json({ error: "AI güvenli ve doğrulanabilir bir unified diff üretemedi. Kod değiştirilmedi." }, 422, cors);
+        const approvalIssuedAt = String(Date.now());
+        const approvalSignature = await createRunnerApprovalSignature({ proposalId, baseSha, patch: generated.patch, issuedAt: approvalIssuedAt, secret: env.SELF_HEALING_APPROVAL_SECRET });
+        const proposalClaim = await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'").bind(proposalId).run();
+        if (Number(proposalClaim.meta?.changes ?? proposalClaim.changes ?? 0) !== 1) return json({ error: "Önerinin onay durumu değişti; runner çağrısı yapılmadı." }, 409, cors);
+        const patchSave = await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET patch_text = ?, explanation = ?, files_json = ?, status = 'generated', created_at = ? WHERE id = ? AND proposal_id = ? AND status = 'generating'")
+          .bind(generated.patch, generated.explanation, JSON.stringify(generated.files), Date.now(), patchId, proposalId).run();
+        if (Number(patchSave.meta?.changes ?? patchSave.changes ?? 0) !== 1) return json({ error: "Patch kilidi kayboldu; runner çağrısı yapılmadı." }, 409, cors);
+        let dispatchResponse;
+        try {
+          dispatchResponse = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml/dispatches", {
+            method: "POST",
+            headers: { "Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
+            body: JSON.stringify({ ref: "main", inputs: { proposal_id: proposalId, base_sha: baseSha, patch: generated.patch, approval_issued_at: approvalIssuedAt, approval_signature: approvalSignature } }),
+            signal: AbortSignal.timeout(15000)
+          });
+        } catch {
+          patchClaimFinalized = true;
+          await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_uncertain' WHERE id = ? AND status = 'generated'").bind(patchId).run();
+          return json({ error: "Sandbox runner isteğinin sonucu doğrulanamadı. Yinelenen çalışma riskini önlemek için yeniden deneme kilitlendi; yönetici incelemesi gerekiyor.", patchGenerated: true, runnerDispatched: "unknown", dispatchStatus: "unknown" }, 202, { ...cors, "Cache-Control": "no-store" });
+        }
+        if (!dispatchResponse.ok) {
+          if (dispatchResponse.status >= 500) {
+            patchClaimFinalized = true;
+            await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_uncertain' WHERE id = ? AND status = 'generated'").bind(patchId).run();
+            return json({ error: "Sandbox runner yanıtı belirsiz; yinelenen çalışma riskine karşı yeniden deneme kilitlendi.", patchGenerated: true, runnerDispatched: "unknown", dispatchStatus: "unknown" }, 202, { ...cors, "Cache-Control": "no-store" });
+          }
+          patchClaimFinalized = true;
+          await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_failed' WHERE id = ? AND status = 'generated'").bind(patchId).run();
+          await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run();
+          return json({ error: "Patch üretildi ancak sandbox runner isteği reddetti. Yetkileri kontrol edip yeniden deneyebilirsin.", patchGenerated: true, runnerDispatched: false, dispatchStatus: "rejected" }, 502, cors);
+        }
+        patchClaimFinalized = true;
+        await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'runner_dispatched' WHERE id = ? AND status = 'generated'").bind(patchId).run();
+        return json({ patchGenerated: true, runnerDispatched: true, patchId, files: generated.files, explanation: generated.explanation, applied: false, deployed: false, message: "Düzeltme sandbox içinde izole teste gönderildi. Ana depo ve canlı sistem değiştirilmedi." }, 202, { ...cors, "Cache-Control": "no-store" });
+      } finally {
+        if (!patchClaimFinalized) {
+          await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_failed' WHERE id = ? AND status IN ('generating', 'generated')").bind(patchId).run().catch(() => {});
+          await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run().catch(() => {});
+        }
       }
-      let dispatchResponse;
-      try {
-        dispatchResponse = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/dispatches", {
-          method: "POST",
-          headers: { "Accept": "application/vnd.github+json", "Content-Type": "application/json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
-          body: JSON.stringify({ ref: "main", inputs: { proposal_id: proposalId, base_sha: baseSha, patch: generated.patch, approval_issued_at: approvalIssuedAt, approval_signature: approvalSignature } }),
-          signal: AbortSignal.timeout(15000)
-        });
-      } catch {
-        await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_unknown' WHERE id = ?").bind(patchId).run();
-        return json({ error: "GitHub test isteğinin sonucu doğrulanamadı. Yinelenen işlem riskini önlemek için otomatik yeniden deneme durduruldu; yönetici incelemesi gerekiyor.", patchGenerated: true, runnerDispatched: false, dispatchStatus: "unknown" }, 202, { ...cors, "Cache-Control": "no-store" });
-      }
-      if (!dispatchResponse.ok) {
-        await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_failed' WHERE id = ?").bind(patchId).run();
-        await env.MINA_DB.prepare("UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = ? AND status = 'patch_queued'").bind(proposalId).run();
-        return json({ error: "Patch güvenli biçimde üretildi ancak GitHub test süreci isteği reddetti. Yetkileri kontrol edip yeniden deneyebilirsin.", patchGenerated: true, runnerDispatched: false, dispatchStatus: "rejected" }, 502, cors);
-      }
-      await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'runner_dispatched' WHERE id = ?").bind(patchId).run();
-      return json({ patchGenerated: true, runnerDispatched: true, patchId, files: generated.files, explanation: generated.explanation, applied: false, deployed: false, message: "Düzeltme izole test sürecine gönderildi. Kod canlı sisteme uygulanmadı." }, 202, { ...cors, "Cache-Control": "no-store" });
     }
 
     if (path === "/api/admin/self-healing/proposals" && request.method === "GET") {
@@ -534,7 +573,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       const runnerRuns = new Map();
       if (env.GITHUB_ACTIONS_TOKEN && rows.some(row => row.patch_id)) {
         try {
-          const response = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/workflows/mina-self-healing-runner.yml/runs?per_page=100", {
+          const response = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/workflows/mina-self-healing-runner.yml/runs?per_page=100", {
             headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
             signal: AbortSignal.timeout(10000)
           });
@@ -557,7 +596,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
       if (env.GITHUB_ACTIONS_TOKEN && trackedRuns.length) {
         await Promise.all(trackedRuns.map(async run => {
           try {
-            const response = await fetch("https://api.github.com/repos/teknomail2025/mina-ai-platform/actions/runs/" + encodeURIComponent(String(run.id)) + "/jobs?per_page=100", {
+            const response = await fetch("https://api.github.com/repos/" + SANDBOX_RUNNER_REPOSITORY + "/actions/runs/" + encodeURIComponent(String(run.id)) + "/jobs?per_page=100", {
               headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + env.GITHUB_ACTIONS_TOKEN, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Mina-Self-Healing" },
               signal: AbortSignal.timeout(7000)
             });
