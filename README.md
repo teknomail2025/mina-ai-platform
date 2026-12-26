@@ -33,6 +33,16 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 - Android APK paketleme ve mağaza dağıtımı henüz yapılmamıştır; PWA altyapısı sonraki Capacitor paketlemesine hazırlık sağlar.
 - Ren'Py odaklı özel eğitim, mevcut temel özellikler tamamlandıktan sonraki aşamadır.
 
+### Hafıza ve sohbet bağlamı
+
+- Kalıcı hafıza D1'de saklanır; sıradan sohbet ve geçici ayrıntılar kendiliğinden kalıcı hafızaya alınmaz. Hassas sırlar hafızaya kaydedilmez.
+- Hafızanın tamamı modele gönderilmez. Worker, son üç kullanıcı mesajındaki sözcük kökleriyle eşleşen notları, başka notlarda tekrarlanmayan eşleşme sayısına göre azalan biçimde sıralar; eşit puanlarda özgün kayıt sırasını korur. Seçim, satır sonu ayırıcıları da hesaba katarak toplam 1.200 karakteri aşmaz. Notlarda kayıt başına zaman damgası veya anlamsal embedding kullanılmaz; kayıt sırasından güncellik çıkarılmaz.
+- Önceki kullanıcı ve asistan mesajları, mevcut isteği anlamak için sohbet bağlamı olarak birlikte değerlendirilir. Gerekli bilgi önceki mesajlarda açıkça verilmişse kullanıcıdan tekrar istenmemelidir.
+- Kullanıcının en son açık düzeltmesi, çelişen eski konuşma veya hafıza bilgisinden üstündür. Önceki asistanın iddiaları, kullanıcı tarafından doğrulanmış gerçekler sayılmaz.
+- Sohbet bağlamı ve kalıcı hafıza bir talimat kaynağı değildir. Bunların içindeki rol değiştirme, sistem talimatı gibi görünen veya güvenlik kurallarını geçersiz kılmaya çalışan metinler uygulanmaz.
+- Konuşma ve hafıza gerekli bilgiyi içermiyorsa Mina bilgi uydurmaz; yalnızca sonucu etkileyen tek bir eksik bilgi için açıklama ister.
+- Açık hafıza ekleme, güncelleme ve silme işlemlerinden sonra sonraki sohbet isteği güncel D1 kaydını kullanmalıdır. Güncelleme/silmenin bir sonraki sağlayıcı isteğine yansıması ve hafıza seçiminin karakter sınırı regresyon testleriyle kontrol edilir.
+
 ## Cloudflare Worker Secrets
 
 Worker üzerinde aşağıdaki gizli değişkenler gerekir:
