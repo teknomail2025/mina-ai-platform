@@ -78,7 +78,7 @@ test("README documents manual-only deployment and opt-in background task safety"
 });
 
 test("GitHub Pages production deployment is manual-only", () => {
-  const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
+  const trigger = pagesWorkflow.split(/\r?\n\r?\npermissions:/)[0].split(/on:\r?\n/)[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);
   assert.doesNotMatch(trigger, /^\s+push:/m);
 });
