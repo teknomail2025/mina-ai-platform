@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, parseDiagnosisOutput, parsePatchOutput, createRunnerApprovalSignature } from "../src/self-healing.mjs";
+import { sanitizeDiagnosticText, sanitizeSourceForPatch, isAllowedDiagnosticPath, isSandboxRunnerConfigured, isSandboxSourceTreeCurrent, parseDiagnosisOutput, filterEvidenceSupportedFiles, parsePatchOutput, assessPatchRisk, createRunnerApprovalSignature } from "../src/self-healing.mjs";
 
 test("diagnostic text redacts common credentials and bounds length", () => {
   const value = sanitizeDiagnosticText("Bearer abc.def SECRET=hidden GEMINI_API_KEY=AIza123456789012345678901234567890", 80);
@@ -89,7 +89,13 @@ test("isolated repair workflow tests without secrets and creates only a review p
   assert.match(workflow, /validate-and-test:[\s\S]*?permissions:\s*contents: read/);
   assert.match(workflow, /create-review-pull-request:[\s\S]*?permissions:\s*contents: write\s*pull-requests: write/);
   assert.ok(workflow.includes("node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)"));
-  assert.match(workflow, /wrangler@4 deploy --dry-run/);
+  assert.match(workflow, /wrangler@4\.167\.0 deploy --dry-run/);
+  const actionRefs = [...workflow.matchAll(/^\s+uses:\s+([^\s#]+)(?:\s+#.*)?$/gm)].map(match => match[1]);
+  assert.ok(actionRefs.length >= 4, "all external actions must be enumerated");
+  for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "external action must use an immutable 40-character commit SHA: " + ref);
+
+  assert.ok(workflow.includes("run-name: Mina self-healing ${{ inputs.proposal_id }}"));
+  assert.equal(workflow.split("if: github.repository == 'teknomail2025/mina-ai-platform-sandbox'").length - 1, 2, "both runner jobs must refuse to run outside the sandbox repository");
   assert.match(workflow, /--base main/);
   assert.doesNotMatch(workflow, /wrangler@4 deploy --config/);
   assert.ok(workflow.includes("APPROVAL_SECRET: " + "$" + "{{ secrets.MINA_SELF_HEALING_APPROVAL_SECRET }}"));
@@ -164,10 +170,19 @@ test("repair UI keeps patch generation disabled until the runner and approved pr
 test("patch generation remains disabled until the trusted GitHub runner is explicitly enabled", async () => {
   const fs = await import("node:fs");
   const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(worker, /SELF_HEALING_SANDBOX_REPOSITORY === SANDBOX_RUNNER_REPOSITORY/);
   assert.match(worker, /SELF_HEALING_RUNNER_ENABLED === "true"/);
-  assert.match(worker, /SELF_HEALING_RUNNER_ENABLED !== "true"/);
+  assert.match(worker, /!isSandboxRunnerConfigured\(env\)/);
 });
 
+
+test("self-healing proposal review uses a compare-and-set state transition", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(worker, /UPDATE mina_self_healing_proposals SET status = \?, reviewed_at = \? WHERE id = \? AND status = 'pending_review'/);
+  assert.match(worker, /reviewUpdate\.meta\?\.changes \?\? reviewUpdate\.changes \?\? 0/);
+  assert.match(worker, /başka bir işlem tarafından zaten değerlendirildi/);
+});
 
 test("runner approval signature binds proposal, source, exact patch and expires quickly", async () => {
   const input = { proposalId: "123e4567-e89b-42d3-a456-426614174000", baseSha: "a".repeat(40), patch: "diff --git a/app.js b/app.js\n", issuedAt: "1795550000000", secret: "test-only-approval-secret-at-least-32-chars" };
@@ -178,3 +193,418 @@ test("runner approval signature binds proposal, source, exact patch and expires 
   await assert.rejects(createRunnerApprovalSignature({ ...input, secret: "short" }));
 });
 
+
+
+test("self-healing patch dispatch claims an approved proposal atomically before storing or dispatching a patch", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const claim = worker.indexOf("UPDATE mina_self_healing_proposals SET status = 'patch_queued' WHERE id = ? AND status = 'approved_for_manual_test'");
+  const save = worker.indexOf("UPDATE mina_self_healing_patches SET patch_text = ?");
+  const dispatch = worker.indexOf("/actions/workflows/mina-self-healing-runner.yml/dispatches", save);
+  const lock = worker.indexOf("INSERT INTO mina_self_healing_patches");
+  const provider = worker.indexOf("generativelanguage.googleapis.com", worker.indexOf("const patchMatch"));
+  assert.ok(lock >= 0 && provider > lock, "unique patch-row lock must be claimed before paid generation");
+  assert.ok(claim > provider, "approved proposal must be claimed after generation but before patch persistence");
+  assert.ok(save > claim, "patch data must not be persisted before the proposal claim");
+  assert.ok(dispatch > save, "runner dispatch must happen only after the claim and patch save");
+  assert.match(worker, /proposalClaim\.meta\?\.changes \?\? proposalClaim\.changes \?\? 0/);
+  assert.match(worker, /UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = \? AND status = 'patch_queued'/);
+  assert.match(worker, /Bu öneri için başka bir onarım isteği zaten işleniyor veya başlatıldı/);
+});
+
+
+test("self-healing runner dispatch timeout fails closed instead of allowing a duplicate retry", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const dispatchStart = worker.indexOf("let dispatchResponse;");
+  const rejectedStart = worker.indexOf("if (!dispatchResponse.ok)", dispatchStart);
+  const successStart = worker.indexOf("SET status = 'runner_dispatched'", rejectedStart);
+  assert.ok(dispatchStart >= 0 && rejectedStart > dispatchStart && successStart > rejectedStart);
+  const ambiguous = worker.slice(dispatchStart, rejectedStart);
+  const rejected = worker.slice(rejectedStart, successStart);
+  assert.match(ambiguous, /catch \{/);
+  assert.match(ambiguous, /SET status = 'dispatch_uncertain'/);
+  assert.match(ambiguous, /dispatchStatus: "unknown"/);
+  assert.doesNotMatch(ambiguous, /SET status = 'approved_for_manual_test'/);
+  assert.match(rejected, /SET status = 'dispatch_failed'/);
+  assert.match(rejected, /SET status = 'approved_for_manual_test'/);
+  assert.match(rejected, /dispatchStatus: "rejected"/);
+});
+
+
+test("self-healing proposal listing reports persisted patch and runner dispatch state", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /LEFT JOIN mina_self_healing_patches/);
+  assert.match(route, /r\.status AS patch_status/);
+  assert.match(route, /patchGenerated: !!row\.patch_id/);
+  assert.match(route, /runnerDispatched: row\.patch_status === "runner_dispatched"/);
+  assert.match(route, /patchStatus: row\.patch_status \|\| null/);
+  assert.doesNotMatch(route, /patchGenerated: false/);
+  assert.doesNotMatch(route, /runnerDispatched: false/);
+  assert.match(route, /testsExecuted,\n\s+testsConclusion: testsExecuted \? testStep\.conclusion : null,\n\s+testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
+  assert.match(route, /applied: false/);
+});
+
+
+test("self-healing workflow run names carry the proposal ID for status correlation", async () => {
+  const fs = await import("node:fs");
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/mina-self-healing-runner.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^run-name: Mina self-healing \$\{\{ inputs\.proposal_id \}\}$/m);
+});
+
+test("self-healing proposal listing correlates GitHub runner status without hiding D1 results on API failure", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /actions\/workflows\/mina-self-healing-runner\.yml\/runs\?per_page=100/);
+  assert.match(route, /run\.display_title\.match\(\/\^Mina self-healing/);
+  assert.match(route, /runnerStatus: run\?\.status \|\| null/);
+  assert.match(route, /runnerConclusion: run\?\.conclusion \|\| null/);
+  assert.match(route, /runnerUrl: run\?\.html_url \|\| null/);
+  assert.match(route, /testsExecuted,\n\s+testsConclusion: testsExecuted \? testStep\.conclusion : null,\n\s+testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
+  assert.match(route, /Keep D1 patch state available when GitHub status lookup is temporarily unavailable/);
+  assert.match(route, /applied: false/);
+});
+
+
+test("self-healing proposal status exposes bounded GitHub job and step outcomes", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /actions\/runs\/" \+ encodeURIComponent\(String\(run\.id\)\) \+ "\/jobs\?per_page=100/);
+  assert.match(route, /\.slice\(0, 10\)/);
+  assert.match(route, /runnerJobs: jobs/);
+  assert.match(route, /steps: \(Array\.isArray\(job\.steps\) \? job\.steps : \[\]\)\.slice\(0, 25\)/);
+  assert.match(route, /conclusion: typeof step\.conclusion === "string" \? step\.conclusion : null/);
+  assert.match(route, /A failed per-run lookup must not hide the workflow-level result or D1 state/);
+  assert.match(route, /testsExecuted,\n\s+testsConclusion: testsExecuted \? testStep\.conclusion : null,\n\s+testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
+  assert.match(route, /applied: false/);
+});
+
+
+test("self-healing test execution is true only when the actual regression-test step completes", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /step\.name === "Run regression and self-healing tests"/);
+  assert.match(route, /testStep\.status === "completed"/);
+  assert.match(route, /\["success", "failure"\]\.includes\(testStep\.conclusion\)/);
+  assert.match(route, /testsConclusion: testsExecuted \? testStep\.conclusion : null/);
+  assert.match(route, /testsPassed: testsExecuted \? testStep\.conclusion === "success" : null/);
+  assert.match(route, /applied: false/);
+});
+
+
+test("self-healing runner failures produce a bounded diagnostic without logs or secret output", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")');
+  const end = worker.indexOf("const reviewMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  assert.match(route, /const failedSteps = \(jobs \|\| \[\]\)\.flatMap/);
+  assert.match(route, /step\.status === "completed" && step\.conclusion === "failure"/);
+  assert.match(route, /\.slice\(0, 20\)/);
+  assert.match(route, /const failedJobs = \(jobs \|\| \[\]\)\.filter\(job => job\.conclusion === "failure"\)/);
+  assert.match(route, /status: "failed"/);
+  assert.match(route, /İzole onarım çalışması başarısız oldu/);
+  assert.match(route, /detailsAvailable: false/);
+  assert.match(route, /Ham günlükleri veya gizli değerleri paylaşmadan/);
+  assert.match(route, /diagnostic,/);
+  assert.doesNotMatch(route, /logs_url|job\.output|step\.output|Authorization.*diagnostic/);
+});
+
+
+test("failed self-healing runner results can create one bounded follow-up incident without logs", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(worker, /runner-failure-incident/);
+  assert.match(worker, /patch_status !== "runner_dispatched"/);
+  assert.match(worker, /run\.status !== "completed" \|\| run\.conclusion !== "failure"/);
+  assert.match(worker, /step\.status === "completed" && step\.conclusion === "failure"/);
+  assert.match(worker, /slice\(0, 10\)/);
+  assert.match(worker, /slice\(0, 20\)/);
+  assert.match(worker, /stableSelfHealingUuid\("mina-self-healing-runner-failure:"/);
+  assert.match(worker, /INSERT OR IGNORE INTO mina_self_healing_incidents/);
+  assert.match(worker, /alreadyRecorded: Number\(insertIncident\.meta\?\.changes \?\? insertIncident\.changes \?\? 0\) === 0/);
+  assert.match(worker, /diagnosisEndpoint: "\/api\/admin\/self-healing\/diagnose"/);
+  assert.doesNotMatch(worker.slice(worker.indexOf("const runnerFailureMatch"), worker.indexOf('if (path === "/api/admin/self-healing/diagnose"')), /logs_url|fetch_workflow_job_logs|job\.output|step\.output/);
+});
+
+
+test("repeated self-healing diagnosis requests reuse the existing proposal for an incident", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/diagnose" && request.method === "POST")');
+  const end = worker.indexOf("const patchMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const existing = route.indexOf("alreadyDiagnosed: true");
+  const provider = route.indexOf("generativelanguage.googleapis.com");
+  assert.ok(existing >= 0 && provider > existing, "existing proposal lookup must return before another Gemini request");
+  assert.match(route, /WHERE incident_id = \? ORDER BY created_at DESC LIMIT 1/);
+  assert.match(route, /applied: false/);
+});
+
+
+test("runner follow-up incident IDs are deterministic UUIDs scoped to proposal, run and attempt", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.match(worker, /async function stableSelfHealingUuid\(value\)/);
+  assert.match(worker, /crypto\.subtle\.digest\("SHA-256"/);
+  assert.match(worker, /String\(run\.run_attempt \|\| 1\)/);
+  assert.match(worker, /bytes\[6\] = \(bytes\[6\] & 0x0f\) \| 0x50/);
+});
+
+
+test("repair file suggestions require an exact Worker stack frame with a line number", () => {
+  const suggestions = ["worker/src/index.js", "app.js", "auth.js", "../../secrets.env"];
+  assert.deepEqual(
+    filterEvidenceSupportedFiles(suggestions, {
+      source: "worker",
+      stack: "Error: failure\\n    at handleRequest (worker/src/index.js:88:4)"
+    }),
+    ["worker/src/index.js"]
+  );
+  assert.deepEqual(
+    filterEvidenceSupportedFiles(suggestions, {
+      source: "worker",
+      stack: "Error: failure\\n    at handleRequest (worker/src/index.js)"
+    }),
+    []
+  );
+});
+
+test("repair file suggestions fail closed for non-Worker or missing stack evidence", () => {
+  const suggestions = ["worker/src/index.js", "app.js"];
+  assert.deepEqual(filterEvidenceSupportedFiles(suggestions, {
+    source: "manual",
+    stack: "at handler (worker/src/index.js:88:4)"
+  }), []);
+  assert.deepEqual(filterEvidenceSupportedFiles(suggestions, {
+    source: "worker",
+    stack: ""
+  }), []);
+  assert.deepEqual(filterEvidenceSupportedFiles(suggestions, null), []);
+});
+
+test("diagnosis route filters AI file suggestions before persisting a repair proposal", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/diagnose" && request.method === "POST")');
+  const end = worker.indexOf("const patchMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const filter = route.indexOf("diagnosis.suggested_files = filterEvidenceSupportedFiles");
+  const insert = route.indexOf("INSERT INTO mina_self_healing_proposals");
+  assert.ok(filter >= 0 && insert > filter, "file evidence filtering must happen before proposal persistence");
+  assert.match(route, /suggested_files may contain only allowlisted paths that appear as exact file:line or file:line:column frames in the Worker stack/);
+});
+
+
+test("patch generation rechecks Worker stack file evidence before fetching or using source", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf("const patchMatch = path.match");
+  const end = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")', start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const incident = route.indexOf("const incident = await env.MINA_DB");
+  const evidence = route.indexOf("const evidenceSupportedFiles = filterEvidenceSupportedFiles");
+  const sourceFetch = route.indexOf("const sourceFiles = []");
+  assert.ok(incident >= 0 && evidence > incident && sourceFetch > evidence);
+  assert.match(route, /if \(!evidenceSupportedFiles\.length\) return json\(\{ error:/);
+  assert.match(route, /for \(const filePath of evidenceSupportedFiles\)/);
+  assert.match(route, /"Allowed file paths: " \+ evidenceSupportedFiles\.join/);
+  assert.match(route, /parsePatchOutput\(raw, evidenceSupportedFiles\)/);
+});
+
+
+test("independent patch risk assessment bounds scope and rejects sensitive operations", () => {
+  const safe = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n";
+  assert.deepEqual(assessPatchRisk(safe, ["app.js"]).allowed, true);
+  assert.equal(assessPatchRisk(safe + "diff --git a/auth.js b/auth.js\n--- a/auth.js\n+++ b/auth.js\n@@ -1 +1 @@\n-a\n+b\n", ["app.js", "auth.js"]).allowed, true);
+  const dangerous = safe.replace("+new", "+process.env.SECRET");
+  assert.deepEqual(assessPatchRisk(dangerous, ["app.js"]), { allowed: false, risk: "blocked", reason: "dangerous_content" });
+  assert.equal(assessPatchRisk(safe.replace("@@ -1 +1 @@", "@@ malformed @@"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.repeat(400), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe, ["auth.js"]).allowed, false);
+});
+
+test("patch parser exposes deterministic risk assessment and rejects unsafe additions", () => {
+  const safe = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n";
+  const parsed = parsePatchOutput(JSON.stringify({ explanation: "Minimal guarded fix", patch: safe }), ["app.js"]);
+  assert.equal(parsed.riskAssessment.risk, "low");
+  const unsafe = safe.replace("+new", "+eval(userInput)");
+  assert.equal(parsePatchOutput(JSON.stringify({ explanation: "Unsafe", patch: unsafe }), ["app.js"]), null);
+});
+
+
+test("patch risk assessment requires complete matching file headers and rejects unsupported metadata", () => {
+  const safe = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n";
+  assert.equal(assessPatchRisk(safe, ["app.js"]).allowed, true);
+  assert.equal(assessPatchRisk(safe.replace("--- a/app.js", "--- a/auth.js"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.replace("+++ b/app.js", "+++ b/auth.js"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.replace("--- a/app.js\n", ""), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe.replace("@@ -1 +1 @@", "new file mode 100644\n@@ -1 +1 @@"), ["app.js"]).allowed, false);
+});
+
+test("patch risk assessment rejects malformed and unsupported git index metadata", () => {
+  const safe = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n";
+  const withIndex = safe.replace("--- a/app.js", "index abcdef0..1234567 100644\n--- a/app.js");
+  assert.equal(assessPatchRisk(withIndex, ["app.js"]).allowed, true);
+  assert.equal(assessPatchRisk(withIndex.replace("index abcdef0..1234567 100644", "index invalid"), ["app.js"]).allowed, false);
+  assert.equal(assessPatchRisk(safe + "unexpected metadata\n", ["app.js"]).allowed, false);
+});
+
+
+test("patch risk assessment validates context lines against both hunk ranges", () => {
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  const valid = header + "@@ -1,3 +1,3 @@\n context one\n-old\n+new\n context two\n";
+  assert.equal(assessPatchRisk(valid, ["worker/src/index.js"]).allowed, true);
+  const underreportedOld = valid.replace("@@ -1,3 +1,3 @@", "@@ -1,2 +1,3 @@");
+  const underreportedNew = valid.replace("@@ -1,3 +1,3 @@", "@@ -1,3 +1,2 @@");
+  assert.equal(assessPatchRisk(underreportedOld, ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(underreportedNew, ["worker/src/index.js"]).allowed, false);
+});
+
+test("patch risk assessment rejects empty and context-only hunks", () => {
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  assert.equal(assessPatchRisk(header + "@@ -0,0 +0,0 @@\n", ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n unchanged\n", ["worker/src/index.js"]).allowed, false);
+});
+
+test("patch risk assessment validates safe unified diff range coordinates", () => {
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  const patch = (hunk, body) => header + hunk + "\n" + body;
+  assert.equal(assessPatchRisk(patch("@@ -1 +1 @@", "-old\n+new\n"), ["worker/src/index.js"]).allowed, true);
+  assert.equal(assessPatchRisk(patch("@@ -0,0 +1 @@", "+new\n"), ["worker/src/index.js"]).allowed, true);
+  assert.equal(assessPatchRisk(patch("@@ -1 +0,0 @@", "-old\n"), ["worker/src/index.js"]).allowed, true);
+  assert.equal(assessPatchRisk(patch("@@ -0 +1 @@", "+new\n"), ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(patch("@@ -0,0 +0,0 @@", ""), ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(patch("@@ -9007199254740992 +1 @@", "-old\n+new\n"), ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(patch("@@ -1 +9007199254740992 @@", "-old\n+new\n"), ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(patch("@@ -9007199254740991,2 +1 @@", "-old\n+new\n"), ["worker/src/index.js"]).allowed, false);
+});
+
+test("patch risk assessment rejects unordered and overlapping hunks", () => {
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  const valid = header + "@@ -1 +1 @@\n-old\n+new\n@@ -3 +3 @@\n-old2\n+new2\n";
+  assert.equal(assessPatchRisk(valid, ["worker/src/index.js"]).allowed, true);
+
+  const overlapping = header + "@@ -1,2 +1,2 @@\n-old1\n-old2\n+new1\n+new2\n@@ -2 +3 @@\n-old3\n+new3\n";
+  assert.equal(assessPatchRisk(overlapping, ["worker/src/index.js"]).allowed, false);
+
+  const oldOutOfOrder = header + "@@ -5 +5 @@\n-old1\n+new1\n@@ -3 +6 @@\n-old2\n+new2\n";
+  assert.equal(assessPatchRisk(oldOutOfOrder, ["worker/src/index.js"]).allowed, false);
+
+  const newOutOfOrder = header + "@@ -1 +5 @@\n-old1\n+new1\n@@ -3 +3 @@\n-old2\n+new2\n";
+  assert.equal(assessPatchRisk(newOutOfOrder, ["worker/src/index.js"]).allowed, false);
+
+  const duplicateInsertionPoint = header + "@@ -0,0 +1 @@\n+first\n@@ -0,0 +2 @@\n+second\n";
+  assert.equal(assessPatchRisk(duplicateInsertionPoint, ["worker/src/index.js"]).allowed, false);
+});
+test("patch risk assessment rejects misplaced blank lines and no-newline markers", () => {
+  const header = "diff --git a/worker/src/index.js b/worker/src/index.js\n--- a/worker/src/index.js\n+++ b/worker/src/index.js\n";
+  assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n-old\n+new\n", ["worker/src/index.js"]).allowed, true);
+  assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n-old\n\n+new\n", ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n\\ No newline at end of file\n-old\n+new\n", ["worker/src/index.js"]).allowed, false);
+  assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n", ["worker/src/index.js"]).allowed, true);
+  assert.equal(assessPatchRisk(header + "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n\\ No newline at end of file\n+new\n", ["worker/src/index.js"]).allowed, false);
+});
+
+
+test("self-healing diagnosis uses an atomic expiring lease to prevent concurrent duplicate proposals", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  assert.ok(worker.includes("CREATE TABLE IF NOT EXISTS mina_self_healing_diagnosis_claims (incident_id TEXT PRIMARY KEY"));
+  const start = worker.indexOf('if (path === "/api/admin/self-healing/diagnose" && request.method === "POST")');
+  const end = worker.indexOf("const patchMatch", start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const existing = route.indexOf("alreadyDiagnosed: true");
+  const claim = route.indexOf("INSERT INTO mina_self_healing_diagnosis_claims");
+  const provider = route.indexOf("generativelanguage.googleapis.com");
+  const complete = route.indexOf("SET status = 'completed', lease_until = 0");
+  const release = route.indexOf("DELETE FROM mina_self_healing_diagnosis_claims");
+  assert.ok(existing >= 0 && claim > existing && provider > claim);
+  assert.ok(complete > provider && release > complete);
+  assert.ok(route.includes("lease_until < ?"));
+  assert.ok(route.includes("WHERE incident_id = ? AND claim_token = ? AND status = 'running'"));
+  assert.ok(worker.includes("DELETE FROM mina_self_healing_diagnosis_claims WHERE incident_id IN"));
+});
+
+
+test("sandbox source tree must exactly match canonical main except for sandbox-owned metadata", () => {
+  const canonical = { tree: [
+    { path: "README.md", type: "blob", sha: "canonical-readme" },
+    { path: ".github/workflows/mina-self-healing-runner.yml", type: "blob", sha: "canonical-runner" },
+    { path: "app.js", type: "blob", sha: "app-v1" },
+    { path: "worker/src/index.js", type: "blob", sha: "worker-v1" }
+  ] };
+  const sandbox = { tree: [
+    { path: "README.md", type: "blob", sha: "sandbox-banner-readme" },
+    { path: ".github/workflows/mina-self-healing-runner.yml", type: "blob", sha: "37c895d35f6ca7c16891898c9693fe46dfde03ca" },
+    { path: "app.js", type: "blob", sha: "app-v1" },
+    { path: "worker/src/index.js", type: "blob", sha: "worker-v1" },
+    { path: "SANDBOX_SECURITY.md", type: "blob", sha: "security-doc" }
+  ] };
+  assert.equal(isSandboxSourceTreeCurrent(canonical, sandbox), true);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.map(item => item.path === ".github/workflows/mina-self-healing-runner.yml" ? { ...item, sha: "unreviewed-runner-workflow" } : item) }), false);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.map(item => item.path === "app.js" ? { ...item, sha: "stale-app" } : item) }), false);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.filter(item => item.path !== "worker/src/index.js") }), false);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: [...sandbox.tree, { path: "stale-secret.js", type: "blob", sha: "extra" }] }), false);
+  assert.equal(isSandboxSourceTreeCurrent({ tree: [], truncated: true }, sandbox), false);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree, truncated: true }), false);
+  assert.equal(isSandboxSourceTreeCurrent({ tree: [] }, sandbox), false);
+});
+
+test("self-healing runner is enabled only for the exact dedicated sandbox repository", () => {
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_READY: "true" }), true);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_READY: "false" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform", SELF_HEALING_RUNNER_ENABLED: "true" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "false", SELF_HEALING_SANDBOX_READY: "true" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "other/repository", SELF_HEALING_RUNNER_ENABLED: "true", SELF_HEALING_SANDBOX_READY: "true" }), false);
+  assert.equal(isSandboxRunnerConfigured({ SELF_HEALING_SANDBOX_REPOSITORY: "teknomail2025/mina-ai-platform-sandbox", SELF_HEALING_RUNNER_ENABLED: "true" }), false);
+});
+
+test("patch generation verifies the sandbox workflow and atomically claims before paid provider generation", async () => {
+  const fs = await import("node:fs");
+  const worker = fs.readFileSync(new URL("../src/self-healing.mjs", import.meta.url), "utf8");
+  const start = worker.indexOf("const patchMatch = path.match");
+  const end = worker.indexOf('if (path === "/api/admin/self-healing/proposals" && request.method === "GET")', start);
+  assert.ok(start >= 0 && end > start);
+  const route = worker.slice(start, end);
+  const sandboxCheck = route.indexOf("isSandboxRunnerConfigured(env)");
+  const workflowCheck = route.indexOf("/actions/workflows/mina-self-healing-runner.yml");
+  const sourceCheck = route.indexOf("/commits/main");
+  const treeCheck = route.indexOf("isSandboxSourceTreeCurrent(canonicalTreePayload, sandboxTreePayload)");
+  const claim = route.indexOf("INSERT INTO mina_self_healing_patches");
+  const provider = route.indexOf("generativelanguage.googleapis.com");
+  assert.ok(sandboxCheck >= 0 && sourceCheck > sandboxCheck && treeCheck > sourceCheck && workflowCheck > treeCheck);
+  assert.ok(claim > treeCheck && provider > claim, "sandbox freshness and atomic patch claim must precede any paid model request");
+  assert.match(route, /git\/trees\//);
+  assert.match(worker, /CANONICAL_SOURCE_REPOSITORY/);
+  assert.match(route, /status = 'generating'/);
+  assert.match(route, /status = 'dispatch_uncertain'/);
+  assert.match(route, /status IN \('generating', 'generated'\)/);
+  assert.match(worker, /api\.github\.com\/repos\/" \+ SANDBOX_RUNNER_REPOSITORY/);
+  assert.match(route, /Accept": "application\/vnd\.github\.raw\+json/);
+  assert.match(route, /Authorization": "Bearer " \+ env\.GITHUB_ACTIONS_TOKEN/);
+  assert.doesNotMatch(route, /raw\.githubusercontent\.com/);
+  assert.doesNotMatch(worker, /api\.github\.com\/repos\/teknomail2025\/mina-ai-platform\/actions\/workflows\/mina-self-healing-runner/);
+});

@@ -1,11 +1,8 @@
 name: Deploy Mina AI Worker to Cloudflare
 
+# Production releases are manual so validation and D1 migration readiness can be
+# checked before a live deployment. Pushes to main never deploy automatically.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "worker/**"
-      - ".github/workflows/deploy-worker.yml"
   workflow_dispatch:
 
 permissions:

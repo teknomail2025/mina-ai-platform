@@ -8,7 +8,7 @@ const watchdog = setTimeout(() => {
 }, 120000);
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
   const page = await browser.newPage();
   stage = "opening the app and signing in";
   page.setDefaultTimeout(15000);
@@ -57,6 +57,7 @@ const watchdog = setTimeout(() => {
     await page.locator("#minaPassword").fill("ci-test-password-at-least-12");
     await page.locator("#minaLoginSubmit").click();
     await page.locator("body.mina-authenticated").waitFor();
+
 
     // Capture the actual authenticated workspace in desktop dark/light and mobile layouts.
     const fs = require("node:fs");
@@ -122,6 +123,37 @@ const watchdog = setTimeout(() => {
     await page.waitForTimeout(300);
     await page.locator("#themeToggle").click();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark", "header control must restore dark theme after mobile check");
+
+
+    stage = "checking deployed camera controller and fake-camera capture";
+    await page.context().grantPermissions(["camera"], { origin: "http://127.0.0.1:8000" });
+    assert.equal(await page.evaluate(() => typeof window.MinaMedia?.createCameraController), "function", "media.js must load and expose the camera controller");
+    assert.equal(await page.evaluate(() => typeof window.MinaMedia?.readImageFile), "function", "media.js must expose image validation");
+    assert.equal(await page.locator("#cameraDialog").isHidden(), true, "camera dialog must start closed");
+    await page.locator("#toolsToggle").click();
+    assert.equal(await page.locator("#cameraBtn").isVisible(), true, "camera control must be visible when the tools menu is opened");
+    await page.locator("#cameraBtn").click();
+    await page.locator("#cameraDialog").waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const video = document.getElementById("cameraPreview");
+      return video && video.videoWidth > 0 && video.videoHeight > 0 && !document.getElementById("cameraCaptureBtn").disabled;
+    }, null, { timeout: 15000 });
+    const cameraDimensions = await page.locator("#cameraPreview").evaluate(video => ({ width: video.videoWidth, height: video.videoHeight }));
+    assert.ok(cameraDimensions.width > 0 && cameraDimensions.height > 0, "fake camera must provide a real video frame");
+    await page.locator("#cameraCaptureBtn").click();
+    await page.locator("#fileChip").waitFor({ state: "visible" });
+    assert.match(await page.locator("#fileName").innerText(), /Kameradan çekilen fotoğraf/);
+    assert.equal(await page.locator("#cameraDialog").isHidden(), true, "capture must close the camera dialog");
+    assert.equal(await page.locator("#cameraPreview").evaluate(video => video.srcObject === null), true, "capture must stop and release the camera stream");
+    await page.locator("#removeFileBtn").click();
+    assert.equal(await page.locator("#fileChip").isHidden(), true, "captured image can be removed before sending");
+    await page.locator("#toolsToggle").click();
+    await page.locator("#cameraBtn").click();
+    await page.locator("#cameraDialog").waitFor({ state: "visible" });
+    await page.waitForFunction(() => !document.getElementById("cameraCaptureBtn").disabled, null, { timeout: 15000 });
+    await page.locator("#cameraCancelBtn").click();
+    await page.waitForFunction(() => document.getElementById("cameraDialog").hidden && document.getElementById("cameraPreview").srcObject === null);
+
     await page.locator("#sidebarProfile").click();
     assert.equal(await page.locator(".profile-menu-heading span").innerText(), "Hesap ve ayarlar");
     await page.locator('[data-settings-section="language"]').click();

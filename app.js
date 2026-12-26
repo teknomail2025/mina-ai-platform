@@ -57,13 +57,15 @@
   let listQuery = "";
   let voiceMode = false;
   let userMemory = ""; try { userMemory = localStorage.getItem(MEMORY_KEY) || ""; } catch {}
+  let memoryUpdatedAt = null;
   let memorySyncPromise = Promise.resolve();
   async function saveCloudMemory(value) {
     const response = await fetch(API_BASE + "/api/memory", {
-      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({memory:value})
+      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({memory:value,expectedUpdatedAt:memoryUpdatedAt})
     });
     const data = await response.json().catch(()=>({}));
     if (!response.ok) throw new Error(data.error || "Sunucu hafızası kaydedilemedi.");
+    memoryUpdatedAt = data.updatedAt;
     return data;
   }
   async function syncCloudMemory() {
@@ -71,6 +73,7 @@
       const response = await fetch(API_BASE + "/api/memory", {cache:"no-store",headers:{Accept:"application/json"}});
       const data = await response.json().catch(()=>({}));
       if (!response.ok) throw new Error(data.error || "MinaData bağlantısı kurulamadı.");
+      memoryUpdatedAt = data.updatedAt;
       if (data.initialized) {
         userMemory = typeof data.memory === "string" ? data.memory : "";
       } else {
@@ -568,6 +571,24 @@
 
   function render() { renderList(); renderMessages(); }
   function addMessage(role, content, metadata = {}) { const c = current(); c.messages.push({role,content,...metadata}); if (role === "user" && c.messages.filter(m=>m.role==="user").length === 1) c.title = content.slice(0,42) || "Yeni sohbet"; persist(); render(); }
+  function buildChatContextMessages(conversation, requestPrompt) {
+    const messages = [
+      ...conversation.messages.filter(message => message.role === "user" || message.role === "assistant").slice(-16, -1),
+      { role: "user", content: requestPrompt }
+    ];
+    const encoder = new TextEncoder();
+    const exceedsBudget = () => messages.length > 20
+      || messages.some(message => message.content.length > 20000)
+      || messages.reduce((total, message) => total + encoder.encode(message.content).byteLength, 0) > 64 * 1024;
+    while (messages.length > 1 && exceedsBudget()) {
+      const nextUser = messages.findIndex((message, index) => index > 0 && message.role === "user");
+      messages.splice(0, nextUser > 0 ? nextUser : 1);
+    }
+    if (exceedsBudget()) {
+      throw new Error("Son mesajın uzunluğu sohbet sınırını aşıyor. Lütfen isteğini kısaltıp yeniden dene.");
+    }
+    return messages;
+  }
   async function downloadStoredFile(id,name) {
     const response=await fetch(API_BASE+"/api/files/"+encodeURIComponent(id),{cache:"no-store"});
     if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.error||"Dosya indirilemedi.");}
@@ -615,11 +636,12 @@
       }
       const response = await fetch(API_BASE + "/api/chat", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({mode:"auto", provider:"auto", model:"auto", language:minaLanguage, capabilities:MINA_CAPABILITIES, image:imageAttachment ? {mimeType:imageAttachment.mimeType,data:imageAttachment.data.split(",")[1]} : undefined, document:file?.kind==="pdf"?{mimeType:"application/pdf"}:undefined, fileAttachment:file?.kind==="text"?{name:file.name,...(/\\.docx$/i.test(file.name)?{content:file.content}:{})}:undefined, storedFileId:storedFile?.id, messages:options.existingUser ? [...c.messages.slice(-16, -1), {role:"user",content:requestPrompt}] : [...c.messages.filter(m=>m.role==="user" || m.role==="assistant").slice(-16, -1), {role:"user",content:requestPrompt}]})
+        body:JSON.stringify({mode:"auto", provider:"auto", model:"auto", language:minaLanguage, capabilities:MINA_CAPABILITIES, image:imageAttachment ? {mimeType:imageAttachment.mimeType,data:imageAttachment.data.split(",")[1]} : undefined, document:file?.kind==="pdf"?{mimeType:"application/pdf"}:undefined, fileAttachment:file?.kind==="text"?{name:file.name,...(/\\.docx$/i.test(file.name)?{content:file.content}:{})}:undefined, storedFileId:storedFile?.id, messages:buildChatContextMessages(c, requestPrompt)})
       });
       const data = await response.json().catch(()=>({}));
       if(typeof data.memory_updated==="string"){
         userMemory=data.memory_updated;
+        if(Number.isSafeInteger(data.memory_updated_at))memoryUpdatedAt=data.memory_updated_at;
         try{if(userMemory)localStorage.setItem(MEMORY_KEY,userMemory);else localStorage.removeItem(MEMORY_KEY);}catch{}
         const memoryEditor=$("minaMemoryEditor");if(memoryEditor)memoryEditor.value=userMemory;
         const memoryStatus=$("memorySaveStatus");if(memoryStatus)memoryStatus.textContent="MinaData hafızası güncellendi.";
@@ -1204,6 +1226,24 @@
   $("fileToolBtn").addEventListener("click", () => $("attachBtn").click());
   $("voiceToolBtn").addEventListener("click", () => $("voiceInputBtn").click());
   els.imageBtn.addEventListener("click", () => els.imageInput.click());
+  if (window.MinaMedia?.createCameraController && $("cameraDialog")) {
+    const cameraController = window.MinaMedia.createCameraController({
+      dialog: $("cameraDialog"), video: $("cameraPreview"), status: $("cameraStatus"),
+      captureButton: $("cameraCaptureBtn"), mediaDevices: navigator.mediaDevices, document,
+      translate: uiText,
+      onCapture(file) {
+        attachedFile = file;
+        els.fileName.textContent = "📷 " + uiText("Kameradan çekilen fotoğraf");
+        els.fileChip.hidden = false;
+      }
+    });
+    $("cameraBtn").addEventListener("click", () => cameraController.open());
+    $("cameraCaptureBtn").addEventListener("click", () => cameraController.capture());
+    $("cameraCloseBtn").addEventListener("click", () => cameraController.close());
+    $("cameraCancelBtn").addEventListener("click", () => cameraController.close());
+  } else if ($("cameraBtn")) {
+    $("cameraBtn").hidden = true;
+  }
   els.toolsPanel.addEventListener("click", event => {
     if (event.target.closest("button")) {
       els.toolsPanel.hidden = true;

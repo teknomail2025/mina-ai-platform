@@ -1,4 +1,5 @@
 name: Mina self-healing isolated repair
+run-name: Mina self-healing ${{ inputs.proposal_id }}
 
 on:
   workflow_dispatch:
@@ -29,6 +30,7 @@ permissions:
 
 jobs:
   validate-and-test:
+    if: github.repository == 'teknomail2025/mina-ai-platform-sandbox'
     name: Validate patch in isolated runner
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -36,7 +38,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout trusted base
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
           fetch-depth: 0
@@ -139,9 +141,9 @@ jobs:
       - name: Run regression and self-healing tests
         run: node --test worker/test/*.test.cjs $(find worker/test -name '*.test.mjs' -print)
       - name: Validate Worker bundle without deployment
-        run: npx --yes wrangler@4 deploy --dry-run --config worker/wrangler.production.toml
+        run: npx --yes wrangler@4.167.0 deploy --dry-run --config worker/wrangler.production.toml
       - name: Upload validated patch
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mina-repair-patch
           path: ${{ runner.temp }}/mina-repair.patch
@@ -149,6 +151,7 @@ jobs:
           retention-days: 3
 
   create-review-pull-request:
+    if: github.repository == 'teknomail2025/mina-ai-platform-sandbox'
     name: Create review-only repair PR
     needs: validate-and-test
     runs-on: ubuntu-latest
@@ -158,12 +161,12 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout exact validated source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.base_sha }}
           fetch-depth: 0
       - name: Download validated patch
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: mina-repair-patch
           path: ${{ runner.temp }}/mina-repair
