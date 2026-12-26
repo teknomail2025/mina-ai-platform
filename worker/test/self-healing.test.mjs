@@ -692,3 +692,21 @@ test("isolated validation is passed only when syntax, regression tests, dry-run 
   assert.match(route, /validationPassed = validationExecuted && validationSteps\.every\(step => step\.passed\)/);
   assert.match(route, /run\?\.status === "completed" && run\?\.conclusion === "success"/);
 });
+
+test("rollback workflow is main-only, validates an exact allowlisted commit, and creates a review PR only", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const workflow = await readFile(new URL("../../.github/workflows/mina-self-healing-rollback.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^on:\s*\n\s+workflow_dispatch:/m);
+  assert.match(workflow, /validate-rollback-target:\n\s+if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /create-review-rollback-pr:\n\s+if: github\.ref == 'refs\/heads\/main'/);
+  assert.ok(workflow.includes('if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then'));
+  assert.match(workflow, /git merge-base --is-ancestor/);
+  for (const path of ["worker/src/index.js", "app.js", "auth.js", "voice.js", "i18n.js"]) {
+    assert.ok(workflow.includes(path), `rollback allowlist must retain ${path}`);
+  }
+  assert.ok(workflow.includes("git diff-tree --no-commit-id --name-only -r"));
+  assert.match(workflow, /git revert --no-edit/);
+  assert.match(workflow, /gh pr create --base main/);
+  assert.doesNotMatch(workflow, /wrangler\s+(?:deploy|publish)/i);
+  assert.ok(workflow.includes("permissions:\n      contents: write\n      pull-requests: write"));
+});
