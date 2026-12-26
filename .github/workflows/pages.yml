@@ -87,7 +87,7 @@ jobs:
           assert.equal(profile.status, 200);
           const profileData = await profile.json();
           assert.equal(profileData.user.username, "Argion");
-          const memorySave = await fetch(base + "/api/memory", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + loginData.token }, body: JSON.stringify({ memory: "CI MinaData persistence check" }) });
+          const memorySave = await fetch(base + "/api/memory", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer " + loginData.token }, body: JSON.stringify({ memory: "CI MinaData persistence check", expectedUpdatedAt: null }) });
           assert.equal(memorySave.status, 200, "authenticated D1 memory write must work");
           const memoryLoad = await fetch(base + "/api/memory", { headers: { Authorization: "Bearer " + loginData.token } });
           assert.equal(memoryLoad.status, 200, "authenticated D1 memory read must work");
