@@ -568,6 +568,8 @@ test("sandbox source tree must exactly match canonical main except for sandbox-o
   assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.map(item => item.path === "app.js" ? { ...item, sha: "stale-app" } : item) }), false);
   assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree.filter(item => item.path !== "worker/src/index.js") }), false);
   assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: [...sandbox.tree, { path: "stale-secret.js", type: "blob", sha: "extra" }] }), false);
+  assert.equal(isSandboxSourceTreeCurrent({ tree: [], truncated: true }, sandbox), false);
+  assert.equal(isSandboxSourceTreeCurrent(canonical, { tree: sandbox.tree, truncated: true }), false);
   assert.equal(isSandboxSourceTreeCurrent({ tree: [] }, sandbox), false);
 });
 
