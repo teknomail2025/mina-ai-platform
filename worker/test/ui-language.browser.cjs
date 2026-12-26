@@ -107,6 +107,7 @@ const watchdog = setTimeout(() => {
       }));
     });
     console.log("MOBILE_COMPOSER_METRICS", JSON.stringify(mobileComposerMetrics));
+    assert.equal(await page.locator(".composer").evaluate(element => getComputedStyle(element).flexWrap), "wrap", "mobile composer must wrap controls and message input");
     for (const [selector, metrics] of Object.entries(mobileComposerMetrics)) {
       assert.ok(metrics.visible, selector + " must remain visible on mobile");
       assert.ok(metrics.left >= 0 && metrics.right <= 390, selector + " must stay inside the mobile viewport");
