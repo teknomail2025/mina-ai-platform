@@ -18,7 +18,9 @@ class MinaApiClient {
       defaultValue: _defaultApiBase,
     ),
     String? platform,
-  })  : _tokenStore = tokenStore,
+  })  : // Keep the public tokenStore parameter while holding the store privately.
+        // ignore: prefer_initializing_formals
+        _tokenStore = tokenStore,
         _http = httpClient ?? http.Client(),
         _baseUri = _validatedBaseUri(apiBase),
         _platform = _normalizePlatform(platform ?? _currentPlatform());
