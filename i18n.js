@@ -156,6 +156,7 @@
     "🎧 Sesli sohbeti başlat": "🎧 Start voice chat",
     "🧠 Hafıza notu": "🧠 Memory note",
     "🖼 Resim ekle": "🖼 Add image",
+    "📷 Kamerayla çek": "📷 Take a photo",
     "🎨 Resim üret": "🎨 Generate image",
     "🌐 Web ara": "🌐 Search the web",
     "Kod alanı": "Code workspace",
