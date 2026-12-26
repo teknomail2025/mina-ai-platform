@@ -11,7 +11,7 @@ const _defaultApiBase = 'https://mina-ai-api.teknomail2025.workers.dev';
 /// Provider credentials must never be placed in this client.
 class MinaApiClient {
   MinaApiClient({
-    required SecureTokenStore tokenStore,
+    required MinaTokenStore tokenStore,
     http.Client? httpClient,
     String apiBase = const String.fromEnvironment(
       'MINA_API_BASE',
@@ -23,7 +23,7 @@ class MinaApiClient {
         _baseUri = _validatedBaseUri(apiBase),
         _platform = _normalizePlatform(platform ?? _currentPlatform());
 
-  final SecureTokenStore _tokenStore;
+  final MinaTokenStore _tokenStore;
   final http.Client _http;
   final Uri _baseUri;
   final String _platform;
@@ -104,6 +104,47 @@ class MinaApiClient {
     return data;
   }
 
+  Future<String> sendMessage({
+    required List<Map<String, String>> messages,
+  }) async {
+    final headers = await _headersWithToken();
+    headers['Content-Type'] = 'application/json';
+    final response = await _http.post(
+      endpoint('/api/chat'),
+      headers: headers,
+      body: jsonEncode({
+        'provider': 'gemini',
+        'model': 'auto',
+        'language': 'tr',
+        'capabilities': const {
+          'chat': true,
+          'vision': true,
+          'web': true,
+          'code': true,
+          'voice': true,
+        },
+        'messages': messages,
+      }),
+    );
+    final data = _decode(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401) await _tokenStore.clear();
+      throw MinaApiException(response.statusCode, _safeMessage(data['error']));
+    }
+    final choices = data['choices'];
+    if (choices is! List || choices.isEmpty || choices.first is! Map) {
+      throw const MinaApiException(502, 'Mina boş veya geçersiz bir yanıt döndürdü.');
+    }
+    final message = (choices.first as Map)['message'];
+    final content = message is Map ? message['content'] : null;
+    if (content is! String || content.trim().isEmpty) {
+      throw const MinaApiException(502, 'Mina boş bir yanıt döndürdü.');
+    }
+    return content.trim();
+  }
+
+  Future<void> clearLocalSession() => _tokenStore.clear();
+
   Future<void> logout() async {
     try {
       final response = await _http.post(
@@ -147,7 +188,7 @@ class MinaApiClient {
 
   String _safeMessage(Object? value) {
     if (value is String && value.length <= 240) return value;
-    return 'Mina API request failed.';
+    return 'Mina API isteği başarısız oldu.';
   }
 
   void close() => _http.close();
