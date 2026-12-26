@@ -2,7 +2,8 @@ const SANDBOX_RUNNER_REPOSITORY = "teknomail2025/mina-ai-platform-sandbox";
 
 export function isSandboxRunnerConfigured(env) {
   return env?.SELF_HEALING_SANDBOX_REPOSITORY === SANDBOX_RUNNER_REPOSITORY
-    && env?.SELF_HEALING_RUNNER_ENABLED === "true";
+    && env?.SELF_HEALING_RUNNER_ENABLED === "true"
+    && env?.SELF_HEALING_SANDBOX_READY === "true";
 }
 
 const ALLOWED_SOURCE_PATHS = Object.freeze([
