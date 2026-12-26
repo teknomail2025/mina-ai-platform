@@ -3301,3 +3301,23 @@ test("memory retrieval can use a shared query term instead of discarding it", ()
   const select = new Function(helpers[0] + "; return selectRelevantMemoryNotes;")();
   assert.equal(select("Mina'nın ana dili Türkçedir.\nMina Türkçe konuşur.", [{ role: "user", content: "Mina Türkçe mi?" }]), "Mina'nın ana dili Türkçedir.\nMina Türkçe konuşur.");
 });
+
+
+test("explicit memory note classifier rejects temporary reminders and accepts durable facts", () => {
+  const helper = workerSource.match(/function classifyExplicitMemoryNote\([\s\S]*?\n\}/);
+  assert.ok(helper, "Worker must classify explicitly requested memory notes");
+  const classify = new Function("containsSensitiveMemoryData", helper[0] + "; return classifyExplicitMemoryNote;")(value => /password|api[_ -]?key/i.test(String(value)));
+  for (const note of ["Yarın saat 17:00'de beni ara.", "Bugün markete uğramamı hatırlat.", "Önümüzdeki hafta faturayı öde.", "Bu akşam beni ara.", "Şu anda kısa bir hatırlatma yap."]) {
+    assert.deepEqual(classify(note), { accepted: false, reason: "temporary" });
+  }
+  for (const note of ["Mina'nın ana dili Türkçedir.", "Mina AI projesinde önce güvenlik testleri yapılmalıdır.", "Kısa ve doğrudan yanıtları tercih ederim."]) {
+    assert.deepEqual(classify(note), { accepted: true, reason: "explicit_durable_request" });
+  }
+});
+
+test("explicit memory note classifier rejects sensitive secrets before persistence", () => {
+  const helper = workerSource.match(/function classifyExplicitMemoryNote\([\s\S]*?\n\}/);
+  assert.ok(helper, "Worker must classify explicitly requested memory notes");
+  const classify = new Function("containsSensitiveMemoryData", helper[0] + "; return classifyExplicitMemoryNote;")(value => /password|api[_ -]?key/i.test(String(value)));
+  assert.deepEqual(classify("API_KEY=example-secret"), { accepted: false, reason: "sensitive" });
+});
