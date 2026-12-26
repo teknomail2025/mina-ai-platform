@@ -701,7 +701,13 @@ test("rollback workflow is main-only, validates an exact allowlisted commit, and
   assert.match(workflow, /create-review-rollback-pr:\n\s+if: github\.ref == 'refs\/heads\/main'/);
   assert.ok(workflow.includes('if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then'));
   assert.match(workflow, /git merge-base --is-ancestor/);
-  assert.ok(workflow.includes("worker/src/index.js\napp.js\nauth.js\nvoice.js\ni18n.js"));
+  assert.match(workflow, /ALLOWED=\
+  assert.match(workflow, /git revert --no-edit/);
+  assert.match(workflow, /gh pr create --base main/);
+  assert.doesNotMatch(workflow, /wrangler\s+(?:deploy|publish)/i);
+  assert.ok(workflow.includes("permissions:\n      contents: write\n      pull-requests: write"));
+});
+worker\/src\/index\.js\\napp\.js\\nauth\.js\\nvoice\.js\\ni18n\.js'/);
   assert.match(workflow, /git revert --no-edit/);
   assert.match(workflow, /gh pr create --base main/);
   assert.doesNotMatch(workflow, /wrangler\s+(?:deploy|publish)/i);
