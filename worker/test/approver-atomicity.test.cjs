@@ -407,8 +407,10 @@ test("expired lease recovery scopes its audit guard to each call at the same tim
         .run(`lease-${taskId}`, now - 1, taskId);
     }
 
-    const first = await harness.repository.recoverExpired({ now, limit: 1 });
-    const second = await harness.repository.recoverExpired({ now, limit: 1 });
+    const [first, second] = await Promise.all([
+      harness.repository.recoverExpired({ now, limit: 1 }),
+      harness.repository.recoverExpired({ now, limit: 1 })
+    ]);
     assert.deepEqual(first, { recovered: 1 });
     assert.deepEqual(second, { recovered: 1 });
     const tasks = harness.sqlite.prepare("SELECT id, status, version, lease_token, requires_approval, last_error FROM mina_agent_work_items ORDER BY id").all();
