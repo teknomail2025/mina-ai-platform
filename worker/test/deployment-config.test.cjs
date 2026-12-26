@@ -84,7 +84,7 @@ test("GitHub Pages deployment actions are pinned to immutable commit SHAs", () =
 });
 
 test("GitHub Pages memory smoke test uses the required compare-and-swap version", () => {
-  assert.match(pagesWorkflow, /expectedUpdatedAt:\\s*null/);
+  assert.match(pagesWorkflow, /expectedUpdatedAt:\s*null/);
 });
 
 test("GitHub Pages production deployment is manual-only", () => {
