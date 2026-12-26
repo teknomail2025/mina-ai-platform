@@ -544,7 +544,7 @@ export async function handleSelfHealingRequest(request, url, env, cors, json, re
           if (dispatchResponse.status >= 500) {
             patchClaimFinalized = true;
             await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_uncertain' WHERE id = ? AND status = 'generated'").bind(patchId).run();
-            return json({ error: "Sandbox runner yanıtı belirsiz; yinelenen çalışma riskine karşı yeniden deneme kilitlendi.", patchGenerated: true, runnerDispatched: "unknown" }, 202, { ...cors, "Cache-Control": "no-store" });
+            return json({ error: "Sandbox runner yanıtı belirsiz; yinelenen çalışma riskine karşı yeniden deneme kilitlendi.", patchGenerated: true, runnerDispatched: "unknown", dispatchStatus: "unknown" }, 202, { ...cors, "Cache-Control": "no-store" });
           }
           patchClaimFinalized = true;
           await env.MINA_DB.prepare("UPDATE mina_self_healing_patches SET status = 'dispatch_failed' WHERE id = ? AND status = 'generated'").bind(patchId).run();
