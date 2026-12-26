@@ -7,6 +7,7 @@ on:
       - ".github/workflows/validate-worker-pr.yml"
       - ".github/workflows/deploy-worker.yml"
       - ".github/workflows/pages.yml"
+      - ".github/workflows/mina-self-healing-rollback.yml"
 
 permissions:
   contents: read
