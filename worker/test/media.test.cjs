@@ -6,7 +6,7 @@ const { createCameraController, readImageFile } = require("../../media.js");
 
 test("file attachment chip stays hidden when no attachment is selected", () => {
   const stylesheet = fs.readFileSync(path.resolve(__dirname, "../../styles.css"), "utf8");
-  assert.match(stylesheet, /\\.file-chip\\[hidden\\]\\s*\\{\\s*display:\\s*none\\s*!important\\s*;?\\s*\\}/);
+  assert.match(stylesheet, /\.file-chip\[hidden\]\s*\{\s*display:\s*none\s*!important\s*;?\s*\}/);
 });
 
 function createHarness({ dataUrl = "data:image/jpeg;base64,aGVsbG8=", mediaDevices } = {}) {
