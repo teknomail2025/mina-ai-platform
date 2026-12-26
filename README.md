@@ -1,3 +1,11 @@
+# Mina AI — Private Self-Healing Sandbox
+
+> **Isolated validation environment only. Never deploy from this repository or add production credentials, production D1/R2 identifiers, user data, or live provider secrets.**
+
+This repository tracks the canonical Mina source tree for isolated patch testing. The sandbox-specific runner and security policy are retained here. A successful run does not authorize a merge into the canonical repository or a production deployment.
+
+---
+
 # Mina AI
 
 Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştiren bir yapay zekâ sohbet uygulamasıdır. Ön yüz GitHub Pages, API ise Cloudflare Worker üzerinde çalışır.
