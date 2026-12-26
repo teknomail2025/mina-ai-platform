@@ -574,5 +574,8 @@ test("patch generation verifies the sandbox workflow and atomically claims befor
   assert.match(route, /status = 'dispatch_uncertain'/);
   assert.match(route, /status IN \('generating', 'generated'\)/);
   assert.match(worker, /api\.github\.com\/repos\/" \+ SANDBOX_RUNNER_REPOSITORY/);
+  assert.match(route, /Accept": "application\/vnd\.github\.raw\+json/);
+  assert.match(route, /Authorization": "Bearer " \+ env\.GITHUB_ACTIONS_TOKEN/);
+  assert.doesNotMatch(route, /raw\.githubusercontent\.com/);
   assert.doesNotMatch(worker, /api\.github\.com\/repos\/teknomail2025\/mina-ai-platform\/actions\/workflows\/mina-self-healing-runner/);
 });
