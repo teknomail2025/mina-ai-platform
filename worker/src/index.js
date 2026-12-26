@@ -41,30 +41,35 @@ function classifyExplicitMemoryNote(value) {
   if(!note)return {accepted:false,reason:"empty"};
   if(containsSensitiveMemoryData(note))return {accepted:false,reason:"sensitive"};
   const temporaryPatterns=[
-    /\b(?:bugün|yarın|dün|bu akşam|bu gece|şu an|az sonra|birazdan)\b/i,
-    /\b(?:haftaya|gelecek hafta|önümüzdeki hafta|bu hafta|önümüzdeki günlerde)\b/i,
-    /\b(?:hatırlat|hatırlatma|geçici görev|tek seferlik|sadece bugün|bu seferlik)\b/i,
-    /\b(?:saat\s*\d{1,2}(?::\d{2})?|\d{1,2}\s*(?:dakika|saat) sonra)\b/i
+    /(?:^|[^\p{L}\p{N}_])(?:bugün|yarın|dün|bu akşam|bu gece|şu an|az sonra|birazdan)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:haftaya|gelecek hafta|önümüzdeki hafta|bu hafta|önümüzdeki günlerde)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:hatırlat|hatırlatma|geçici görev|tek seferlik|sadece bugün|bu seferlik)(?=$|[^\p{L}\p{N}_])/iu,
+    /(?:^|[^\p{L}\p{N}_])(?:saat\s*\d{1,2}(?::\d{2})?|\d{1,2}\s*(?:dakika|saat) sonra)(?=$|[^\p{L}\p{N}_])/iu
   ];
   if(temporaryPatterns.some(pattern=>pattern.test(note)))return {accepted:false,reason:"temporary"};
   return {accepted:true,reason:"explicit_durable_request"};
 }
 function detectMemoryFreshnessConflict(memoryText,candidate) {
   const note=String(candidate||"").trim();
-  const correctionSignal=/\b(?:artık|bundan\s+sonra|önceden|eskiden|değişti|yerine|şu\s+anda|şimdi)\b/i.test(note);
+  const correctionSignal=/(?:^|[^\p{L}\p{N}_])(?:artık|bundan\s+sonra|önceden|eskiden|değişti|yerine|şu\s+anda|şimdi)(?=$|[^\p{L}\p{N}_])/iu.test(note);
   if(!correctionSignal||typeof memoryText!=="string"||!memoryText.trim())return {reviewRequired:false,matches:[]};
   const ignored=new Set(["artik","bundan","sonra","onceden","eskiden","degisti","yerine","su","anda","simdi"]);
-  const roots=[...memoryTokenRoots(note)].filter(root=>!ignored.has(root));
+  const conflictRoots=value=>{
+    const roots=memoryTokenRoots(value);
+    if(/(?:^|[^\p{L}\p{N}_])mina(?=$|[^\p{L}\p{N}_])/iu.test(String(value||"")))roots.add("mina");
+    return roots;
+  };
+  const roots=[...conflictRoots(note)].filter(root=>!ignored.has(root));
   if(roots.length<2)return {reviewRequired:false,matches:[]};
   const matches=memoryText.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map((line,index)=>{
-    const lineRoots=memoryTokenRoots(line);
+    const lineRoots=conflictRoots(line);
     const overlap=roots.filter(root=>lineRoots.has(root)).length;
     return {line,index,overlap};
   }).filter(item=>item.overlap>=2).sort((a,b)=>b.overlap-a.overlap||a.index-b.index);
   return {reviewRequired:matches.length>0,matches:matches.map(item=>item.line)};
 }
-const MEMORY_STOP_WORDS = new Set(["ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
-const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü","a","e"];
+const MEMORY_STOP_WORDS = new Set(["mina","ama","ancak","artık","bana","bunu","bunun","bugün","çok","daha","diye","eden","etti","gibi","icin","için","ile","ise","mi","mı","mu","mü","ne","olan","olarak","önce","sonra","şey","ve","veya","ya","yani"]);
+const MEMORY_SUFFIXES = ["lerimizden","larımızdan","lerimizin","larımızın","lerimiz","larımız","lerinden","larından","lerinin","larının","lerden","lardan","lerin","ların","leri","ları","siniz","sınız","sunuz","sünüz","imiz","ımız","umuz","ümüz","iniz","ınız","unuz","ünüz","ndan","nden","daki","deki","dan","den","tan","ten","dır","dir","dur","dür","tır","tir","tur","tür","lık","lik","luk","lük","ıyla","iyle","yla","yle","ına","ine","una","üne","nın","nin","nun","nün","ta","te","da","de","ın","in","un","ün","ı","i","u","ü"];
 function memoryTokenRoots(value) {
   const normalized=String(value||"").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ı/g,"i");
   const tokens=normalized.match(/[a-z0-9]{3,}/g)||[];
