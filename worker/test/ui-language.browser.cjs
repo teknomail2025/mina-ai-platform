@@ -61,8 +61,9 @@ const watchdog = setTimeout(() => {
     await page.context().grantPermissions(["camera"], { origin: "http://127.0.0.1:8000" });
     assert.equal(await page.evaluate(() => typeof window.MinaMedia?.createCameraController), "function", "media.js must load and expose the camera controller");
     assert.equal(await page.evaluate(() => typeof window.MinaMedia?.readImageFile), "function", "media.js must expose image validation");
-    assert.equal(await page.locator("#cameraBtn").isVisible(), true, "camera control must be visible after authentication");
     assert.equal(await page.locator("#cameraDialog").isHidden(), true, "camera dialog must start closed");
+    await page.locator("#toolsToggle").click();
+    assert.equal(await page.locator("#cameraBtn").isVisible(), true, "camera control must be visible when the tools menu is opened");
     await page.locator("#cameraBtn").click();
     await page.locator("#cameraDialog").waitFor({ state: "visible" });
     await page.waitForFunction(() => {
@@ -78,6 +79,7 @@ const watchdog = setTimeout(() => {
     assert.equal(await page.locator("#cameraPreview").evaluate(video => video.srcObject === null), true, "capture must stop and release the camera stream");
     await page.locator("#removeFileBtn").click();
     assert.equal(await page.locator("#fileChip").isHidden(), true, "captured image can be removed before sending");
+    await page.locator("#toolsToggle").click();
     await page.locator("#cameraBtn").click();
     await page.locator("#cameraDialog").waitFor({ state: "visible" });
     await page.waitForFunction(() => !document.getElementById("cameraCaptureBtn").disabled, null, { timeout: 15000 });
