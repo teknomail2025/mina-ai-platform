@@ -209,7 +209,7 @@ test("self-healing patch dispatch claims an approved proposal atomically before 
   assert.ok(dispatch > save, "runner dispatch must happen only after the claim and patch save");
   assert.match(worker, /proposalClaim\.meta\?\.changes \?\? proposalClaim\.changes \?\? 0/);
   assert.match(worker, /UPDATE mina_self_healing_proposals SET status = 'approved_for_manual_test' WHERE id = \? AND status = 'patch_queued'/);
-  assert.match(worker, /Bu önerinin patch süreci başka bir istek tarafından başlatıldı/);
+  assert.match(worker, /Bu öneri için başka bir onarım isteği zaten işleniyor veya başlatıldı/);
 });
 
 
