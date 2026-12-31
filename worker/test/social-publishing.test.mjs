@@ -82,3 +82,18 @@ test("Instagram publishing uses the matching connected account", async () => {
   assert.equal(result.published, true);
   assert.equal(result.platform, "instagram");
 });
+
+test("preserves Instagram AI-generated disclosure metadata for the provider adapter", async () => {
+  assert.equal(validateSocialPost({ ...instagramPost, isAiGenerated: true }).post.isAiGenerated, true);
+  assert.equal(validateSocialPost({ ...instagramPost, isAiGenerated: "yes" }).reason, "invalid_ai_disclosure_flag");
+  let received;
+  const d = dependencies({
+    provider: { publish: async value => { received = value; return { postId: "ig-post-ai" }; } }
+  });
+  const account = { platform: "instagram", accountId: "ig-account-1", connected: true, enabled: true };
+  const result = await publishSocialPost(base(d, {
+    input: { ...instagramPost, isAiGenerated: true }, account
+  }));
+  assert.equal(result.published, true);
+  assert.equal(received.isAiGenerated, true);
+});

@@ -21,3 +21,13 @@
 - Gerçek test hesaplarında staging gönderisi ve hata/tekrar gönderim tatbikatı.
 
 **Durum:** Dört platform için ortak içerik doğrulama ve metadata şeması taslağı hazırlandı. Gerçek hesap bağlantısı ve API yayın adaptörleri henüz yok; production'da yayın yapılmaz.
+
+
+## Current Instagram integration status (2026-12-31)
+
+- The Instagram Login OAuth start/callback and encrypted token-vault persistence are implemented in the stacked OAuth work.
+- A server-side JPEG single-image and carousel publishing adapter now uses the Instagram Login token, verifies account identity/scopes/expiry, checks Meta's live publishing quota, creates media containers and publishes them.
+- AI-generated media metadata can be passed through the common publishing contract and mapped to Meta's `is_ai_generated` parameter.
+- The adapter requires `SOCIAL_MEDIA_ALLOWED_HOSTS` with exact public media hostnames.
+- Video/Reels, media conversion/hosting, publishing route/UI wiring, account registry integration, disconnect/revoke, Meta app review and real-account staging tests remain outstanding.
+- No real account has been connected and no post has been published by this work.
