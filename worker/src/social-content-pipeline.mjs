@@ -26,7 +26,7 @@ export async function generateReviewAndPublishSocialContent({ request, generator
   try { generated = await generator({ platform: request.platform, brief: request.brief.trim(), language: "tr", tone: "natural, respectful, transparent", avoidUnsupportedFacts: true, avoidSensitivePersonalData: true }); }
   catch { return { status: "failed", reason: "generation_unavailable" }; }
   if (!generated || typeof generated.text !== "string" || !generated.text.trim()) return { status: "rejected", reason: "empty_generated_content" };
-  const candidate = { platform: request.platform, title: generated.title, text: generated.text, media: generated.media || [], isAiGenerated: generated.isAiGenerated === true };
+  const candidate = { platform: request.platform, title: generated.title, text: generated.text, media: generated.media || [], ...(request.platform === "instagram" ? { mediaType: generated.mediaType || "image" } : {}), isAiGenerated: generated.isAiGenerated === true };
   const valid = validateSocialPost(candidate);
   if (!valid.valid) {
     await store.save({ status: "rejected", platform: request.platform, reason: valid.reason, title: candidate.title, text: candidate.text, createdAt: now });
