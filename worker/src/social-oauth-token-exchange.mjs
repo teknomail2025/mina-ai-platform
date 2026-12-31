@@ -9,8 +9,9 @@ const MAX_TOKEN_LENGTH = 16384;
 const MAX_TOKEN_LIFETIME_SECONDS = 61 * 24 * 60 * 60;
 
 function parseGrantedScopes(value) {
-  if (typeof value !== "string" || !value.trim()) return [];
-  return [...new Set(value.split(/[\s,]+/).filter(Boolean))];
+  const entries = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  if (entries.some(scope => typeof scope !== "string" || !scope.trim())) return [];
+  return [...new Set(entries.map(scope => scope.trim()).filter(Boolean))];
 }
 
 function validOpaque(value, maxLength = MAX_TOKEN_LENGTH) {

@@ -1,5 +1,7 @@
 import minaTraining from "./training.json";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
+import { startInstagramOAuth, handleInstagramOAuthCallback } from "./social-instagram-oauth-routes.mjs";
+import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -638,7 +640,8 @@ export default {
      ["expired daily usage",()=>cleanupExpiredDailyUsage(env.MINA_DB)],
      ["expired tasks",()=>cleanupExpiredTasks(env.MINA_DB)],
      ["stale task leases",()=>cleanupStaleTaskLeases(env.MINA_DB)],
-     ["background task execution",()=>runOneBackgroundTask(env)]
+     ["background task execution",()=>runOneBackgroundTask(env)],
+     ...(env.SOCIAL_TOKEN_VAULT_KEY && env.ADMIN_USERNAME ? [["Instagram token refresh",()=>refreshDueInstagramTokenConnections({db:env.MINA_DB,ownerId:String(env.ADMIN_USERNAME),vaultKey:env.SOCIAL_TOKEN_VAULT_KEY,now:Date.now()})]] : [])
    ];
    const failures=[];
    for(const [name,run] of maintenanceJobs){
@@ -696,8 +699,17 @@ export default {
     } catch { return json({error:"Oturum güvenli biçimde kapatılamadı."},503,cors); }
   }
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
+  if(url.pathname==="/api/social/oauth/instagram/callback"&&request.method==="GET"){
+    const outcome=await handleInstagramOAuthCallback({request,env});
+    return json(outcome.body,outcome.status,{...cors,...outcome.headers});
+  }
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  if(url.pathname==="/api/social/oauth/instagram/connect"&&request.method==="POST"){
+    const sessionPayload=await readSessionPayload(request,env);
+    const outcome=await startInstagramOAuth({env,sessionPayload});
+    return json(outcome.body,outcome.status,{...cors,...outcome.headers});
+  }
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
 

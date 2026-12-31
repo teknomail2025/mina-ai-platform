@@ -89,14 +89,14 @@ export async function readSocialTokenConnection({
   if (!db?.prepare || !encryptionKey) throw new Error("social_token_vault_unavailable");
   if (!requiredText(connectionId) || !requiredText(ownerId)) return null;
   const row = await db.prepare(
-    "SELECT provider, encrypted_payload_json, access_expires_at, version FROM mina_social_token_vault WHERE connection_id = ? AND owner_id = ? AND status = 'active'"
+    "SELECT provider, encrypted_payload_json, access_expires_at, version, created_at, updated_at FROM mina_social_token_vault WHERE connection_id = ? AND owner_id = ? AND status = 'active'"
   ).bind(connectionId, ownerId).first();
   if (!row) return null;
   try {
     const payload = await decryptPayload(row.encrypted_payload_json, encryptionKey, ownerId, connectionId, cryptoApi);
     if (!PROVIDERS.has(row.provider) || !requiredText(payload.accessToken, 16_384)
       || !requiredText(payload.providerAccountId)) return null;
-    return { provider: row.provider, tokenSet: payload, accessExpiresAt: Number(row.access_expires_at), version: Number(row.version) };
+    return { provider: row.provider, tokenSet: payload, accessExpiresAt: Number(row.access_expires_at), version: Number(row.version), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at) };
   } catch {
     return null;
   }

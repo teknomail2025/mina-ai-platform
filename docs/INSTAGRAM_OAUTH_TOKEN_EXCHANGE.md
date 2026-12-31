@@ -21,10 +21,11 @@ Provider response bodies, authorization codes, app secrets and tokens are never 
 
 ## Not implemented
 
-- No HTTP start or callback route invokes this module yet.
-- No callback state/session verification or one-time transaction consumption is performed here.
-- No token vault persistence, refresh job, disconnect or provider-side revocation is wired.
-- No live account connection or publishing is enabled.
+- The authenticated start and public callback routes now invoke this module through `social-instagram-oauth-routes.mjs`.
+- The callback verifies signed session-bound state, rechecks the initiating admin session, and atomically consumes the one-time D1 transaction.
+- The callback persists the returned long-lived token directly through the encrypted token vault; the browser receives connection metadata only.
+- A separate token-refresh module exists, but no scheduled refresh job, disconnect/provider-side revocation or publishing adapter is wired.
+- No live account connection or publishing has been performed.
 
 ## Official reference
 
