@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildSocialOAuthAuthorizationUrl, SOCIAL_OAUTH_PROVIDERS } from "../src/social-oauth-provider-config.mjs";
 
 const transaction = {
-  state: "A".repeat(43),
+  state: "A".repeat(43) + "." + "C".repeat(43),
   codeChallenge: "B".repeat(43),
   codeChallengeMethod: "S256"
 };
@@ -25,6 +25,16 @@ const envFor = provider => ({
 
 test("exposes only the four supported social providers", () => {
   assert.deepEqual(SOCIAL_OAUTH_PROVIDERS, ["x", "instagram", "facebook", "reddit"]);
+});
+
+test("accepts a session-bound signed state envelope in provider authorization URLs", () => {
+  const result = buildSocialOAuthAuthorizationUrl({ provider: "x", env: envFor("x"), transaction });
+  assert.equal(result.valid, true);
+  assert.equal(new URL(result.authorizationUrl).searchParams.get("state"), transaction.state);
+});
+
+test("rejects malformed state envelopes", () => {
+  assert.equal(buildSocialOAuthAuthorizationUrl({ provider: "x", env: envFor("x"), transaction: { ...transaction, state: "bad state" } }).reason, "social_oauth_transaction_invalid");
 });
 
 test("builds X authorization URL with S256 PKCE and least-privilege publishing scopes", () => {
