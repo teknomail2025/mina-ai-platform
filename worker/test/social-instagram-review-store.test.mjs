@@ -58,7 +58,8 @@ test("never persists an unapproved or incomplete review as approved", async () =
   });
   assert.equal(saved.status, "rejected");
   assert.equal(rows[0].args[1], "rejected");
-  assert.equal(rows[0].args[4], null);
+  assert.equal(rows[0].args[3], null);
+  assert.match(rows[0].args[4], /"riskLevel":"high"/);
 });
 
 test("rejects non-Instagram records so this store cannot mint other platform approvals", async () => {
