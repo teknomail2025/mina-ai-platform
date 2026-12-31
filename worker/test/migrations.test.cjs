@@ -56,3 +56,12 @@ test("social OAuth transaction migration stores only hashed state and encrypted 
   assert.match(oauthMigration, /expires_at - created_at <= 900000/);
   assert.doesNotMatch(oauthMigration, /access_token|refresh_token|client_secret/i);
 });
+
+test("social token vault stores encrypted payloads and no plaintext token columns", () => {
+  const vaultMigration = fs.readFileSync(path.join(__dirname, "../migrations/0015_social_token_vault.sql"), "utf8");
+  assert.match(vaultMigration, /CREATE TABLE IF NOT EXISTS mina_social_token_vault/);
+  assert.match(vaultMigration, /encrypted_payload_json TEXT NOT NULL/);
+  assert.match(vaultMigration, /provider_account_hash TEXT NOT NULL/);
+  assert.match(vaultMigration, /UNIQUE\(provider, provider_account_hash\)/);
+  assert.doesNotMatch(vaultMigration, /access_token|refresh_token|client_secret/i);
+});
