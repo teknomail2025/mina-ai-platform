@@ -93,7 +93,7 @@ export async function handlePublicSocialMediaRequest({ request, url, env, now = 
       "SELECT id, owner_id, object_key, mime_type, size_bytes, sha256, status, expires_at FROM mina_social_media_assets WHERE id = ?"
     ).bind(id).first();
     if (!row || row.status !== "active" || row.mime_type !== "image/jpeg"
-      || Number(row.expires_at) <= now() || !/^social-media\\/[0-9a-f-]{36}\\.jpg$/i.test(row.object_key)) {
+      || Number(row.expires_at) <= now() || !new RegExp("^social-media/[0-9a-f-]{36}[.]jpg$", "i").test(row.object_key)) {
       return response(404, "media_not_found");
     }
     const object = await env.MINA_FILES.get(row.object_key);
