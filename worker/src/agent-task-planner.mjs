@@ -53,7 +53,9 @@ export function summarizeAgentTasks(tasks,now=Date.now()) {
 }
 export function decomposeAgentTask({ task, subtasks, maxSubtasks = 10 } = {}) {
  if (!task || typeof task.id !== "string" || !SAFE_ID.test(task.id)) return { valid: false, reason: "invalid_parent_task" };
- if (!Array.isArray(subtasks) || subtasks.length < 2 || subtasks.length > Math.min(10, Math.max(2, maxSubtasks))) return { valid: false, reason: "invalid_subtask_count" };
+ const requestedLimit = Number.isInteger(maxSubtasks) ? maxSubtasks : 10;
+ const subtaskLimit = Math.min(10, Math.max(2, requestedLimit));
+ if (!Array.isArray(subtasks) || subtasks.length < 2 || subtasks.length > subtaskLimit) return { valid: false, reason: "invalid_subtask_count" };
  const ids = new Set();
  const normalized = [];
  for (const item of subtasks) {
