@@ -1,0 +1,34 @@
+# Instagram Login token exchange module
+
+This module implements the server-side Instagram Login authorization-code exchange and upgrades the short-lived Instagram User token to a long-lived token.
+
+## Required Cloudflare Worker configuration
+
+- `SOCIAL_INSTAGRAM_CLIENT_ID` — Instagram App ID.
+- `SOCIAL_INSTAGRAM_CLIENT_SECRET` — Instagram App Secret; configure as a Cloudflare secret, never as a source-controlled variable.
+- `SOCIAL_INSTAGRAM_REDIRECT_URI` — exact registered HTTPS callback URI.
+- `SOCIAL_INSTAGRAM_SCOPES` — exactly `instagram_business_basic instagram_business_content_publish`.
+
+## Implemented behavior
+
+1. Sends the authorization code to `https://api.instagram.com/oauth/access_token` using a server-side multipart form.
+2. Validates the returned Instagram-scoped user ID and the exact minimal granted permission set.
+3. Exchanges the short-lived token at `https://graph.instagram.com/access_token` using `grant_type=ig_exchange_token`.
+4. Validates bearer token type and a bounded positive expiry.
+5. Returns an internal token-vault payload with account ID, long-lived access token, expiry and granted scopes. Instagram does not return a separate refresh token in this flow; the long-lived token is refreshed through Meta's dedicated refresh endpoint in a later module.
+
+Provider response bodies, authorization codes, app secrets and tokens are never included in error results. The caller must persist the returned token directly through the encrypted social token vault and must never serialize it into a browser response, logs, analytics or audit payloads.
+
+## Not implemented
+
+- No HTTP start or callback route invokes this module yet.
+- No callback state/session verification or one-time transaction consumption is performed here.
+- No token vault persistence, refresh job, disconnect or provider-side revocation is wired.
+- No live account connection or publishing is enabled.
+
+## Official reference
+
+Meta Business Login for Instagram:
+https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login/
+
+The guide specifies the OAuth scope values, authorization-code exchange endpoint, long-lived token exchange, server-side use of the app secret, and the 60-day token lifetime/refresh flow.
