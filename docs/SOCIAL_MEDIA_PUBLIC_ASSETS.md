@@ -52,3 +52,23 @@ Do not use a preview hostname for real publishing. Configure a stable production
 - No video/Reels processing, animated GIF preservation, alt text, or platform-specific crop presets.
 - The direct JPEG fallback (when Images binding is absent) validates the file signature and size but does not decode pixels or resize; use the Images binding before accepting untrusted JPEGs in a production publishing workflow.
 - A local mock verifies application behavior but does not replace a real Cloudflare Images binding test. A real preview test is required after the account binding and billing are enabled.
+
+
+## Instagram draft integration
+
+After uploading one or more images to `POST /api/social/media`, use the returned asset `id` values to create a draft:
+
+```json
+{
+  "brief": "Mina AI'nin yeni özelliğini tanıt.",
+  "mediaAssetIds": ["123e4567-e89b-42d3-a456-426614174000"]
+}
+```
+
+The Instagram draft route resolves each ID server-side and requires:
+- The asset belongs to the currently authenticated admin owner.
+- The registry row is active, unexpired and marked as JPEG.
+- The object key exactly matches the dedicated social-media UUID path.
+- The configured public HTTPS origin matches the exact host allowlist.
+
+The route constructs the media URLs itself. It rejects requests that mix `mediaAssetIds` with caller-supplied `media` URLs. Existing allowlisted `media` URLs remain supported for backwards compatibility. The normal content generator and independent reviewer still run; this route creates a draft only and never publishes.
