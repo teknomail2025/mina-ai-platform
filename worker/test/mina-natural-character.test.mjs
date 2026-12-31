@@ -22,7 +22,7 @@ test("Mina may describe learning and capabilities only when evidenced", () => {
 
 test("Mina's social metrics and publishing claims require platform evidence", () => {
   assert.match(workerPrompt, /bağlı platformdan alınmış güncel veriye dayanarak/);
-  assert.match(workerPrompt, /platformdan başarılı yanıt alınmadan iddia etmez/);
+  assert.match(characterContract, /platformdan başarılı yanıt alınmadan iddia etmez/);
 });
 
 test("Mina remains transparent that she is AI and does not claim human consciousness", () => {
