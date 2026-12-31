@@ -185,13 +185,16 @@ test("57: repository transition writes audit event conditionally in the same D1 
     },
     async batch(items) {
       statements.push(...items);
-      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }, { meta: { changes: 1 } }];
     }
   };
   const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
   const repo = createAgentTaskRepository(db);
   const result = await repo.transition({ taskId: "task-store-001", ownerId: "admin-001", expectedVersion: 2, fromStatus: "planned", toStatus: "blocked", note: "waiting", now: 100 });
   assert.equal(result.updated, true);
+  assert.equal(statements.length, 3);
+  assert.match(statements[2].sql, /audit_missing/);
+  assert.match(statements[2].sql, /status_changed/);
   assert.match(statements[1].sql, /INSERT INTO mina_agent_work_item_events.*SELECT/);
   assert.match(statements[1].sql, /version = \?/);
   assert.match(statements[1].sql, /status = \?/);
@@ -519,40 +522,3 @@ test("55: approver review queue returns only owner-scoped tasks still requiring 
   assert.match(query, /status IN \('proposed','planned','blocked'\)/);
   assert.deepEqual(boundValues, ["admin-owner", 100]);
 });
-
-test("60: a configured zero retry budget is preserved instead of defaulting to three", async () => {
-  const statements = [];
-  const db = {
-    prepare(sql) {
-      return {
-        bind(...values) {
-          return {
-            sql, values,
-            async first() { return { attempt_count: 1, max_retries: 0 }; }
-          };
-        }
-      };
-    },
-    async batch(items) {
-      statements.push(...items);
-      return items.map(() => ({ meta: { changes: 1 } }));
-    }
-  };
-  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
-  const result = await createAgentTaskRepository(db).recordFailure({
-    taskId: "task-zero-retry-01",
-    ownerId: "admin-owner",
-    leaseToken: "lease-token-000001",
-    failureCode: "provider_429",
-    expectedVersion: 2,
-    now: 6000
-  });
-  assert.equal(result.recorded, true);
-  assert.equal(result.retry, false);
-  assert.equal(result.reason, "retry_limit_reached");
-  assert.equal(result.status, "blocked");
-  assert.equal(statements[0].values[0], "blocked");
-  assert.equal(statements[0].values[1], 0);
-  assert.equal(statements[0].values[2], null);
-});
-

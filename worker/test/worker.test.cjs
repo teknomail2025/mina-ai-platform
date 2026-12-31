@@ -490,7 +490,11 @@ test("agent task API persists owner-scoped tasks, enforces idempotency, and uses
         const row = rows.get(id);
         if (!row || row.owner_id !== ownerId || row.version !== expectedVersion || row.status !== fromStatus) return [changed(0), changed(0)];
         Object.assign(row, { status, last_error: note, version: row.version + 1, updated_at: now });
-        return [changed(1), changed(1)];
+        const audit = statements[1];
+        if (!audit.sql.startsWith("INSERT INTO mina_agent_work_item_events")) throw new Error("Missing status audit statement");
+        const guard = statements[2];
+        if (!guard?.sql.includes("audit_missing")) throw new Error("Missing status audit guard");
+        return [changed(1), changed(1), changed(1)];
       }
       if (statement.sql.startsWith("INSERT INTO mina_task_approver_mfa_state")) {
         const [approverId,step,approvalId,updatedAt]=values;
