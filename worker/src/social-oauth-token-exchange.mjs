@@ -10,12 +10,12 @@ const MAX_TOKEN_LIFETIME_SECONDS = 61 * 24 * 60 * 60;
 
 function parseGrantedScopes(value) {
   if (typeof value !== "string" || !value.trim()) return [];
-  return [...new Set(value.split(/[\\s,]+/).filter(Boolean))];
+  return [...new Set(value.split(/[\s,]+/).filter(Boolean))];
 }
 
 function validOpaque(value, maxLength = MAX_TOKEN_LENGTH) {
   return typeof value === "string" && value.length > 0 && value.length <= maxLength
-    && !/[\\u0000-\\u001f\\u007f]/.test(value);
+    && !/[\u0000-\u001f\u007f]/.test(value);
 }
 
 async function readJson(response) {
