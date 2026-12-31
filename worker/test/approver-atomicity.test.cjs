@@ -322,6 +322,41 @@ test("status transitions revoke prior approval and restore the task to the indep
   }
 });
 
+test("task claim rolls back its lease when the claimed audit event is suppressed", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seedConsumedApproval("task-claim-audit-rollback", { expiresAt: now + 60000 });
+    harness.sqlite.exec(`
+      CREATE TRIGGER suppress_claimed_audit
+      BEFORE INSERT ON mina_agent_work_item_events
+      WHEN NEW.event = 'claimed'
+      BEGIN
+        SELECT RAISE(IGNORE);
+      END;
+    `);
+
+    const result = await harness.repository.claim({
+      taskId: "task-claim-audit-rollback",
+      ownerId: "request-owner",
+      leaseToken: "lease-token-audit-0001",
+      now
+    });
+    assert.deepEqual(result, { claimed: false, reason: "event_record_failed" });
+
+    const task = harness.sqlite.prepare(
+      "SELECT status, version, lease_token, lease_until, attempt_count FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-claim-audit-rollback");
+    assert.deepEqual({ ...task }, {
+      status: "planned", version: 2, lease_token: null, lease_until: null, attempt_count: 0
+    });
+    assert.equal(harness.sqlite.prepare(
+      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'claimed'"
+    ).get("task-claim-audit-rollback").count, 0);
+  } finally {
+    harness.close();
+  }
+});
+
 test("task claim rejects expired and fingerprint-mismatched approvals but accepts exact live evidence", async () => {
   const harness = createD1Harness();
   try {
