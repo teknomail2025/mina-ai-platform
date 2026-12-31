@@ -15,16 +15,16 @@ test("creates S256 PKCE material and verifies the matching OAuth state", async (
   assert.equal(tx.codeChallenge.length, 43);
   assert.equal(tx.codeChallengeMethod, "S256");
   assert.deepEqual(
-    verifySocialOAuthCallback({ transaction: tx, returnedState: tx.state, now: tx.createdAt + 1000 }),
+    await verifySocialOAuthCallback({ transaction: tx, returnedState: tx.state, now: tx.createdAt + 1000, cryptoApi: webcrypto }),
     { valid: true, codeVerifier: tx.codeVerifier }
   );
 });
 
 test("rejects state mismatch, expiry, and malformed PKCE transactions", async () => {
   const tx = await createSocialOAuthTransaction({ cryptoApi: webcrypto, now: 1_800_000_000_000 });
-  assert.equal(verifySocialOAuthCallback({ transaction: tx, returnedState: "attacker-state", now: tx.createdAt + 1000 }).reason, "state_mismatch");
-  assert.equal(verifySocialOAuthCallback({ transaction: tx, returnedState: tx.state, now: tx.expiresAt + 1 }).reason, "transaction_expired");
-  assert.equal(verifySocialOAuthCallback({ transaction: { ...tx, codeChallengeMethod: "plain" }, returnedState: tx.state, now: tx.createdAt + 1000 }).reason, "pkce_transaction_invalid");
+  assert.equal((await verifySocialOAuthCallback({ transaction: tx, returnedState: "attacker-state", now: tx.createdAt + 1000, cryptoApi: webcrypto })).reason, "state_mismatch");
+  assert.equal((await verifySocialOAuthCallback({ transaction: tx, returnedState: tx.state, now: tx.expiresAt + 1, cryptoApi: webcrypto })).reason, "transaction_expired");
+  assert.equal((await verifySocialOAuthCallback({ transaction: { ...tx, codeChallengeMethod: "plain" }, returnedState: tx.state, now: tx.createdAt + 1000, cryptoApi: webcrypto })).reason, "pkce_transaction_invalid");
 });
 
 test("rejects excessive or invalid OAuth transaction lifetimes", async () => {
