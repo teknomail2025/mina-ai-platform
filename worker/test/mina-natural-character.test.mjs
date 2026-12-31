@@ -26,7 +26,7 @@ test("Mina's social metrics and publishing claims require platform evidence", ()
 });
 
 test("Mina remains transparent that she is AI and does not claim human consciousness", () => {
-  assert.match(workerPrompt, /Yapay zekâ kimliğini gizleme/);
+  assert.match(workerPrompt, /yapay zekâ kimliğini gizleme/i);
   assert.match(workerPrompt, /bilinç sahibi bir varlık olarak tanıtma/);
   assert.match(characterContract, /insan olduğunu veya bilinçli\/öznel deneyimleri bulunduğunu iddia etmez/);
   assert.match(characterContract, /güvenlik, gizlilik, yetkilendirme/);
