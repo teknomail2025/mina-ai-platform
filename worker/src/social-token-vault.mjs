@@ -20,7 +20,7 @@ function normalizeTokenSet(provider, tokenSet, { allowedScopes, requiredScopes, 
     || !requiredText(tokenSet.accessToken, 16_384)
     || tokenSet.accessToken.length < 8
     || (tokenSet.refreshToken != null && !requiredText(tokenSet.refreshToken, 16_384))
-    || (tokenSet.tokenType != null && tokenSet.tokenType.toLowerCase() !== "bearer")
+    || (tokenSet.tokenType != null && (typeof tokenSet.tokenType !== "string" || tokenSet.tokenType.toLowerCase() !== "bearer"))
     || !Number.isSafeInteger(tokenSet.accessExpiresAt) || tokenSet.accessExpiresAt <= now
     || (tokenSet.refreshTokenExpiresAt != null
       && (!Number.isSafeInteger(tokenSet.refreshTokenExpiresAt) || tokenSet.refreshTokenExpiresAt <= now))
