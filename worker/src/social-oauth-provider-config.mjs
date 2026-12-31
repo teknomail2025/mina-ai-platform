@@ -74,7 +74,8 @@ export function buildSocialOAuthAuthorizationUrl({ provider, env, transaction } 
   if (!definition.requiredScopes.every(scope => scopeCheck.scopes.includes(scope))) {
     return { valid: false, reason: "social_oauth_required_scope_missing" };
   }
-  if (!transaction || !/^[A-Za-z0-9_-]{43}$/.test(transaction.state || "")) {
+  if (!transaction || typeof transaction.state !== "string" || transaction.state.length > 2048
+    || !/^[A-Za-z0-9_-]{43}(?:\.[A-Za-z0-9_-]{43})?$/.test(transaction.state)) {
     return { valid: false, reason: "social_oauth_transaction_invalid" };
   }
   if (definition.pkce && (!/^[A-Za-z0-9_-]{43}$/.test(transaction.codeChallenge || "")

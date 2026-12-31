@@ -1,6 +1,6 @@
 # Mina AI — social OAuth provider authorization configuration
 
-This module builds authorization URLs for the four social providers using fixed provider endpoints, server-owned client IDs, exact HTTPS callback URLs and least-privilege scopes. It does not perform token exchange or publish content.
+This module builds authorization URLs for the four social providers using fixed provider endpoints, server-owned client IDs, exact HTTPS callback URLs and least-privilege scopes. Its `state` input accepts either the 43-character transaction nonce during isolated primitive tests or the signed session-bound envelope produced by `social-oauth-session-state.mjs`; production route integration must pass the signed envelope. It does not perform token exchange or publish content.
 
 ## Required Worker environment configuration
 
@@ -34,7 +34,7 @@ The module validates all configured scopes against a per-provider allowlist and 
 ## Not implemented by this module
 
 - No authenticated HTTP route invokes this builder yet.
-- No callback cookie/session-binding flow is wired.
+- No callback route is wired yet; the provider URL builder now accepts the signed session-bound state envelope from `social-oauth-session-state.mjs`.
 - No authorization-code exchange or provider client-secret usage.
 - No encrypted provider access/refresh token vault.
 - No account identity validation, granted-scope reconciliation, revocation or live publishing.
