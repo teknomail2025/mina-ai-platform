@@ -569,15 +569,23 @@ test("expired lease recovery blocks missing checkpoints and plans saved checkpoi
   try {
     harness.seed("task-recover-no-checkpoint");
     harness.seed("task-recover-with-checkpoint");
+    harness.seed("task-recover-malformed-checkpoint");
+    harness.seed("task-recover-array-checkpoint");
     harness.sqlite.prepare(
       "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
     ).run(now - 1000, "independent-reviewer", "lease-no-checkpoint-001", now - 1, null, "task-recover-no-checkpoint");
     harness.sqlite.prepare(
       "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
     ).run(now - 1000, "independent-reviewer", "lease-with-checkpoint-01", now - 1, JSON.stringify({ step: 2, cursor: "safe-point" }), "task-recover-with-checkpoint");
+    harness.sqlite.prepare(
+      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
+    ).run(now - 1000, "independent-reviewer", "lease-malformed-checkpoint", now - 1, "{broken", "task-recover-malformed-checkpoint");
+    harness.sqlite.prepare(
+      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
+    ).run(now - 1000, "independent-reviewer", "lease-array-checkpoint", now - 1, JSON.stringify([{ step: 2 }]), "task-recover-array-checkpoint");
 
     const result = await harness.repository.recoverExpired({ now, limit: 10 });
-    assert.deepEqual(result, { recovered: 2 });
+    assert.deepEqual(result, { recovered: 4 });
 
     const withoutCheckpoint = harness.sqlite.prepare(
       "SELECT status, version, requires_approval, approved_at, approved_by, lease_token, lease_until FROM mina_agent_work_items WHERE id = ?"
@@ -596,10 +604,20 @@ test("expired lease recovery blocks missing checkpoints and plans saved checkpoi
       checkpoint_json: JSON.stringify({ step: 2, cursor: "safe-point" })
     });
 
+    for (const taskId of ["task-recover-malformed-checkpoint", "task-recover-array-checkpoint"]) {
+      const invalidCheckpoint = harness.sqlite.prepare(
+        "SELECT status, version, requires_approval, approved_at, approved_by, lease_token, lease_until FROM mina_agent_work_items WHERE id = ?"
+      ).get(taskId);
+      assert.deepEqual({ ...invalidCheckpoint }, {
+        status: "blocked", version: 3, requires_approval: 1,
+        approved_at: null, approved_by: null, lease_token: null, lease_until: null
+      });
+    }
+
     const events = harness.sqlite.prepare(
       "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE event = 'lease_recovered'"
     ).get();
-    assert.equal(events.count, 2);
+    assert.equal(events.count, 4);
     assert.equal(harness.sqlite.prepare(
       "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'lease_recovered'"
     ).get("task-recover-with-checkpoint").count, 1);
