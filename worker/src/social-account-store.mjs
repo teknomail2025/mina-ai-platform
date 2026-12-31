@@ -35,7 +35,7 @@ export async function upsertSocialAccountConnection({
   }
   const id = cryptoApi.randomUUID();
   const row = await db.prepare(
-    "INSERT INTO mina_social_accounts (id, platform, provider_account_id, display_name, connected, enabled, created_at, updated_at, owner_id, token_connection_id) VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?) ON CONFLICT(platform, provider_account_id) DO UPDATE SET owner_id = excluded.owner_id, token_connection_id = excluded.token_connection_id, connected = 1, display_name = COALESCE(excluded.display_name, mina_social_accounts.display_name), updated_at = excluded.updated_at WHERE mina_social_accounts.owner_id = excluded.owner_id RETURNING id, platform, provider_account_id, display_name, connected, enabled, token_connection_id, created_at, updated_at"
+    "INSERT INTO mina_social_accounts (id, platform, provider_account_id, display_name, connected, enabled, created_at, updated_at, owner_id, token_connection_id) VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?) ON CONFLICT(platform, provider_account_id) DO UPDATE SET owner_id = excluded.owner_id, token_connection_id = excluded.token_connection_id, connected = 1, display_name = COALESCE(excluded.display_name, mina_social_accounts.display_name), updated_at = excluded.updated_at WHERE mina_social_accounts.owner_id = excluded.owner_id OR mina_social_accounts.owner_id = '' RETURNING id, platform, provider_account_id, display_name, connected, enabled, token_connection_id, created_at, updated_at"
   ).bind(id, provider, providerAccountId, displayName, now, now, ownerId, tokenConnectionId).first();
   if (!row) throw new Error("social_account_owned_by_another_admin");
   return mapAccount(row);
