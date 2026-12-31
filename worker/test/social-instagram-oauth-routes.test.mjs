@@ -17,7 +17,7 @@ const baseEnv = {
 };
 
 function memoryDb() {
-  const state = { oauth: null, session: { jti }, sessionReads: 0, vault: null, consumed: false };
+  const state = { oauth: null, session: { jti }, sessionReads: 0, vault: null, account: null, consumed: false };
   return {
     state,
     prepare(sql) {
@@ -41,6 +41,14 @@ function memoryDb() {
             },
             first: async () => {
               if (sql.includes("SELECT jti FROM mina_admin_sessions")) { state.sessionReads++; return state.session; }
+              if (sql.includes("INSERT INTO mina_social_accounts")) {
+                state.account = {
+                  id: args[0], platform: args[1], provider_account_id: args[2],
+                  display_name: args[3], created_at: args[4], updated_at: args[5],
+                  owner_id: args[6], token_connection_id: args[7], connected: 1, enabled: 0
+                };
+                return { ...state.account };
+              }
               if (sql.includes("UPDATE mina_social_oauth_transactions")) {
                 if (!state.oauth || state.consumed || args[1] !== state.oauth.state_hash
                   || args[2] !== state.oauth.session_jti || args[3] !== state.oauth.provider
@@ -111,6 +119,9 @@ test("completes callback, persists only encrypted token material, and rejects re
   assert.equal(result.status, 200);
   assert.equal(result.body.connected, true);
   assert.equal(result.body.provider, "instagram");
+  assert.equal(result.body.enabled, false);
+  assert.equal(db.state.account.provider_account_id, "17840000000000000");
+  assert.equal(db.state.account.token_connection_id, result.body.connectionId);
   assert.equal(db.state.vault.status, "active");
   assert.notEqual(db.state.vault.encrypted_payload_json, "long-lived-instagram-token");
   assert.equal(db.state.consumed, true);
