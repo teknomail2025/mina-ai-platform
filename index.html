@@ -113,6 +113,7 @@
               <button class="tool-button" type="button" id="imageBtn" title="Resim yükle">🖼 Resim ekle</button>
               <button class="tool-button" type="button" id="cameraBtn" title="Kamerayı aç ve fotoğraf çek">📷 Kamerayla çek</button>
               <button class="tool-button" type="button" id="imageGenerateBtn" title="Yapay zekâ ile resim üret">🎨 Resim üret</button>
+              <button class="tool-button" type="button" id="socialMediaBtn" title="Sosyal medya içerik taslağı oluştur">📣 Sosyal medya</button>
               <button class="tool-button" type="button" id="steamBtn" title="Steam oyunlarında ara">🎮 Steam</button>
               <button class="tool-button" type="button" id="webBtn" title="İnternette kaynaklı araştırma yap">🌐 Web ara</button>
               <button class="tool-button" type="button" id="githubBtn" title="GitHub bağlantı durumu">GitHub</button>
@@ -129,6 +130,23 @@
    </main>
   </div>
   <section class="workspace-dialog" id="workspaceDialog" hidden role="dialog" aria-modal="true" aria-labelledby="workspaceDialogTitle"><div class="workspace-dialog-card"><button type="button" id="workspaceDialogClose" class="workspace-dialog-close" aria-label="Kapat">×</button><h2 id="workspaceDialogTitle"></h2><div id="workspaceDialogContent"></div></div></section>
+  <section class="workspace-dialog" id="socialMediaDialog" hidden role="dialog" aria-modal="true" aria-labelledby="socialMediaTitle">
+    <div class="workspace-dialog-card social-media-card">
+      <button type="button" id="socialMediaClose" class="workspace-dialog-close" aria-label="Kapat">×</button>
+      <h2 id="socialMediaTitle">Instagram içerik taslağı</h2>
+      <p class="settings-intro">Görselleri yükle; Mina açıklamayı hazırlayıp güvenlik incelemesinden geçirsin. Bu ekran yalnızca taslak oluşturur, paylaşım yapmaz.</p>
+      <form id="socialMediaForm">
+        <label class="social-media-label" for="socialMediaBrief">İçerik özeti</label>
+        <textarea id="socialMediaBrief" rows="3" maxlength="4000" required placeholder="Neyi tanıtmak veya anlatmak istiyoruz?"></textarea>
+        <label class="social-media-label" for="socialMediaFiles">Görseller (en fazla 10)</label>
+        <input id="socialMediaFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+        <p class="social-media-hint">Her görsel en fazla 8 MB. PNG/WebP dönüşümü için sunucuda Images hizmetinin etkin olması gerekir.</p>
+        <button id="socialMediaCreate" type="submit">Taslak oluştur</button>
+      </form>
+      <p id="socialMediaStatus" class="social-media-status" role="status" aria-live="polite"></p>
+      <div id="socialMediaDraft" class="social-media-draft" hidden></div>
+    </div>
+  </section>
   <section class="live-voice" id="liveVoice" hidden role="dialog" aria-modal="true" aria-labelledby="liveVoiceTitle">
     <div class="live-voice-card">
       <button class="live-voice-close" id="liveVoiceClose" type="button" aria-label="Sesli sohbeti kapat">×</button>
@@ -146,6 +164,7 @@
   <script src="https://unpkg.com/mammoth@1.9.0/mammoth.browser.min.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./voice.js" defer></script>
+  <script src="./social-media.js" defer></script>
 </body>
 </html>
 
