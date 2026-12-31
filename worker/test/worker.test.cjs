@@ -15,7 +15,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
-  .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptValue)};\nconst MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyValue)};\nconst DEFAULT_MODEL =`);
+  .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};\nconst MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyForTests)};\nconst DEFAULT_MODEL =`);
 
 const env = {
   ALLOWED_ORIGINS: "https://teknomail2025.github.io",
