@@ -35,17 +35,21 @@ export function evaluateAgentTaskStart(task, allTasks, approval = null) {
 export async function createAgentTask({input,store,now=Date.now()}) {
  const v=validateAgentTask(input,now);
  if(!v.valid)return {created:false,reason:v.reason};
- if(typeof store?.create!=="function"||typeof store?.recordEvent!=="function")return {created:false,reason:"task_store_unavailable"};
+ // The adapter must commit the task and its audit event in one atomic transaction.
+ if(typeof store?.createWithEvent!=="function")return {created:false,reason:"atomic_task_store_unavailable"};
  if(typeof input.id!=="string"||!SAFE_ID.test(input.id))return {created:false,reason:"invalid_task_id"};
  const task={...v.task,id:input.id,createdAt:now,updatedAt:now};
- try { const r=await store.create(task); if(r?.created!==true)return {created:false,reason:"task_already_exists"}; await store.recordEvent({taskId:task.id,event:"created",status:"proposed",at:now}); return {created:true,task}; } catch { return {created:false,reason:"task_store_error"}; }
+ const event={taskId:task.id,event:"created",status:"proposed",at:now};
+ try { const r=await store.createWithEvent(task,event); if(r?.created!==true)return {created:false,reason:"task_already_exists"}; return {created:true,task}; } catch { return {created:false,reason:"task_store_error"}; }
 }
 export async function transitionAgentTask({task,nextStatus,allTasks,approval,store,note="",now=Date.now()}) {
  if(!task||!STATUS.has(task.status)||!TRANSITIONS[task.status]?.has(nextStatus))return {updated:false,reason:"invalid_status_transition"};
  if(nextStatus==="in_progress"){const g=evaluateAgentTaskStart(task,allTasks,approval);if(!g.allowed)return {updated:false,reason:g.reason,dependencies:g.dependencies};}
- if(typeof store?.update!=="function"||typeof store?.recordEvent!=="function")return {updated:false,reason:"task_store_unavailable"};
+ // The adapter must commit the state transition and audit event atomically.
+ if(typeof store?.updateWithEvent!=="function")return {updated:false,reason:"atomic_task_store_unavailable"};
  const updated={...task,status:nextStatus,updatedAt:now,lastNote:cleanText(note,500)};
- try {const r=await store.update(updated,task.updatedAt);if(r?.updated!==true)return {updated:false,reason:"concurrent_update"};await store.recordEvent({taskId:task.id,event:"status_changed",from:task.status,to:nextStatus,note:updated.lastNote,at:now});return {updated:true,task:updated};}catch{return {updated:false,reason:"task_store_error"};}
+ const event={taskId:task.id,event:"status_changed",from:task.status,to:nextStatus,note:updated.lastNote,at:now};
+ try {const r=await store.updateWithEvent(updated,task.updatedAt,event);if(r?.updated!==true)return {updated:false,reason:"concurrent_update"};return {updated:true,task:updated};}catch{return {updated:false,reason:"task_store_error"};}
 }
 export function summarizeAgentTasks(tasks,now=Date.now()) {
  const list=Array.isArray(tasks)?tasks:[];
