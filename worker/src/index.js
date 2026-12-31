@@ -3,6 +3,7 @@ import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-heal
 import { startInstagramOAuth, handleInstagramOAuthCallback } from "./social-instagram-oauth-routes.mjs";
 import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.mjs";
 import { handleSocialAccountRequest } from "./social-account-routes.mjs";
+import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -717,6 +718,13 @@ export default {
   if(socialAccountResponse) return json(
     socialAccountResponse.body, socialAccountResponse.status,
     {...cors,...socialAccountResponse.headers}
+  );
+  const instagramPublishResponse = await handleInstagramPublishRequest({
+    request, url, env, ownerId: String(env.ADMIN_USERNAME || ""), readJsonLimited
+  });
+  if(instagramPublishResponse) return json(
+    instagramPublishResponse.body, instagramPublishResponse.status,
+    {...cors,...instagramPublishResponse.headers}
   );
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
