@@ -4,6 +4,7 @@ import { persistSocialOAuthTransaction, consumeSocialOAuthTransaction } from "./
 import { buildSocialOAuthAuthorizationUrl, getSocialOAuthProviderDefinition } from "./social-oauth-provider-config.mjs";
 import { exchangeInstagramAuthorizationCode } from "./social-oauth-token-exchange.mjs";
 import { saveSocialTokenConnection } from "./social-token-vault.mjs";
+import { upsertSocialAccountConnection } from "./social-account-store.mjs";
 import { importUserDataKey } from "./user-data-encryption.mjs";
 
 const PROVIDER = "instagram";
@@ -157,10 +158,22 @@ export async function handleInstagramOAuthCallback({ request, env, now = Date.no
       cryptoApi,
       now
     });
+    const account = await upsertSocialAccountConnection({
+      db: env.MINA_DB,
+      ownerId: String(env.ADMIN_USERNAME),
+      provider: PROVIDER,
+      providerAccountId: exchanged.providerAccountId,
+      displayName: exchanged.accountName || null,
+      tokenConnectionId: saved.connectionId,
+      cryptoApi,
+      now
+    });
     return result(200, {
       connected: true,
       provider: PROVIDER,
+      accountId: account.id,
       connectionId: saved.connectionId,
+      enabled: account.enabled,
       accessExpiresAt: saved.accessExpiresAt,
       version: saved.version
     });
