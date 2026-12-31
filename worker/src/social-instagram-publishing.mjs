@@ -32,6 +32,36 @@ function providerEndpoint(version, accountId, suffix) {
   return API_HOST + "/" + version + "/" + encodeURIComponent(accountId) + "/" + suffix;
 }
 
+function containerStatusEndpoint(version, containerId) {
+  return API_HOST + "/" + version + "/" + encodeURIComponent(containerId)
+    + "?fields=status_code";
+}
+
+async function waitForContainerReady({
+  fetchImpl, version, containerId, token, sleepImpl, maxChecks = 5
+}) {
+  for (let check = 0; check < maxChecks; check += 1) {
+    const response = await fetchImpl(containerStatusEndpoint(version, containerId), {
+      method: "GET",
+      redirect: "error",
+      headers: { "Authorization": "Bearer " + token }
+    });
+    const payload = await parseJson(response);
+    if (!response?.ok || typeof payload?.status_code !== "string") {
+      throw new Error("instagram_container_status_unavailable");
+    }
+    if (payload.status_code === "FINISHED") return;
+    if (payload.status_code === "ERROR") throw new Error("instagram_container_processing_failed");
+    if (payload.status_code === "EXPIRED") throw new Error("instagram_container_expired");
+    if (payload.status_code === "PUBLISHED") throw new Error("instagram_container_already_published");
+    if (payload.status_code !== "IN_PROGRESS") {
+      throw new Error("instagram_container_status_unknown");
+    }
+    if (check < maxChecks - 1) await sleepImpl(60_000);
+  }
+  throw new Error("instagram_container_processing_timeout");
+}
+
 async function postJson(fetchImpl, url, token, body) {
   const response = await fetchImpl(url, {
     method: "POST",
@@ -64,14 +94,16 @@ export function createInstagramPublishingProvider({
   cryptoApi = globalThis.crypto,
   vaultReader = readSocialTokenConnection,
   keyImporter = importUserDataKey,
-  now = () => Date.now()
+  now = () => Date.now(),
+  sleepImpl = ms => new Promise(resolve => setTimeout(resolve, ms))
 } = {}) {
   return {
     async publish({ accountId, text, media, isAiGenerated = false } = {}) {
       if (!db?.prepare || typeof ownerId !== "string" || !ownerId.trim()
         || typeof connectionId !== "string" || !connectionId.trim()
         || typeof vaultKey !== "string" || !vaultKey
-        || typeof fetchImpl !== "function" || typeof now !== "function") {
+        || typeof fetchImpl !== "function" || typeof now !== "function"
+        || typeof sleepImpl !== "function") {
         throw new Error("instagram_publishing_configuration_invalid");
       }
       if (typeof text !== "string" || !text.trim() || text.length > MAX_CAPTION_LENGTH
@@ -155,6 +187,10 @@ export function createInstagramPublishingProvider({
           fetchImpl, providerEndpoint(version, accountId, "media"), token, carouselBody
         );
       }
+
+      await waitForContainerReady({
+        fetchImpl, version, containerId: creationId, token, sleepImpl
+      });
 
       const postId = await postJson(
         fetchImpl,
