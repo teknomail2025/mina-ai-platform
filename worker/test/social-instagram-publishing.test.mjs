@@ -49,7 +49,8 @@ test("publishes a single JPEG image using the Instagram Login container flow", a
   const provider = createProvider(async (url, options) => {
     calls.push({ url: String(url), options });
     assert.equal(options.headers.Authorization, "Bearer " + token);
-    if (options.method === "GET") return jsonResponse({ data: [{ quota_usage: 2, config: { quota_total: 50 } }] });
+    if (options.method === "GET" && String(url).includes("/content_publishing_limit")) return jsonResponse({ data: [{ quota_usage: 2, config: { quota_total: 50 } }] });
+    if (options.method === "GET") return jsonResponse({ status_code: "FINISHED" });
     const body = JSON.parse(options.body);
     if (String(url).endsWith("/media")) {
       assert.equal(body.image_url, oneImage[0]);
@@ -65,14 +66,17 @@ test("publishes a single JPEG image using the Instagram Login container flow", a
     accountId, text: "Mina'dan merhaba", media: oneImage, isAiGenerated: true
   });
   assert.deepEqual(result, { postId: "published-1" });
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
+  assert.ok(calls[2].url.includes("/container-1?fields=status_code"));
+  assert.ok(calls[3].url.endsWith("/media_publish"));
   assert.ok(calls[0].url.includes("/v27.0/" + accountId + "/content_publishing_limit"));
 });
 
 test("publishes carousel children first and applies AI disclosure only to the parent container", async () => {
   const created = [];
   const provider = createProvider(async (url, options) => {
-    if (options.method === "GET") return jsonResponse({ data: [{ quota_usage: 1, config: { quota_total: 50 } }] });
+    if (options.method === "GET" && String(url).includes("/content_publishing_limit")) return jsonResponse({ data: [{ quota_usage: 1, config: { quota_total: 50 } }] });
+    if (options.method === "GET") return jsonResponse({ status_code: "FINISHED" });
     const body = JSON.parse(options.body);
     if (String(url).endsWith("/media_publish")) {
       assert.deepEqual(body, { creation_id: "carousel-container" });
@@ -99,6 +103,63 @@ test("publishes carousel children first and applies AI disclosure only to the pa
   });
   assert.deepEqual(result, { postId: "carousel-post" });
   assert.equal(created.length, 3);
+});
+
+
+test("waits for an IN_PROGRESS container and publishes only after FINISHED", async () => {
+  const statuses = ["IN_PROGRESS", "FINISHED"];
+  const sleeps = [];
+  const calls = [];
+  const provider = createProvider(async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (options.method === "GET" && String(url).includes("/content_publishing_limit")) {
+      return jsonResponse({ data: [{ quota_usage: 0, config: { quota_total: 100 } }] });
+    }
+    if (options.method === "GET") return jsonResponse({ status_code: statuses.shift() });
+    if (String(url).endsWith("/media")) return jsonResponse({ id: "delayed-container" });
+    return jsonResponse({ id: "delayed-post" });
+  }, { sleepImpl: async ms => { sleeps.push(ms); } });
+
+  const result = await provider.publish({ accountId, text: "Wait until ready", media: oneImage });
+  assert.deepEqual(result, { postId: "delayed-post" });
+  assert.deepEqual(sleeps, [60_000]);
+  const statusIndex = calls.findIndex(call => call.url.includes("/delayed-container?fields=status_code"));
+  const publishIndex = calls.findIndex(call => call.url.endsWith("/media_publish"));
+  assert.ok(statusIndex >= 0 && publishIndex > statusIndex);
+});
+
+test("does not publish when container processing fails, expires or times out", async () => {
+  for (const [status, expected] of [
+    ["ERROR", /instagram_container_processing_failed/],
+    ["EXPIRED", /instagram_container_expired/]
+  ]) {
+    const provider = createProvider(async (url, options) => {
+      if (options.method === "GET" && String(url).includes("/content_publishing_limit")) {
+        return jsonResponse({ data: [{ quota_usage: 0, config: { quota_total: 100 } }] });
+      }
+      if (options.method === "GET") return jsonResponse({ status_code: status });
+      return jsonResponse({ id: "container-not-published" });
+    });
+    await assert.rejects(
+      provider.publish({ accountId, text: "Caption", media: oneImage }),
+      expected
+    );
+  }
+
+  let publishCalls = 0;
+  const timeoutProvider = createProvider(async (url, options) => {
+    if (options.method === "GET" && String(url).includes("/content_publishing_limit")) {
+      return jsonResponse({ data: [{ quota_usage: 0, config: { quota_total: 100 } }] });
+    }
+    if (options.method === "GET") return jsonResponse({ status_code: "IN_PROGRESS" });
+    if (String(url).endsWith("/media_publish")) publishCalls += 1;
+    return jsonResponse({ id: "container-timeout" });
+  }, { sleepImpl: async () => {} });
+  await assert.rejects(
+    timeoutProvider.publish({ accountId, text: "Caption", media: oneImage }),
+    /instagram_container_processing_timeout/
+  );
+  assert.equal(publishCalls, 0);
 });
 
 test("fails closed when the remote publishing quota is exhausted or unavailable", async () => {
