@@ -3,7 +3,7 @@ import { createSessionBoundSocialOAuthState, verifySessionBoundSocialOAuthState 
 import { persistSocialOAuthTransaction, consumeSocialOAuthTransaction } from "./social-oauth-store.mjs";
 import { buildSocialOAuthAuthorizationUrl, getSocialOAuthProviderDefinition } from "./social-oauth-provider-config.mjs";
 import { exchangeInstagramAuthorizationCode } from "./social-oauth-token-exchange.mjs";
-import { saveSocialTokenConnection } from "./social-token-vault.mjs";
+import { saveSocialTokenConnection, revokeSocialTokenConnection } from "./social-token-vault.mjs";
 import { upsertSocialAccountConnection } from "./social-account-store.mjs";
 import { importUserDataKey } from "./user-data-encryption.mjs";
 
@@ -158,16 +158,28 @@ export async function handleInstagramOAuthCallback({ request, env, now = Date.no
       cryptoApi,
       now
     });
-    const account = await upsertSocialAccountConnection({
-      db: env.MINA_DB,
-      ownerId: String(env.ADMIN_USERNAME),
-      provider: PROVIDER,
-      providerAccountId: exchanged.providerAccountId,
-      displayName: exchanged.accountName || null,
-      tokenConnectionId: saved.connectionId,
-      cryptoApi,
-      now
-    });
+    let account;
+    try {
+      account = await upsertSocialAccountConnection({
+        db: env.MINA_DB,
+        ownerId: String(env.ADMIN_USERNAME),
+        provider: PROVIDER,
+        providerAccountId: exchanged.providerAccountId,
+        displayName: exchanged.accountName || null,
+        tokenConnectionId: saved.connectionId,
+        cryptoApi,
+        now
+      });
+    } catch {
+      // Never leave a usable token behind if the account cannot be registered.
+      await revokeSocialTokenConnection({
+        db: env.MINA_DB,
+        connectionId: saved.connectionId,
+        ownerId: String(env.ADMIN_USERNAME),
+        now
+      });
+      throw new Error("instagram_account_registry_failed");
+    }
     return result(200, {
       connected: true,
       provider: PROVIDER,
