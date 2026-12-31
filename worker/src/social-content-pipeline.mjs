@@ -1,5 +1,6 @@
 import { validateSocialPost } from "./social-publishing.mjs";
 const LEVELS = new Set(["low", "medium", "high", "critical"]);
+const PLATFORMS = new Set(["x", "instagram", "facebook", "reddit"]);
 function reviewGate(r) {
   if (!r || typeof r !== "object" || r.allowed !== true) return { ok: false, reason: "review_rejected" };
   if (!LEVELS.has(r.riskLevel) || r.riskLevel !== "low") return { ok: false, reason: "risk_not_low" };
@@ -16,7 +17,7 @@ function scheduleAt(value, now) {
   return Number.isFinite(at) && at >= now - 60000 && at <= now + 90 * 86400000 ? { ok: true, at } : { ok: false };
 }
 export async function generateReviewAndPublishSocialContent({ request, generator, reviewer, publisher, scheduler, store, autoPublish = false, now = Date.now() }) {
-  if (!request || !["x", "instagram"].includes(String(request.platform || "").toLowerCase())) return { status: "rejected", reason: "unsupported_platform" };
+  if (!request || !PLATFORMS.has(String(request.platform || "").toLowerCase())) return { status: "rejected", reason: "unsupported_platform" };
   if (typeof request.brief !== "string" || !request.brief.trim() || request.brief.length > 4000) return { status: "rejected", reason: "invalid_brief" };
   if (typeof generator !== "function" || typeof reviewer !== "function" || typeof store?.save !== "function") return { status: "rejected", reason: "pipeline_dependencies_unavailable" };
   const schedule = scheduleAt(request.publishAt, now);
@@ -25,24 +26,24 @@ export async function generateReviewAndPublishSocialContent({ request, generator
   try { generated = await generator({ platform: request.platform, brief: request.brief.trim(), language: "tr", tone: "natural, respectful, transparent", avoidUnsupportedFacts: true, avoidSensitivePersonalData: true }); }
   catch { return { status: "failed", reason: "generation_unavailable" }; }
   if (!generated || typeof generated.text !== "string" || !generated.text.trim()) return { status: "rejected", reason: "empty_generated_content" };
-  const candidate = { platform: request.platform, text: generated.text, media: generated.media || [] };
+  const candidate = { platform: request.platform, title: generated.title, text: generated.text, media: generated.media || [] };
   const valid = validateSocialPost(candidate);
   if (!valid.valid) {
-    await store.save({ status: "rejected", platform: request.platform, reason: valid.reason, text: candidate.text, createdAt: now });
+    await store.save({ status: "rejected", platform: request.platform, reason: valid.reason, title: candidate.title, text: candidate.text, createdAt: now });
     return { status: "rejected", reason: valid.reason };
   }
   let review;
-  try { review = await reviewer({ platform: request.platform, text: valid.post.text, media: valid.post.media, brief: request.brief.trim(), language: "tr", checks: ["policy", "privacy", "unsupported_claims", "impersonation", "disclosure", "platform_rules"] }); }
+  try { review = await reviewer({ platform: request.platform, title: valid.post.title, text: valid.post.text, media: valid.post.media, brief: request.brief.trim(), language: "tr", checks: ["policy", "privacy", "unsupported_claims", "impersonation", "disclosure", "platform_rules"] }); }
   catch {
-    await store.save({ status: "blocked", platform: request.platform, reason: "review_unavailable", text: valid.post.text, createdAt: now });
+    await store.save({ status: "blocked", platform: request.platform, reason: "review_unavailable", title: valid.post.title, text: valid.post.text, createdAt: now });
     return { status: "blocked", reason: "review_unavailable" };
   }
   const gate = reviewGate(review);
   if (!gate.ok) {
-    await store.save({ status: "rejected", platform: request.platform, reason: gate.reason, text: valid.post.text, review, createdAt: now });
+    await store.save({ status: "rejected", platform: request.platform, reason: gate.reason, title: valid.post.title, text: valid.post.text, review, createdAt: now });
     return { status: "rejected", reason: gate.reason };
   }
-  const record = { platform: request.platform, text: valid.post.text, media: valid.post.media, status: "approved", policyVersion: gate.policyVersion, review, createdAt: now, scheduledAt: schedule.at };
+  const record = { platform: request.platform, title: valid.post.title, text: valid.post.text, media: valid.post.media, status: "approved", policyVersion: gate.policyVersion, review, createdAt: now, scheduledAt: schedule.at };
   if (autoPublish !== true) {
     await store.save({ ...record, status: "draft" });
     return { status: "draft", reason: "automatic_publishing_disabled" };
