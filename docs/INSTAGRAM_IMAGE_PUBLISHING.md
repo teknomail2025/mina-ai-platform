@@ -33,7 +33,7 @@ The shared publishing contract can carry `isAiGenerated: true`. The adapter maps
 Supported now:
 - One JPEG feed image.
 - A carousel of 2–10 JPEG images.
-- One MP4 Reel via the Instagram Login public `video_url` flow.
+- One MP4 Reel via the Instagram Login public `video_url` provider adapter (the HTTP publish route remains blocked until video-content review is implemented).
 - Caption text up to 2,200 characters.
 - Meta's live publishing quota check.
 - Bounded media-container readiness polling before publication.
@@ -69,3 +69,6 @@ Meta's documentation requires publicly accessible media URLs, describes the medi
 - Reels are not accepted as carousel children.
 
 Meta's Reel specification includes supported container/codec, frame-rate, dimensions, bitrate, duration and file-size requirements. This implementation checks only MP4's basic ISO-BMFF `ftyp` box and leaves full media validation to Meta; the user must upload a compatible file. See the official [IG User Media reference](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media) and [Content Publishing guide](https://developers.facebook.com/documentation/instagram-platform/content-publishing).
+
+
+**Reels publication safety gate:** The composer can upload a video and create a caption-reviewed Reel draft, and the provider adapter is covered by mocked tests. However, the current reviewer does not inspect video frames or audio. The HTTP publish route therefore returns `instagram_reel_media_review_not_implemented` for every Reel, even when its caption review is approved. Do not enable or bypass this guard until a real video-content review stage is implemented and tested.
