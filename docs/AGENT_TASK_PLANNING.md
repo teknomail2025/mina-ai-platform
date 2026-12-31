@@ -1,6 +1,9 @@
 Mina AI — görev planlama ve takip
 
 Yetenekler
+- Karmaşık görevleri 2–10 alt göreve ayırma; her alt göreve benzersiz kimlik, kısa açıklama ve bağımlılık atama.
+- Alt görev bağımlılıklarını doğrulama, döngüleri reddetme ve güvenli topolojik sırada sunma.
+- Alt görevleri yalnızca öneri olarak oluşturma; otomatik yürütme kapalı ve her alt görevde açık onay zorunlu.
 - Görev başlığı/açıklaması, öncelik, bitiş zamanı, etiketler ve bağımlılıkları doğrulama.
 - Öncelik ve yaklaşan bitiş tarihine göre kararlı sıralama.
 - Önerildi, planlandı, sürüyor, engellendi, tamamlandı ve iptal edildi durumları.
