@@ -8,6 +8,7 @@ const training = JSON.parse(fs.readFileSync(path.join(workerDir, "src/training.j
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
   .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
+  .replace('import { startInstagramOAuth, handleInstagramOAuthCallback } from "./social-instagram-oauth-routes.mjs";', 'const startInstagramOAuth = async () => ({ status: 501, body: { error: "not_in_cjs_harness" } }); const handleInstagramOAuthCallback = startInstagramOAuth;')
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");
 
 const env = {
