@@ -132,6 +132,11 @@ export async function handleInstagramPublishRequest({
   if (!review || review.content_hash !== hash || !validText(review.policy_version)) {
     return response(403, { error: "matching_approved_review_required" });
   }
+  // Caption review cannot inspect the actual video bytes yet. Keep Reel publication
+  // disabled until a real media-content review stage is integrated.
+  if ((body.mediaType || "image") === "reel") {
+    return response(403, { error: "instagram_reel_media_review_not_implemented" });
+  }
 
   const provider = providerFactory({
     db: env.MINA_DB,
