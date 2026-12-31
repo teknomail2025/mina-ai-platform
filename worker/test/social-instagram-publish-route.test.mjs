@@ -144,6 +144,8 @@ test("publishes only a Reel whose media type and MP4 URL match the approved revi
     mediaType: "reel", isAiGenerated: true
   };
   const hash = await hashInstagramApprovedContent(reelPost, cryptoApi);
+  const imageHash = await hashInstagramApprovedContent({ ...reelPost, mediaType: "image" }, cryptoApi);
+  assert.notEqual(hash, imageHash);
   const h = setup({ reviewHash: hash });
   const request = new Request(h.request.url, {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -153,9 +155,9 @@ test("publishes only a Reel whose media type and MP4 URL match the approved revi
     })
   });
   const result = await handleInstagramPublishRequest({ ...h.args, request });
-  assert.equal(result.status, 200);
-  assert.equal(h.calls.input.input.mediaType, "reel");
-  assert.equal(h.calls.input.input.media[0], reelPost.media[0]);
+  assert.equal(result.status, 403);
+  assert.equal(result.body.error, "instagram_reel_media_review_not_implemented");
+  assert.equal(h.calls.published, 0);
 });
 
 test("does not treat an image approval as approval for a Reel", async () => {
