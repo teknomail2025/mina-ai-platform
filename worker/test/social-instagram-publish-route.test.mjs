@@ -28,7 +28,10 @@ function setup({ enabled = true, reviewHash, account = null, publishResult } = {
       }};
     }
   };
-  const body = { accountId, reviewId, idempotencyKey: "mina-instagram-post-0001", ...post };
+  const body = {
+    accountId, reviewId, idempotencyKey: "mina-instagram-post-0001",
+    text: post.text, media: post.media, isAiGenerated: post.isAiGenerated
+  };
   const request = new Request("https://mina.example/api/social/publish/instagram", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
   });
