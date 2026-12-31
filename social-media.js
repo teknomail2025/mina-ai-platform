@@ -36,8 +36,8 @@
     filesInput.accept = isReel ? "video/mp4" : "image/jpeg,image/png,image/webp";
     filesInput.multiple = !isReel;
     if (fileHint) fileHint.textContent = isReel
-      ? "Tek MP4 video, en fazla 50 MB. Dosyanın Meta'nın Reels video özelliklerine uygun olması gerekir."
-      : "1–10 görsel, her biri en fazla 8 MB. PNG/WebP dönüşümü için sunucuda Images hizmeti gerekir.";
+      ? "Tek MP4 video, en fazla 50 MB. Mina açıklama metnini inceler; videonun kendisini henüz analiz etmez. Reels yayını bu inceleme tamamlanana kadar kapalıdır."
+      : "1–10 görsel, her biri en fazla 8 MB. Mina açıklama metnini inceler; görselin kendisi henüz otomatik analiz edilmez.";
     filesInput.value = "";
   }
   mediaTypeInput?.addEventListener("change", updateMediaInput);
@@ -130,7 +130,7 @@
         }
         draftPayload = { brief: brief.value.trim(), mediaType: "image", mediaAssetIds: assetIds };
       }
-      status.textContent = "Mina açıklamayı hazırlıyor ve güvenlik kontrolü yapıyor…";
+      status.textContent = "Mina açıklama metnini hazırlıyor ve güvenlik kontrolünden geçiriyor…";
       const response = await fetch(API_BASE + "/api/social/content/instagram/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -148,7 +148,7 @@
       mediaList.textContent = mediaType === "reel" ? "Güvenli video taslağı hazırlandı. İnceleme kimliği: " + result.reviewId : (result.media || []).length + " güvenli görsel hazırlandı. İnceleme kimliği: " + result.reviewId;
       draft.append(caption, mediaList);
       draft.hidden = false;
-      status.textContent = "Taslak oluşturuldu. Henüz hiçbir platformda paylaşılmadı.";
+      status.textContent = "Taslak oluşturuldu. Medya içeriği ayrıca incelenmeli; henüz hiçbir platformda paylaşılmadı.";
     } catch (error) {
       status.textContent = error?.message || "İşlem başarısız oldu.";
     } finally {
