@@ -86,7 +86,7 @@ export function buildSocialOAuthAuthorizationUrl({ provider, env, transaction } 
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("scope", scopeCheck.scopes.join(" "));
+  url.searchParams.set("scope", scopeCheck.scopes.join(provider === "instagram" || provider === "facebook" ? "," : " "));
   url.searchParams.set("state", transaction.state);
   if (provider === "reddit") url.searchParams.set("duration", "permanent");
   if (definition.pkce) {
