@@ -66,10 +66,16 @@ export async function verifySocialOAuthCallback({ transaction, returnedState, no
   if (now > transaction.expiresAt || now < transaction.createdAt - 30_000) return { valid: false, reason: "transaction_expired" };
   if (typeof transaction.codeVerifier !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(transaction.codeVerifier)
     || transaction.codeChallengeMethod !== "S256"
-    || typeof transaction.codeChallenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(transaction.codeChallenge)) {
+    || typeof transaction.codeChallenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(transaction.codeChallenge)
+    || typeof transaction.state !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(transaction.state)) {
     return { valid: false, reason: "pkce_transaction_invalid" };
   }
   if (!constantTimeEqual(transaction.state, returnedState)) return { valid: false, reason: "state_mismatch" };
+  if (!validCrypto(cryptoApi)) return { valid: false, reason: "web_crypto_unavailable" };
+  const digest = await cryptoApi.subtle.digest("SHA-256", new TextEncoder().encode(transaction.codeVerifier));
+  if (!constantTimeEqual(base64Url(new Uint8Array(digest)), transaction.codeChallenge)) {
+    return { valid: false, reason: "pkce_challenge_mismatch" };
+  }
   return { valid: true, codeVerifier: transaction.codeVerifier };
 }
 
