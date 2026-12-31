@@ -15,7 +15,7 @@ class MemoryD1 {
       bind(...args) { v = args; return this; },
       async run() {
         if (sql.startsWith("INSERT INTO mina_social_token_vault")) {
-          const [id, owner, provider, hash, encrypted, expires, status, version, created, updated] = [...v.slice(0,6), "active",1,...v.slice(5)];
+          const [id, owner, provider, hash, encrypted, expires, created, updated] = v;\n          const status = "active", version = 1;
           if ([...db.rows.values()].some(r => r.provider === provider && r.provider_account_hash === hash)) throw new Error("unique_provider_account");
           db.rows.set(id,{connection_id:id,owner_id:owner,provider,provider_account_hash:hash,encrypted_payload_json:encrypted,access_expires_at:expires,status,version,created_at:created,updated_at:updated});
           return {meta:{changes:1}};
@@ -27,7 +27,7 @@ class MemoryD1 {
           return {meta:{changes:1}};
         }
         if (sql.startsWith("UPDATE mina_social_token_vault SET encrypted_payload_json")) {
-          const [encrypted,expires,updated,id,owner,provider,status,version]=[...v,"active"];
+          const [encrypted,expires,updated,id,owner,provider,version]=v;
           const row=db.rows.get(id);
           if(!row||row.owner_id!==owner||row.provider!==provider||row.status!=="active"||row.version!==version)return {meta:{changes:0}};
           Object.assign(row,{encrypted_payload_json:encrypted,access_expires_at:expires,updated_at:updated,version:row.version+1});
@@ -37,7 +37,7 @@ class MemoryD1 {
       },
       async first() {
         if (sql.startsWith("SELECT provider_account_hash")) {
-          const [id,owner,provider,status,version]=[...v,"active"];
+          const [id,owner,provider,version]=v;
           const row=db.rows.get(id);
           return row&&row.owner_id===owner&&row.provider===provider&&row.status==="active"&&row.version===version?{provider_account_hash:row.provider_account_hash}:null;
         }
