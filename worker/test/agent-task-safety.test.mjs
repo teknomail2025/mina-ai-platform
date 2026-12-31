@@ -523,7 +523,6 @@ test("55: approver review queue returns only owner-scoped tasks still requiring 
   assert.deepEqual(boundValues, ["admin-owner", 100]);
 });
 
-
 test("57: checkpoint writes reject invalid shapes, unserializable data and oversized UTF-8 payloads", async () => {
   let prepared = 0;
   const db = { prepare() { prepared++; return { bind() { return { async run() { return { meta: { changes: 1 } }; } }; } }; } };
