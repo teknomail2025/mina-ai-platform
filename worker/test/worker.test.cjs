@@ -4194,3 +4194,45 @@ test("task claim requires the exact consumed independent approval ledger entry a
     1_800_000_000_000, 1_800_000_000_000
   ]);
 });
+
+test("task run and chat continue wrappers preserve retry deadlines", async () => {
+  let providerCalls = 0;
+  const { worker, taskStore } = createWorker(async () => {
+    providerCalls++;
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ summary: "unexpected", checkpoint: {}, done: true }) }] } }] }), { status: 200 });
+  });
+  const login = await call(worker, "/api/auth/login", { method: "POST", body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD } });
+  const created = await call(worker, "/api/tasks", {
+    token: login.data.token,
+    body: { title: "Sarmalayıcı retry kontrolü", goal: "Bekleme süresi dolmadan hiçbir yürütme yolu çalışmamalı.", executionMode: "background" }
+  });
+  const row = taskStore.get(created.data.task.id);
+  const dueAt = Date.now() + 60_000;
+  row.next_attempt_at = dueAt;
+
+  const run = await call(worker, "/api/tasks/" + row.id + "/run", {
+    token: login.data.token,
+    body: { expectedVersion: row.version, maxAdvances: 1 }
+  });
+  assert.equal(run.status, 409);
+  assert.equal(run.data.code, "retry_not_due");
+
+  const continued = await call(worker, "/api/chat", {
+    token: login.data.token,
+    body: {
+      taskMode: "continue",
+      taskId: row.id,
+      taskExpectedVersion: row.version,
+      taskMaxAdvances: 1,
+      messages: [{ role: "user", content: "Devam et." }]
+    }
+  });
+  assert.equal(continued.status, 200);
+  assert.equal(continued.data.taskExecutionStarted, false);
+  assert.equal(continued.data.executionError.status, 409);
+  assert.equal(continued.data.executionError.code, "retry_not_due");
+  assert.equal(providerCalls, 0);
+  assert.equal(row.status, "queued");
+  assert.equal(row.attempt_count, 0);
+  assert.equal(row.next_attempt_at, dueAt);
+});
