@@ -28,6 +28,7 @@ export function createInstagramContentReviewStore({
         title: null,
         text: record.text,
         media: record.media,
+        mediaType: record.mediaType || "image",
         isAiGenerated: record.isAiGenerated === true
       }, cryptoApi);
       const reviewJson = record.review && typeof record.review === "object"

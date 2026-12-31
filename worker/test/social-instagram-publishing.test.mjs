@@ -255,3 +255,48 @@ test("rejects invalid Graph API version and missing media host configuration", a
   });
   await assert.rejects(noHosts.publish({ accountId, text: "Caption", media: oneImage }), /instagram_media_url_not_allowed/);
 });
+
+
+test("publishes an Instagram Reel from an allowlisted public MP4 URL", async () => {
+  const calls = [];
+  const provider = createProvider(async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (options.method === "GET" && String(url).includes("/content_publishing_limit")) {
+      return jsonResponse({ data: [{ quota_usage: 3, config: { quota_total: 50 } }] });
+    }
+    if (options.method === "GET") return jsonResponse({ status_code: "FINISHED" });
+    const body = Object.fromEntries(new URLSearchParams(options.body));
+    if (String(url).endsWith("/media")) {
+      assert.deepEqual(body, {
+        media_type: "REELS",
+        video_url: "https://media.mina.example/reels/launch.mp4",
+        caption: "Mina AI yeni özellik",
+        share_to_feed: "true",
+        is_ai_generated: "true"
+      });
+      return jsonResponse({ id: "reel-container" });
+    }
+    assert.ok(String(url).endsWith("/media_publish"));
+    assert.deepEqual(body, { creation_id: "reel-container" });
+    return jsonResponse({ id: "reel-post" });
+  });
+  const result = await provider.publish({
+    accountId, text: "Mina AI yeni özellik",
+    media: ["https://media.mina.example/reels/launch.mp4"],
+    mediaType: "reel", isAiGenerated: true
+  });
+  assert.deepEqual(result, { postId: "reel-post" });
+  assert.ok(calls.some(call => call.url.includes("/reel-container?fields=status_code")));
+});
+
+test("rejects Reel URLs outside the exact host allowlist and non-MP4 extensions", async () => {
+  const provider = createProvider(async () => { throw new Error("unexpected_network_call"); });
+  await assert.rejects(
+    provider.publish({ accountId, text: "Caption", media: ["https://evil.example/reel.mp4"], mediaType: "reel" }),
+    /instagram_media_url_not_allowed/
+  );
+  await assert.rejects(
+    provider.publish({ accountId, text: "Caption", media: ["https://media.mina.example/reel.mov"], mediaType: "reel" }),
+    /instagram_media_url_not_allowed/
+  );
+});

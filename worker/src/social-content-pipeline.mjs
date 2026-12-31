@@ -26,14 +26,14 @@ export async function generateReviewAndPublishSocialContent({ request, generator
   try { generated = await generator({ platform: request.platform, brief: request.brief.trim(), language: "tr", tone: "natural, respectful, transparent", avoidUnsupportedFacts: true, avoidSensitivePersonalData: true }); }
   catch { return { status: "failed", reason: "generation_unavailable" }; }
   if (!generated || typeof generated.text !== "string" || !generated.text.trim()) return { status: "rejected", reason: "empty_generated_content" };
-  const candidate = { platform: request.platform, title: generated.title, text: generated.text, media: generated.media || [], isAiGenerated: generated.isAiGenerated === true };
+  const candidate = { platform: request.platform, title: generated.title, text: generated.text, media: generated.media || [], ...(request.platform === "instagram" ? { mediaType: generated.mediaType || "image" } : {}), isAiGenerated: generated.isAiGenerated === true };
   const valid = validateSocialPost(candidate);
   if (!valid.valid) {
     await store.save({ status: "rejected", platform: request.platform, reason: valid.reason, title: candidate.title, text: candidate.text, createdAt: now });
     return { status: "rejected", reason: valid.reason };
   }
   let review;
-  try { review = await reviewer({ platform: request.platform, title: valid.post.title, text: valid.post.text, media: valid.post.media, brief: request.brief.trim(), language: "tr", checks: ["policy", "privacy", "unsupported_claims", "impersonation", "disclosure", "platform_rules"] }); }
+  try { review = await reviewer({ platform: request.platform, title: valid.post.title, text: valid.post.text, media: valid.post.media, ...(request.platform === "instagram" ? { mediaType: valid.post.mediaType } : {}), brief: request.brief.trim(), language: "tr", checks: ["policy", "privacy", "unsupported_claims", "impersonation", "disclosure", "platform_rules"] }); }
   catch {
     await store.save({ status: "blocked", platform: request.platform, reason: "review_unavailable", title: valid.post.title, text: valid.post.text, createdAt: now });
     return { status: "blocked", reason: "review_unavailable" };

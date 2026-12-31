@@ -136,11 +136,16 @@
       <h2 id="socialMediaTitle">Instagram içerik taslağı</h2>
       <p class="settings-intro">Görselleri yükle; Mina açıklamayı hazırlayıp güvenlik incelemesinden geçirsin. Bu ekran yalnızca taslak oluşturur, paylaşım yapmaz.</p>
       <form id="socialMediaForm">
+        <label class="social-media-label" for="socialMediaType">Paylaşım türü</label>
+        <select id="socialMediaType">
+          <option value="image">Görsel gönderisi</option>
+          <option value="reel">Instagram Reels videosu</option>
+        </select>
         <label class="social-media-label" for="socialMediaBrief">İçerik özeti</label>
         <textarea id="socialMediaBrief" rows="3" maxlength="4000" required placeholder="Neyi tanıtmak veya anlatmak istiyoruz?"></textarea>
-        <label class="social-media-label" for="socialMediaFiles">Görseller (en fazla 10)</label>
+        <label class="social-media-label" for="socialMediaFiles">Medya dosyası</label>
         <input id="socialMediaFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
-        <p class="social-media-hint">Her görsel en fazla 8 MB. PNG/WebP dönüşümü için sunucuda Images hizmetinin etkin olması gerekir.</p>
+        <p id="socialMediaFileHint" class="social-media-hint">1–10 görsel, her biri en fazla 8 MB. PNG/WebP dönüşümü için sunucuda Images hizmeti gerekir.</p>
         <button id="socialMediaCreate" type="submit">Taslak oluştur</button>
       </form>
       <p id="socialMediaStatus" class="social-media-status" role="status" aria-live="polite"></p>

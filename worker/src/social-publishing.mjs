@@ -15,12 +15,16 @@ export function validateSocialPost(input) {
   if (platform === "reddit" && title.length > REDDIT_TITLE_LIMIT) return { valid: false, reason: "reddit_title_too_long", limit: REDDIT_TITLE_LIMIT };
   const media = input.media == null ? [] : input.media;
   if (!Array.isArray(media) || media.length > 10) return { valid: false, reason: "invalid_media" };
+  const mediaType = platform === "instagram" ? (input.mediaType === undefined ? "image" : input.mediaType) : undefined;
+  if (platform === "instagram" && !["image", "reel"].includes(mediaType)) return { valid: false, reason: "invalid_instagram_media_type" };
   if (media.some(item => typeof item !== "string" || !/^https:\/\/[^\s]+$/i.test(item))) {
     return { valid: false, reason: "media_must_use_https" };
   }
   if (platform === "instagram" && media.length === 0) return { valid: false, reason: "instagram_media_required" };
+  if (platform === "instagram" && mediaType === "reel" && (media.length !== 1 || !/^https:\/\/[^\s]+\.mp4(?:\?[^\s]*)?$/i.test(media[0]))) return { valid: false, reason: "instagram_reel_requires_one_mp4" };
   if (platform === "instagram" && input.isAiGenerated !== undefined && typeof input.isAiGenerated !== "boolean") return { valid: false, reason: "invalid_ai_disclosure_flag" };
   const post = { platform, text, media: [...media] };
+  if (platform === "instagram") post.mediaType = mediaType;
   if (platform === "instagram" && input.isAiGenerated === true) post.isAiGenerated = true;
   if (platform === "reddit") post.title = title;
   return { valid: true, post: Object.freeze(post) };
@@ -71,6 +75,7 @@ export async function publishSocialPost({
       title: validated.post.title,
       text: validated.post.text,
       media: validated.post.media,
+      mediaType: validated.post.mediaType,
       isAiGenerated: validated.post.isAiGenerated === true,
       idempotencyKey
     });
