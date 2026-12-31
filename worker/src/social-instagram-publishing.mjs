@@ -28,6 +28,15 @@ function allowedMediaUrl(value, allowedHosts) {
   }
 }
 
+function allowedVideoUrl(value, allowedHosts) {
+  if (typeof value !== "string" || value.length > 4096) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash
+      && allowedHosts.has(url.hostname.toLowerCase()) && /\\.mp4$/i.test(url.pathname);
+  } catch { return false; }
+}
+
 function providerEndpoint(version, accountId, suffix) {
   return API_HOST + "/" + version + "/" + encodeURIComponent(accountId) + "/" + suffix;
 }
@@ -81,8 +90,8 @@ async function postJson(fetchImpl, url, token, body) {
 
 /**
  * Creates the Instagram Login publishing provider consumed by publishSocialPost.
- * Supports JPEG single-image and carousel feed posts. Video/Reels use a
- * separate resumable-upload flow and are intentionally not accepted here.
+ * Supports JPEG feed posts and public-URL Reels for Instagram Login. The
+ * resumable rupload flow is intentionally not used for this login type.
  */
 export function createInstagramPublishingProvider({
   db,
@@ -98,7 +107,7 @@ export function createInstagramPublishingProvider({
   sleepImpl = ms => new Promise(resolve => setTimeout(resolve, ms))
 } = {}) {
   return {
-    async publish({ accountId, text, media, isAiGenerated = false } = {}) {
+    async publish({ accountId, text, media, mediaType = "image", isAiGenerated = false } = {}) {
       if (!db?.prepare || typeof ownerId !== "string" || !ownerId.trim()
         || typeof connectionId !== "string" || !connectionId.trim()
         || typeof vaultKey !== "string" || !vaultKey
@@ -108,13 +117,18 @@ export function createInstagramPublishingProvider({
       }
       if (typeof text !== "string" || !text.trim() || text.length > MAX_CAPTION_LENGTH
         || !Array.isArray(media) || media.length < 1 || media.length > MAX_MEDIA_ITEMS
+        || !["image", "reel"].includes(mediaType)
+        || (mediaType === "reel" && media.length !== 1)
         || typeof isAiGenerated !== "boolean") {
         throw new Error("instagram_publishing_input_invalid");
       }
 
       const allowedHosts = new Set(String(env?.SOCIAL_MEDIA_ALLOWED_HOSTS || "")
         .split(",").map(host => host.trim().toLowerCase()).filter(Boolean));
-      if (allowedHosts.size === 0 || media.some(url => !allowedMediaUrl(url, allowedHosts))) {
+      const mediaAllowed = mediaType === "reel"
+        ? allowedVideoUrl(media[0], allowedHosts)
+        : media.every(url => allowedMediaUrl(url, allowedHosts));
+      if (allowedHosts.size === 0 || !mediaAllowed) {
         throw new Error("instagram_media_url_not_allowed");
       }
 
@@ -161,7 +175,18 @@ export function createInstagramPublishingProvider({
       }
 
       let creationId;
-      if (media.length === 1) {
+      if (mediaType === "reel") {
+        const reelBody = {
+          media_type: "REELS",
+          video_url: media[0],
+          caption: text.trim(),
+          share_to_feed: true
+        };
+        if (isAiGenerated) reelBody.is_ai_generated = true;
+        creationId = await postJson(
+          fetchImpl, providerEndpoint(version, accountId, "media"), token, reelBody
+        );
+      } else if (media.length === 1) {
         const body = { image_url: media[0], caption: text.trim() };
         if (isAiGenerated) body.is_ai_generated = true;
         creationId = await postJson(
