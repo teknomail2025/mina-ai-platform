@@ -13,7 +13,7 @@ const envFor = provider => ({
   SOCIAL_X_SCOPES: "tweet.write users.read offline.access",
   SOCIAL_INSTAGRAM_CLIENT_ID: "ig-client",
   SOCIAL_INSTAGRAM_REDIRECT_URI: "https://mina.example.com/api/social/oauth/instagram/callback",
-  SOCIAL_INSTAGRAM_SCOPES: "instagram_business_basic instagram_business_content_publishing",
+  SOCIAL_INSTAGRAM_SCOPES: "instagram_business_basic instagram_business_content_publish",
   SOCIAL_FACEBOOK_CLIENT_ID: "fb-client",
   SOCIAL_FACEBOOK_REDIRECT_URI: "https://mina.example.com/api/social/oauth/facebook/callback",
   SOCIAL_FACEBOOK_SCOPES: "pages_show_list pages_read_engagement pages_manage_posts",
@@ -44,7 +44,7 @@ test("builds Instagram Login authorization URL with the current business publish
   const url = new URL(result.authorizationUrl);
   assert.equal(url.origin, "https://www.instagram.com");
   assert.equal(url.pathname, "/oauth/authorize");
-  assert.equal(url.searchParams.get("scope"), "instagram_business_basic,instagram_business_content_publishing");
+  assert.equal(url.searchParams.get("scope"), "instagram_business_basic,instagram_business_content_publish");
   assert.equal(url.searchParams.has("code_challenge"), false);
 });
 
