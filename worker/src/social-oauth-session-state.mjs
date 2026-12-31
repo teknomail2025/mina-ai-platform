@@ -31,12 +31,11 @@ async function importSigningKey(secret, cryptoApi) {
  */
 export async function createSessionBoundSocialOAuthState({
   transactionState, sessionJti, provider, secret, expiresAt,
-  cryptoApi = globalThis.crypto
+  now = Math.floor(Date.now() / 1000), cryptoApi = globalThis.crypto
 } = {}) {
   if (!validInputs({ transactionState, sessionJti, provider, secret, expiresAt })
     || !cryptoApi?.subtle?.importKey) throw new Error("social_oauth_state_invalid");
-  const now = Math.floor(Date.now() / 1000);
-  if (expiresAt <= now || expiresAt - now > MAX_STATE_TTL_SECONDS) throw new Error("social_oauth_state_lifetime_invalid");
+  if (!Number.isSafeInteger(now) || expiresAt <= now || expiresAt - now > MAX_STATE_TTL_SECONDS) throw new Error("social_oauth_state_lifetime_invalid");
   const payload = {
     version: 1, nonce: transactionState, sessionJti, provider, expiresAt
   };
