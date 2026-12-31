@@ -10,7 +10,8 @@ This adapter implements Instagram professional-account feed publishing for JPEG 
 4. Query `/{IG_ID}/content_publishing_limit?fields=quota_usage,config` on `graph.instagram.com`; fail closed if the quota response is missing or the returned quota is exhausted.
 5. For a single image, create one `/{IG_ID}/media` container.
 6. For a carousel, create each child container with `is_carousel_item=true`, then create a `CAROUSEL` parent container with the child IDs.
-7. Publish the resulting container using `/{IG_ID}/media_publish`.
+7. Poll `/{IG_CONTAINER_ID}?fields=status_code` at one-minute intervals, for no more than five checks. Publish only when Meta returns `FINISHED`; stop on `ERROR`, `EXPIRED`, unknown status or timeout.
+8. Publish the ready container using `/{IG_ID}/media_publish`.
 8. Return only the provider post ID to the shared idempotent publishing core.
 
 All provider calls use the fixed `https://graph.instagram.com` host, a validated Meta Graph API version and a Bearer authorization header. Tokens are never placed in URLs, request bodies, logs or returned results. Provider response bodies are not exposed on failures.
@@ -34,6 +35,7 @@ Supported now:
 - A carousel of 2–10 JPEG images.
 - Caption text up to 2,200 characters.
 - Meta's live publishing quota check.
+- Bounded media-container readiness polling before publication.
 
 Not implemented in this adapter:
 - Video, Reels, Stories and resumable video upload.
