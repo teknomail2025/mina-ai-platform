@@ -41,6 +41,13 @@ class MemoryD1 {
           const row=db.rows.get(id);
           return row&&row.owner_id===owner&&row.provider===provider&&row.status==="active"&&row.version===version?{provider_account_hash:row.provider_account_hash}:null;
         }
+        if (sql.startsWith("UPDATE mina_social_token_vault SET encrypted_payload_json")) {
+          const [encrypted,expires,updated,id,owner,provider,version]=v;
+          const row=db.rows.get(id);
+          if(!row||row.owner_id!==owner||row.provider!==provider||row.status!=="active"||row.version!==version)return null;
+          Object.assign(row,{encrypted_payload_json:encrypted,access_expires_at:expires,updated_at:updated,version:row.version+1});
+          return {version:row.version};
+        }
         if (sql.startsWith("SELECT provider, encrypted_payload_json")) {
           const [id,owner]=v,row=db.rows.get(id);
           return row&&row.owner_id===owner&&row.status==="active"?{provider:row.provider,encrypted_payload_json:row.encrypted_payload_json,access_expires_at:row.access_expires_at,version:row.version}:null;
