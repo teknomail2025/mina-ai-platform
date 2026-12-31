@@ -17,7 +17,7 @@ const baseEnv = {
 };
 
 function memoryDb() {
-  const state = { oauth: null, session: { jti }, vault: null, consumed: false };
+  const state = { oauth: null, session: { jti }, sessionReads: 0, vault: null, consumed: false };
   return {
     state,
     prepare(sql) {
@@ -40,7 +40,7 @@ function memoryDb() {
               return { meta: { changes: 1 } };
             },
             first: async () => {
-              if (sql.includes("SELECT jti FROM mina_admin_sessions")) return state.session;
+              if (sql.includes("SELECT jti FROM mina_admin_sessions")) { state.sessionReads++; return state.session; }
               if (sql.includes("UPDATE mina_social_oauth_transactions")) {
                 if (!state.oauth || state.consumed || args[1] !== state.oauth.state_hash
                   || args[2] !== state.oauth.session_jti || args[3] !== state.oauth.provider
@@ -136,6 +136,35 @@ test("rejects callbacks when the initiating admin session has been revoked", asy
   assert.equal(result.status, 401);
   assert.equal(result.body.error, "instagram_oauth_session_expired");
   assert.equal(db.state.vault, null);
+});
+
+
+test("does not persist a token if the initiating session is revoked during provider exchange", async () => {
+  const db = memoryDb();
+  const env = { ...baseEnv, MINA_DB: db };
+  const started = await startInstagramOAuth({ env, sessionPayload, now, cryptoApi: webcrypto });
+  const state = new URL(started.body.authorizationUrl).searchParams.get("state");
+  const fetchImpl = async (input, init) => {
+    if (String(input) === "https://api.instagram.com/oauth/access_token") {
+      db.state.session = null;
+      return new Response(JSON.stringify({
+        access_token: "short-lived-instagram-token",
+        user_id: "17840000000000000",
+        permissions: ["instagram_business_basic", "instagram_business_content_publish"]
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      access_token: "long-lived-instagram-token", token_type: "bearer", expires_in: 5_184_000
+    }), { status: 200 });
+  };
+  const result = await handleInstagramOAuthCallback({
+    request: new Request(baseEnv.SOCIAL_INSTAGRAM_REDIRECT_URI + "?code=authorization-code-123456&state=" + encodeURIComponent(state)),
+    env, now, cryptoApi: webcrypto, fetchImpl
+  });
+  assert.equal(result.status, 401);
+  assert.equal(result.body.error, "instagram_oauth_session_expired");
+  assert.equal(db.state.vault, null);
+  assert.equal(db.state.sessionReads, 2);
 });
 
 test("rejects invalid sessions when starting OAuth", async () => {
