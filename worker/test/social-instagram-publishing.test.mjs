@@ -12,6 +12,8 @@ const vaultConnection = {
   tokenSet: {
     providerAccountId: accountId,
     accessToken: token,
+    tokenType: "Bearer",
+    accessExpiresAt: now + 30 * 86400000,
     grantedScopes: ["instagram_business_basic", "instagram_business_content_publish"]
   }
 };
@@ -145,6 +147,31 @@ test("rejects wrong account identity, missing scopes and expired vault tokens", 
     vaultReader: async () => ({ ...vaultConnection, accessExpiresAt: now - 1 })
   });
   await assert.rejects(expired.publish({ accountId, text: "Caption", media: oneImage }), /instagram_connection_not_ready/);
+});
+
+
+test("rejects expired token payloads and non-Bearer token types", async () => {
+  const expiredPayload = createProvider(async () => { throw new Error("must not call provider"); }, {
+    vaultReader: async () => ({
+      ...vaultConnection,
+      tokenSet: { ...vaultConnection.tokenSet, accessExpiresAt: now - 1 }
+    })
+  });
+  await assert.rejects(
+    expiredPayload.publish({ accountId, text: "Caption", media: oneImage }),
+    /instagram_connection_not_ready/
+  );
+
+  const wrongType = createProvider(async () => { throw new Error("must not call provider"); }, {
+    vaultReader: async () => ({
+      ...vaultConnection,
+      tokenSet: { ...vaultConnection.tokenSet, tokenType: "MAC" }
+    })
+  });
+  await assert.rejects(
+    wrongType.publish({ accountId, text: "Caption", media: oneImage }),
+    /instagram_connection_not_ready/
+  );
 });
 
 test("provider errors never disclose bearer tokens", async () => {
