@@ -24,7 +24,7 @@ test("signs state bound to a session, provider and one-time nonce", async () => 
 });
 
 test("rejects tampering, wrong provider, expiry and weak signing secret", async () => {
-  const state = await createSessionBoundSocialOAuthState({ ...input, cryptoApi: webcrypto });
+  const state = await createSessionBoundSocialOAuthState({ ...input, now: 1_800_000_100, cryptoApi: webcrypto });
   assert.equal((await verifySessionBoundSocialOAuthState({ state: state + "x", expectedProvider: "x", secret, now: 1_800_000_100, cryptoApi: webcrypto })).valid, false);
   assert.equal((await verifySessionBoundSocialOAuthState({ state, expectedProvider: "reddit", secret, now: 1_800_000_100, cryptoApi: webcrypto })).reason, "social_oauth_state_claims_invalid");
   assert.equal((await verifySessionBoundSocialOAuthState({ state, expectedProvider: "x", secret, now: input.expiresAt, cryptoApi: webcrypto })).reason, "social_oauth_state_claims_invalid");
