@@ -15,7 +15,7 @@ function harness({ review = good, hosts = "cdn.example.test", generator, body, a
   const rows = [];
   const db = {
     prepare(sql) {
-      return { bind(...args) { return { run: async () => { rows.push({ sql, args }); return { meta: { changes: 1 } }; } }; } };
+      return { bind(...args) { return { first: async () => assetRows.find(row => row.id === args[0]) || null, run: async () => { rows.push({ sql, args }); return { meta: { changes: 1 } }; } }; } };
     }
   };
   const request = new Request(url, {
