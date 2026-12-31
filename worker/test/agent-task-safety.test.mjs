@@ -522,3 +522,22 @@ test("55: approver review queue returns only owner-scoped tasks still requiring 
   assert.match(query, /status IN \('proposed','planned','blocked'\)/);
   assert.deepEqual(boundValues, ["admin-owner", 100]);
 });
+
+test("57: checkpoint writes reject invalid shapes, unserializable data and oversized UTF-8 payloads", async () => {
+  let prepared = 0;
+  const db = { prepare() { prepared++; return { bind() { return { async run() { return { meta: { changes: 1 } }; } }; } }; } };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const repo = createAgentTaskRepository(db);
+  const circular = {};
+  circular.self = circular;
+  const oversized = { value: "ü".repeat(4096) };
+  const invalid = [null, "checkpoint", 42, [], circular, { value: 1n }, oversized];
+  for (const checkpoint of invalid) {
+    const result = await repo.saveCheckpoint({
+      taskId: "task-checkpoint-invalid", ownerId: "admin-001",
+      leaseToken: "lease-token-000001", expectedVersion: 2, checkpoint, now: 100
+    });
+    assert.deepEqual(result, { saved: false, reason: "invalid_checkpoint" });
+  }
+  assert.equal(prepared, 0, "invalid checkpoint data must be rejected before any D1 write");
+});
