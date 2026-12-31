@@ -68,9 +68,9 @@ async function postJson(fetchImpl, url, token, body) {
     redirect: "error",
     headers: {
       "Authorization": "Bearer " + token,
-      "Content-Type": "application/json"
+      "Content-Type": "application/x-www-form-urlencoded"
     },
-    body: JSON.stringify(body)
+    body: new URLSearchParams(Object.entries(body).map(([key, value]) => [key, String(value)]))
   });
   const payload = await parseJson(response);
   if (!response?.ok || !payload || typeof payload.id !== "string" || !payload.id.trim()) {
