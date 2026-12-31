@@ -97,3 +97,45 @@ test("preserves Instagram AI-generated disclosure metadata for the provider adap
   assert.equal(result.published, true);
   assert.equal(received.isAiGenerated, true);
 });
+
+
+test("validates a single MP4 URL for Instagram Reels and rejects invalid Reel media", () => {
+  const valid = validateSocialPost({
+    platform: "instagram", text: "Mina Reel", mediaType: "reel",
+    media: ["https://cdn.example.test/reels/launch.mp4"]
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.post.mediaType, "reel");
+  assert.equal(validateSocialPost({
+    platform: "instagram", text: "Mina Reel", mediaType: "reel",
+    media: ["https://cdn.example.test/reels/one.mp4", "https://cdn.example.test/reels/two.mp4"]
+  }).valid, false);
+  assert.equal(validateSocialPost({
+    platform: "instagram", text: "Mina Reel", mediaType: "reel",
+    media: ["https://cdn.example.test/reels/launch.mov"]
+  }).valid, false);
+  assert.equal(validateSocialPost({
+    platform: "instagram", text: "Mina Reel", mediaType: "unknown",
+    media: ["https://cdn.example.test/reels/launch.mp4"]
+  }).valid, false);
+});
+
+test("passes the Instagram media type through the shared publishing pipeline", async () => {
+  const d = dependencies({
+    provider: { publish: async input => {
+      d.calls.publishedInput = input;
+      return { postId: "reel-123" };
+    } }
+  });
+  const result = await publishSocialPost({
+    ...base(d, {
+      input: {
+        platform: "instagram", text: "Mina Reel", mediaType: "reel",
+        media: ["https://cdn.example.test/reels/launch.mp4"]
+      },
+      account: { platform: "instagram", accountId: "ig-account", connected: true, enabled: true }
+    })
+  });
+  assert.equal(result.published, true);
+  assert.equal(d.calls.publishedInput.mediaType, "reel");
+});
