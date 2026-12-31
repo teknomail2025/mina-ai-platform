@@ -15,7 +15,7 @@ This module implements the server-side Instagram Login authorization-code exchan
 2. Validates the returned Instagram-scoped user ID and the exact minimal granted permission set.
 3. Exchanges the short-lived token at `https://graph.instagram.com/access_token` using `grant_type=ig_exchange_token`.
 4. Validates bearer token type and a bounded positive expiry.
-5. Returns an internal token-vault payload with account ID, long-lived access token, expiry and granted scopes. Instagram does not return a separate refresh token in this flow; the long-lived token is refreshed through Meta's dedicated refresh endpoint in a later module.
+5. Returns an internal token-vault payload with `providerAccountId`, long-lived access token, millisecond `accessExpiresAt` and granted scopes, matching the encrypted vault input contract. Instagram does not return a separate refresh token in this flow; the long-lived token is refreshed through Meta's dedicated refresh endpoint in a later module.
 
 Provider response bodies, authorization codes, app secrets and tokens are never included in error results. The caller must persist the returned token directly through the encrypted social token vault and must never serialize it into a browser response, logs, analytics or audit payloads.
 
