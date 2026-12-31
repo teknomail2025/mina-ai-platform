@@ -18,7 +18,7 @@ Redirect URIs must be exact, canonical HTTPS URLs and must also be registered in
 ### Least-privilege publishing scopes
 
 - **X:** `tweet.write users.read offline.access` are required for publishing, account identity and refresh-token eligibility. `tweet.read` is optional and should be added only if Mina needs to read back posts.
-- **Instagram Login:** `instagram_business_basic,instagram_business_content_publishing`. This is the Instagram Login flow, not Facebook Login for Business. It is intended for professional accounts and does not require a Facebook Page for this login path.
+- **Instagram Login:** `instagram_business_basic,instagram_business_content_publish`. This is the Instagram Login flow, not Facebook Login for Business. It is intended for professional accounts and does not require a Facebook Page for this login path.
 - **Facebook Login:** `pages_show_list,pages_read_engagement,pages_manage_posts` for listing Pages and publishing as a Page.
 - **Reddit:** `identity submit` for identifying the connected user and submitting posts. Add `read` only when a separately implemented read/comment feature needs it.
 
