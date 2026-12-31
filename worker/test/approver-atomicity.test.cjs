@@ -325,41 +325,6 @@ test("status transitions revoke prior approval and restore the task to the indep
   }
 });
 
-test("concurrent failure reports schedule exactly one retry for a claimed task", async () => {
-  const harness = createD1Harness();
-  try {
-    harness.seed("task-retry-race-001");
-    harness.sqlite.prepare(
-      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, lease_token = ?, lease_until = ?, attempt_count = 1, version = 2 WHERE id = ?"
-    ).run("lease-retry-race-0001", now + 60000, "task-retry-race-001");
-
-    const args = {
-      taskId: "task-retry-race-001", ownerId: "request-owner",
-      leaseToken: "lease-retry-race-0001", failureCode: "network_timeout",
-      expectedVersion: 2, now
-    };
-    const results = await Promise.all([
-      harness.repository.recordFailure(args),
-      harness.repository.recordFailure(args)
-    ]);
-
-    assert.equal(results.filter(result => result.recorded).length, 1);
-    assert.equal(results.filter(result => !result.recorded && result.reason === "lease_or_version_conflict").length, 1);
-    const task = harness.sqlite.prepare(
-      "SELECT status, version, retry_count, attempt_count, next_attempt_at, lease_token, lease_until, requires_approval FROM mina_agent_work_items WHERE id = ?"
-    ).get("task-retry-race-001");
-    assert.deepEqual({ ...task }, {
-      status: "planned", version: 3, retry_count: 1, attempt_count: 1,
-      next_attempt_at: now + 1000, lease_token: null, lease_until: null,
-      requires_approval: 1
-    });
-    const events = harness.sqlite.prepare(
-      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'retry_scheduled'"
-    ).get("task-retry-race-001");
-    assert.equal(events.count, 1);
-  } finally { harness.close(); }
-});
-
 test("task failure rolls back retry state when its audit event is suppressed", async () => {
   const harness = createD1Harness();
   try {
@@ -433,50 +398,6 @@ test("expired lease recovery rolls back all recovered tasks when any audit event
   } finally { harness.close(); }
 });
 
-test("expired lease recovery blocks missing checkpoints and plans saved checkpoints without auto-resuming", async () => {
-  const harness = createD1Harness();
-  try {
-    harness.seed("task-recover-no-checkpoint");
-    harness.seed("task-recover-with-checkpoint");
-    harness.sqlite.prepare(
-      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
-    ).run(now - 1000, "independent-reviewer", "lease-no-checkpoint-001", now - 1, null, "task-recover-no-checkpoint");
-    harness.sqlite.prepare(
-      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
-    ).run(now - 1000, "independent-reviewer", "lease-with-checkpoint-01", now - 1, JSON.stringify({ step: 2, cursor: "safe-point" }), "task-recover-with-checkpoint");
-
-    const result = await harness.repository.recoverExpired({ now, limit: 10 });
-    assert.deepEqual(result, { recovered: 2 });
-
-    const withoutCheckpoint = harness.sqlite.prepare(
-      "SELECT status, version, requires_approval, approved_at, approved_by, lease_token, lease_until FROM mina_agent_work_items WHERE id = ?"
-    ).get("task-recover-no-checkpoint");
-    assert.deepEqual({ ...withoutCheckpoint }, {
-      status: "blocked", version: 3, requires_approval: 1,
-      approved_at: null, approved_by: null, lease_token: null, lease_until: null
-    });
-
-    const withCheckpoint = harness.sqlite.prepare(
-      "SELECT status, version, requires_approval, approved_at, approved_by, lease_token, lease_until, checkpoint_json FROM mina_agent_work_items WHERE id = ?"
-    ).get("task-recover-with-checkpoint");
-    assert.deepEqual({ ...withCheckpoint }, {
-      status: "planned", version: 3, requires_approval: 1,
-      approved_at: null, approved_by: null, lease_token: null, lease_until: null,
-      checkpoint_json: JSON.stringify({ step: 2, cursor: "safe-point" })
-    });
-
-    const events = harness.sqlite.prepare(
-      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE event = 'lease_recovered'"
-    ).get();
-    assert.equal(events.count, 2);
-    assert.equal(harness.sqlite.prepare(
-      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'lease_recovered'"
-    ).get("task-recover-with-checkpoint").count, 1);
-  } finally {
-    harness.close();
-  }
-});
-
 test("concurrent task claims grant exactly one lease and write exactly one claim event", async () => {
   const harness = createD1Harness();
   try {
@@ -504,6 +425,30 @@ test("concurrent task claims grant exactly one lease and write exactly one claim
     const events = harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'claimed'")
       .get("task-claim-race-001");
     assert.equal(events.count, 1);
+  } finally { harness.close(); }
+});
+
+test("expired lease recovery scopes its audit guard to each call at the same timestamp", async () => {
+  const harness = createD1Harness();
+  try {
+    for (const taskId of ["task-recover-same-time-a", "task-recover-same-time-b"]) {
+      harness.seed(taskId);
+      harness.sqlite.prepare("UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, lease_token = ?, lease_until = ?, version = 2 WHERE id = ?")
+        .run(`lease-${taskId}`, now - 1, taskId);
+    }
+
+    const [first, second] = await Promise.all([
+      harness.repository.recoverExpired({ now, limit: 1 }),
+      harness.repository.recoverExpired({ now, limit: 1 })
+    ]);
+    assert.deepEqual(first, { recovered: 1 });
+    assert.deepEqual(second, { recovered: 1 });
+    const tasks = harness.sqlite.prepare("SELECT id, status, version, lease_token, requires_approval, last_error FROM mina_agent_work_items ORDER BY id").all();
+    assert.deepEqual(tasks.map(({ id, status, version, lease_token, requires_approval, last_error }) => ({ id, status, version, lease_token, requires_approval, last_error })), [
+      { id: "task-recover-same-time-a", status: "blocked", version: 3, lease_token: null, requires_approval: 1, last_error: "lease_expired_recovered" },
+      { id: "task-recover-same-time-b", status: "blocked", version: 3, lease_token: null, requires_approval: 1, last_error: "lease_expired_recovered" }
+    ]);
+    assert.equal(harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE event = 'lease_recovered'").get().count, 2);
   } finally { harness.close(); }
 });
 
@@ -596,6 +541,68 @@ test("task claim rejects expired and fingerprint-mismatched approvals but accept
     assert.deepEqual({ ...claimed }, {
       status: "in_progress", lease_token: "lease-token-live-00001", attempt_count: 1
     });
+  } finally {
+    harness.close();
+  }
+});
+
+test("concurrent failure reports schedule exactly one retry for a claimed task", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-retry-race-001");
+    harness.sqlite.prepare(
+      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, lease_token = ?, lease_until = ?, attempt_count = 1, version = 2 WHERE id = ?"
+    ).run("lease-retry-race-0001", now + 60000, "task-retry-race-001");
+    const args = { taskId: "task-retry-race-001", ownerId: "request-owner", leaseToken: "lease-retry-race-0001", failureCode: "network_timeout", expectedVersion: 2, now };
+    const results = await Promise.all([harness.repository.recordFailure(args), harness.repository.recordFailure(args)]);
+    assert.equal(results.filter(result => result.recorded).length, 1);
+    assert.equal(results.filter(result => !result.recorded && result.reason === "lease_or_version_conflict").length, 1);
+    const task = harness.sqlite.prepare("SELECT status, version, retry_count, attempt_count, next_attempt_at, lease_token, lease_until, requires_approval FROM mina_agent_work_items WHERE id = ?").get("task-retry-race-001");
+    assert.deepEqual({ ...task }, { status: "planned", version: 3, retry_count: 1, attempt_count: 1, next_attempt_at: now + 1000, lease_token: null, lease_until: null, requires_approval: 1 });
+    const events = harness.sqlite.prepare("SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'retry_scheduled'").get("task-retry-race-001");
+    assert.equal(events.count, 1);
+  } finally { harness.close(); }
+});
+
+test("expired lease recovery blocks missing checkpoints and plans saved checkpoints without auto-resuming", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-recover-no-checkpoint");
+    harness.seed("task-recover-with-checkpoint");
+    harness.sqlite.prepare(
+      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
+    ).run(now - 1000, "independent-reviewer", "lease-no-checkpoint-001", now - 1, null, "task-recover-no-checkpoint");
+    harness.sqlite.prepare(
+      "UPDATE mina_agent_work_items SET status = 'in_progress', requires_approval = 0, approved_at = ?, approved_by = ?, lease_token = ?, lease_until = ?, version = 2, checkpoint_json = ? WHERE id = ?"
+    ).run(now - 1000, "independent-reviewer", "lease-with-checkpoint-01", now - 1, JSON.stringify({ step: 2, cursor: "safe-point" }), "task-recover-with-checkpoint");
+
+    const result = await harness.repository.recoverExpired({ now, limit: 10 });
+    assert.deepEqual(result, { recovered: 2 });
+
+    const withoutCheckpoint = harness.sqlite.prepare(
+      "SELECT status, version, requires_approval, approved_at, approved_by, lease_token, lease_until FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-recover-no-checkpoint");
+    assert.deepEqual({ ...withoutCheckpoint }, {
+      status: "blocked", version: 3, requires_approval: 1,
+      approved_at: null, approved_by: null, lease_token: null, lease_until: null
+    });
+
+    const withCheckpoint = harness.sqlite.prepare(
+      "SELECT status, version, requires_approval, approved_at, approved_by, lease_token, lease_until, checkpoint_json FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-recover-with-checkpoint");
+    assert.deepEqual({ ...withCheckpoint }, {
+      status: "planned", version: 3, requires_approval: 1,
+      approved_at: null, approved_by: null, lease_token: null, lease_until: null,
+      checkpoint_json: JSON.stringify({ step: 2, cursor: "safe-point" })
+    });
+
+    const events = harness.sqlite.prepare(
+      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE event = 'lease_recovered'"
+    ).get();
+    assert.equal(events.count, 2);
+    assert.equal(harness.sqlite.prepare(
+      "SELECT COUNT(*) AS count FROM mina_agent_work_item_events WHERE task_id = ? AND event = 'lease_recovered'"
+    ).get("task-recover-with-checkpoint").count, 1);
   } finally {
     harness.close();
   }
