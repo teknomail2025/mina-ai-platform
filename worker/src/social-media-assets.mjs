@@ -1,4 +1,4 @@
-const PUBLIC_PATH = /^\\/api\\/social\\/media\\/([0-9a-f-]{36})\\.jpg$/i;
+const PUBLIC_PATH = new RegExp("^/api/social/media/([0-9a-f-]{36})[.]jpg$", "i");
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_PIXELS = 40_000_000;
 const MAX_DIMENSION = 12_000;
