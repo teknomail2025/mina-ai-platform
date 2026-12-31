@@ -18,6 +18,7 @@ async function contentHash(post, cryptoApi) {
     title: null,
     text: post.text.trim(),
     media: post.media,
+    mediaType: post.mediaType || "image",
     isAiGenerated: post.isAiGenerated === true
   });
   const digest = await cryptoApi.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
@@ -82,7 +83,7 @@ export async function handleInstagramPublishRequest({
     return response(400, { error: "social_publish_request_invalid" });
   }
   const allowedKeys = new Set([
-    "accountId", "reviewId", "idempotencyKey", "text", "media", "isAiGenerated"
+    "accountId", "reviewId", "idempotencyKey", "text", "media", "mediaType", "isAiGenerated"
   ]);
   if (Object.keys(body).some(key => !allowedKeys.has(key))
     || !validText(body.accountId, 36, 36)
@@ -92,6 +93,8 @@ export async function handleInstagramPublishRequest({
     || !validText(body.text, 1, 2200)
     || !Array.isArray(body.media) || body.media.length < 1 || body.media.length > 10
     || body.media.some(url => !validText(url, 1, 4096) || !/^https:\/\//i.test(url))
+    || (body.mediaType !== undefined && !["image", "reel"].includes(body.mediaType))
+    || ((body.mediaType || "image") === "reel" && (body.media.length !== 1 || !/^https:\/\/[^\s]+\.mp4(?:\?[^\s]*)?$/i.test(body.media[0])))
     || (body.isAiGenerated !== undefined && typeof body.isAiGenerated !== "boolean")) {
     return response(400, { error: "social_publish_input_invalid" });
   }
@@ -100,6 +103,7 @@ export async function handleInstagramPublishRequest({
     platform: "instagram",
     text: body.text.trim(),
     media: body.media,
+    mediaType: body.mediaType || "image",
     isAiGenerated: body.isAiGenerated === true
   };
   let hash;
