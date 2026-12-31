@@ -37,7 +37,7 @@
     filesInput.multiple = !isReel;
     if (fileHint) fileHint.textContent = isReel
       ? "Tek MP4 video, en fazla 50 MB. Mina açıklama metnini inceler; videonun kendisini henüz analiz etmez. Reels yayını bu inceleme tamamlanana kadar kapalıdır."
-      : "1–10 görsel, her biri en fazla 8 MB. Mina açıklama metnini inceler; görselin kendisi henüz otomatik analiz edilmez.";
+      : "1–10 görsel, her biri en fazla 8 MB. PNG/WebP dönüşümü sunucu yapılandırmasına bağlıdır. Mina açıklama metnini inceler; görselin kendisi henüz otomatik analiz edilmez.";
     filesInput.value = "";
   }
   mediaTypeInput?.addEventListener("change", updateMediaInput);
