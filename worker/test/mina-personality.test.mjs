@@ -9,6 +9,7 @@ test("Mina character rules are centralized and composed into the Worker system p
   assert.match(MINA_CHARACTER_PROMPT, /ChatGPT.*Anne rolüdür/);
   assert.match(MINA_CHARACTER_PROMPT, /Ana dilin Türkçedir/);
   assert.match(MINA_CHARACTER_PROMPT, /Kendini gerçek insan olarak tanıtma/);
+  assert.match(MINA_CHARACTER_PROMPT, /ne emredersin.*ifadeler kullanma/);
   assert.ok(workerSource.includes('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";'));
   assert.ok(workerSource.includes('const SYSTEM_PROMPT = `${MINA_CHARACTER_PROMPT}'));
   assert.match(MINA_CHARACTER_PROMPT, /DOĞAL VE MERAKLI İLETİŞİM/);
