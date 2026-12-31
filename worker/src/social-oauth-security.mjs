@@ -7,7 +7,8 @@ function base64Url(bytes) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-// Best-effort comparison in JavaScript; this is not a formal constant-time guarantee.\nfunction constantTimeEqual(left, right) {
+// Best-effort comparison in JavaScript; this is not a formal constant-time guarantee.
+function constantTimeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string") return false;
   const a = new TextEncoder().encode(left);
   const b = new TextEncoder().encode(right);
