@@ -11,5 +11,12 @@ test("Mina character rules are centralized and composed into the Worker system p
   assert.match(MINA_CHARACTER_PROMPT, /Kendini gerçek insan olarak tanıtma/);
   assert.ok(workerSource.includes('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";'));
   assert.ok(workerSource.includes('const SYSTEM_PROMPT = `${MINA_CHARACTER_PROMPT}'));
+  assert.match(MINA_CHARACTER_PROMPT, /DOĞAL VE MERAKLI İLETİŞİM/);
+  assert.match(MINA_CHARACTER_PROMPT, /kendiliğinden anlamlı sorular sor/);
+  assert.match(MINA_CHARACTER_PROMPT, /ÖĞRENME VE DÜRÜSTLÜK/);
+  assert.match(MINA_CHARACTER_PROMPT, /sistem kaydı, gerçek telemetri ya da doğrulanmış görev çıktısıyla kanıtlanıyorsa/);
+  assert.match(MINA_CHARACTER_PROMPT, /SOSYAL MEDYA DÜRÜSTLÜĞÜ/);
+  assert.match(MINA_CHARACTER_PROMPT, /platform başarılı yanıt vermeden söyleme/);
+  assert.match(MINA_CHARACTER_PROMPT, /gerçek insan duygusu, bilinç veya öznel deneyim iddiasında bulunma/);
   assert.equal(workerSource.includes("Kullanıcıya daima Baba diye hitap et"), false);
 });
