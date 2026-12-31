@@ -23,7 +23,7 @@ function memoryDb() {
                 const [id, platform, providerAccountId, displayName, createdAt, updatedAt, ownerId, tokenConnectionId] = args;
                 const key = platform + ":" + providerAccountId;
                 const current = accounts.get(key);
-                if (current && current.owner_id !== ownerId) return null;
+                if (current && current.owner_id && current.owner_id !== ownerId) return null;
                 const row = current || {
                   id: id || "account-" + (++nextId),
                   platform, provider_account_id: providerAccountId,
@@ -97,6 +97,23 @@ test("reconnect updates the vault link without silently enabling publishing", as
   });
   assert.equal(reconnected.tokenConnectionId, "vault-2");
   assert.equal(reconnected.enabled, true);
+});
+
+
+test("allows an authenticated owner to claim legacy unowned account metadata once", async () => {
+  const db = memoryDb();
+  db.accounts.set("instagram:17840000000000000", {
+    id: "legacy-account-id", platform: "instagram",
+    provider_account_id: "17840000000000000", owner_id: "",
+    connected: 1, enabled: 0, created_at: 50, updated_at: 50
+  });
+  const account = await upsertSocialAccountConnection({
+    db, ownerId: "mina-admin", provider: "instagram",
+    providerAccountId: "17840000000000000",
+    tokenConnectionId: "vault-connection-1", now, cryptoApi
+  });
+  assert.equal(account.id, "legacy-account-id");
+  assert.equal(db.accounts.get("instagram:17840000000000000").owner_id, "mina-admin");
 });
 
 test("prevents another admin from claiming the same provider account", async () => {
