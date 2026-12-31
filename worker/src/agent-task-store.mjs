@@ -256,7 +256,7 @@ export function createAgentTaskRepository(db) {
       if (!safeOwner(ownerId) || typeof taskId !== "string" || typeof leaseToken !== "string" || !Number.isInteger(expectedVersion)) return { recorded: false, reason: "invalid_failure_record" };
       const current = await db.prepare("SELECT attempt_count, max_retries FROM mina_agent_work_items WHERE id = ? AND owner_id = ? AND lease_token = ? AND version = ? AND status = 'in_progress'").bind(taskId, ownerId, leaseToken, expectedVersion).first();
       if (!current) return { recorded: false, reason: "lease_or_version_conflict" };
-      const decision = evaluateAgentTaskRetry({ failureCode, attemptCount: Number(current.attempt_count || 0) - 1, maxRetries: Number(current.max_retries || 3), now });
+      const decision = evaluateAgentTaskRetry({ failureCode, attemptCount: Number(current.attempt_count || 0) - 1, maxRetries: Number(current.max_retries ?? 3), now });
       const status = decision.retry ? "planned" : "blocked";
       if (typeof db.batch !== "function") return { recorded: false, reason: "atomic_batch_required" };
       const update = db.prepare("UPDATE mina_agent_work_items SET status = ?, retry_count = retry_count + ?, next_attempt_at = ?, lease_token = NULL, lease_until = NULL, requires_approval = 1, approved_at = NULL, approved_by = NULL, last_error = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND lease_token = ? AND version = ? AND status = 'in_progress'").bind(status, decision.retry ? 1 : 0, decision.retry ? decision.nextAttemptAt : null, String(failureCode).slice(0, 80), now, taskId, ownerId, leaseToken, expectedVersion);
