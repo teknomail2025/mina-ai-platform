@@ -44,7 +44,7 @@ test("builds Instagram Login authorization URL with the current business publish
   const url = new URL(result.authorizationUrl);
   assert.equal(url.origin, "https://www.instagram.com");
   assert.equal(url.pathname, "/oauth/authorize");
-  assert.equal(url.searchParams.get("scope"), "instagram_business_basic instagram_business_content_publish");
+  assert.equal(url.searchParams.get("scope"), "instagram_business_basic,instagram_business_content_publish");
   assert.equal(url.searchParams.has("code_challenge"), false);
 });
 
@@ -54,7 +54,7 @@ test("builds versioned Facebook Login authorization URL", () => {
   const url = new URL(result.authorizationUrl);
   assert.equal(url.origin, "https://www.facebook.com");
   assert.equal(url.pathname, "/v27.0/dialog/oauth");
-  assert.equal(url.searchParams.get("scope"), "pages_show_list pages_read_engagement pages_manage_posts");
+  assert.equal(url.searchParams.get("scope"), "pages_show_list,pages_read_engagement,pages_manage_posts");
 });
 
 test("builds Reddit authorization URL with permanent access requested", () => {
