@@ -21,7 +21,7 @@ function successfulFetch(calls = []) {
       assert.equal(options.body.get("client_secret"), env.SOCIAL_INSTAGRAM_CLIENT_SECRET);
       assert.equal(options.body.get("code"), "one-time-code");
       return new Response(JSON.stringify({
-        data: [{ access_token: "short-lived-token", user_id: "17840000000000000", permissions: granted }]
+        data: [{ access_token: "short-lived-token", user_id: "17840000000000000", permissions: granted.split(",") }]
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     const longUrl = new URL(url);
