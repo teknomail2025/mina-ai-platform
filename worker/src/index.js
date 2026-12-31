@@ -1,6 +1,7 @@
 import minaTraining from "./training.json";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
 import { startInstagramOAuth, handleInstagramOAuthCallback } from "./social-instagram-oauth-routes.mjs";
+import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -639,7 +640,8 @@ export default {
      ["expired daily usage",()=>cleanupExpiredDailyUsage(env.MINA_DB)],
      ["expired tasks",()=>cleanupExpiredTasks(env.MINA_DB)],
      ["stale task leases",()=>cleanupStaleTaskLeases(env.MINA_DB)],
-     ["background task execution",()=>runOneBackgroundTask(env)]
+     ["background task execution",()=>runOneBackgroundTask(env)],
+     ...(env.SOCIAL_TOKEN_VAULT_KEY && env.ADMIN_USERNAME ? [["Instagram token refresh",()=>refreshDueInstagramTokenConnections({db:env.MINA_DB,ownerId:String(env.ADMIN_USERNAME),vaultKey:env.SOCIAL_TOKEN_VAULT_KEY,now:Date.now()})]] : [])
    ];
    const failures=[];
    for(const [name,run] of maintenanceJobs){
