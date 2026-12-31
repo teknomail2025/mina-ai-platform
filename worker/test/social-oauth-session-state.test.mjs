@@ -15,7 +15,7 @@ const input = {
 };
 
 test("signs state bound to a session, provider and one-time nonce", async () => {
-  const state = await createSessionBoundSocialOAuthState({ ...input, cryptoApi: webcrypto });
+  const state = await createSessionBoundSocialOAuthState({ ...input, now: 1_800_000_100, cryptoApi: webcrypto });
   const verified = await verifySessionBoundSocialOAuthState({ state, expectedProvider: "x", secret, now: 1_800_000_100, cryptoApi: webcrypto });
   assert.deepEqual(verified, {
     valid: true, transactionState: input.transactionState, sessionJti: input.sessionJti,
@@ -32,5 +32,5 @@ test("rejects tampering, wrong provider, expiry and weak signing secret", async 
 });
 
 test("rejects state lifetimes longer than the OAuth transaction maximum", async () => {
-  await assert.rejects(createSessionBoundSocialOAuthState({ ...input, expiresAt: 1_800_001_000, cryptoApi: webcrypto }), /social_oauth_state_lifetime_invalid/);
+  await assert.rejects(createSessionBoundSocialOAuthState({ ...input, expiresAt: 1_800_001_000, now: 1_800_000_100, cryptoApi: webcrypto }), /social_oauth_state_lifetime_invalid/);
 });
