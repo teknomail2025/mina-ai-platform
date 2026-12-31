@@ -5,6 +5,7 @@ import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.
 import { handleSocialAccountRequest } from "./social-account-routes.mjs";
 import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";
 import { handleInstagramDraftRequest } from "./social-instagram-draft-route.mjs";
+import { handlePublicSocialMediaRequest, handleSocialMediaUploadRequest, cleanupExpiredSocialMediaAssets } from "./social-media-assets.mjs";
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const COMPLEX_MODEL = DEFAULT_MODEL; // Free-tier-safe: use HIGH thinking for complex tasks without requiring a paid Pro model.
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
@@ -639,6 +640,7 @@ export default {
  async scheduled(controller,env){
    const maintenanceJobs=[
      ["expired stored files",()=>cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/")],
+     ["expired social media assets",()=>cleanupExpiredSocialMediaAssets({db:env.MINA_DB,bucket:env.MINA_FILES})],
      ["expired admin security records",()=>cleanupExpiredAdminSecurityRecords(env.MINA_DB)],
      ["expired daily usage",()=>cleanupExpiredDailyUsage(env.MINA_DB)],
      ["expired tasks",()=>cleanupExpiredTasks(env.MINA_DB)],
@@ -706,6 +708,8 @@ export default {
     const outcome=await handleInstagramOAuthCallback({request,env});
     return json(outcome.body,outcome.status,{...cors,...outcome.headers});
   }
+  const publicSocialMediaResponse = await handlePublicSocialMediaRequest({request,url,env});
+  if(publicSocialMediaResponse) return publicSocialMediaResponse;
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
   if(url.pathname==="/api/social/oauth/instagram/connect"&&request.method==="POST"){
@@ -761,6 +765,13 @@ export default {
     instagramDraftResponse.body, instagramDraftResponse.status,
     {...cors,...instagramDraftResponse.headers}
   );
+  const socialMediaUploadResponse = await handleSocialMediaUploadRequest({
+    request, url, env, ownerId: String(env.ADMIN_USERNAME || ""), readJsonLimited
+  });
+  if(socialMediaUploadResponse) return new Response(socialMediaUploadResponse.body, {
+    status: socialMediaUploadResponse.status,
+    headers: {...cors,...Object.fromEntries(socialMediaUploadResponse.headers)}
+  });
   const selfHealingResponse = await handleSelfHealingRequest(request,url,env,cors,json,readJsonLimited);
   if(selfHealingResponse) return selfHealingResponse;
 

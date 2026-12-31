@@ -13,6 +13,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { handleSocialAccountRequest } from "./social-account-routes.mjs";', 'const handleSocialAccountRequest = async () => null;')
   .replace('import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";', 'const handleInstagramPublishRequest = async () => null;')
   .replace('import { handleInstagramDraftRequest } from "./social-instagram-draft-route.mjs";', 'const handleInstagramDraftRequest = async () => null;')
+  .replace('import { handlePublicSocialMediaRequest, handleSocialMediaUploadRequest, cleanupExpiredSocialMediaAssets } from "./social-media-assets.mjs";', 'const handlePublicSocialMediaRequest = async () => null; const handleSocialMediaUploadRequest = async () => null; const cleanupExpiredSocialMediaAssets = async () => ({ deleted: 0 });')
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");
 
 const env = {
