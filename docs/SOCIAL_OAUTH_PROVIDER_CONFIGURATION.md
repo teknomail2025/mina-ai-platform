@@ -33,11 +33,9 @@ The module validates all configured scopes against a per-provider allowlist and 
 
 ## Not implemented by this module
 
-- No authenticated HTTP route invokes this builder yet.
-- No callback route is wired yet; the provider URL builder now accepts the signed session-bound state envelope from `social-oauth-session-state.mjs`.
-- No authorization-code exchange or provider client-secret usage.
-- No encrypted provider access/refresh token vault.
-- No account identity validation, granted-scope reconciliation, revocation or live publishing.
+- Instagram now has an authenticated connect route and a public callback route. The callback validates signed session-bound state and consumes the one-time transaction before exchanging the code.
+- Instagram authorization-code exchange and encrypted token-vault persistence are wired server-side. Other providers still use only the shared URL builder and security primitives.
+- No account disconnect/provider-side revocation or live publishing adapter is wired yet.
 
 Do not mark a provider connected until all of those server-side steps are complete and tested. The separate OAuth transaction storage in PR #285 provides encrypted, one-time PKCE transaction persistence, but does not by itself complete provider authorization.
 
