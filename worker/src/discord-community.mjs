@@ -4,7 +4,7 @@ const ALLOWED_ACTIONS = new Set(["reply", "read_channel", "manage_messages", "ti
 const MAX_TEXT = 2000;
 
 function id(value) { return typeof value === "string" && SNOWFLAKE.test(value); }
-function clean(value, max = MAX_TEXT) {
+  return typeof value === "string" ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, max) : "";
   return typeof value === "string" ? value.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g, "").trim().slice(0, max) : "";
 }
 
