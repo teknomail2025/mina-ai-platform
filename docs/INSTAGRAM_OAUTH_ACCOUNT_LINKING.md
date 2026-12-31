@@ -9,7 +9,7 @@ This document describes the first end-to-end server-side Instagram account-linki
 
 ## Required Cloudflare bindings and secrets
 
-- `MINA_DB` — existing D1 binding with migrations `0014_social_oauth_transactions.sql` and `0015_social_token_vault.sql` applied.
+- `MINA_DB` — existing D1 binding with migrations `0014_social_oauth_transactions.sql`, `0015_social_token_vault.sql` and `0016_social_token_refresh_attempts.sql` applied.
 - `SESSION_SECRET` — existing Mina admin session HMAC secret (at least 32 characters).
 - `SOCIAL_OAUTH_ENCRYPTION_KEY` — dedicated base64url-encoded 32-byte AES-256-GCM key for short-lived OAuth transaction payloads. Do not reuse `SESSION_SECRET` or the token-vault key.
 - `SOCIAL_TOKEN_VAULT_KEY` — separate base64url-encoded 32-byte AES-256-GCM key for provider token records.
