@@ -17,7 +17,7 @@ const baseEnv = {
 };
 
 function memoryDb() {
-  const state = { oauth: null, session: { jti }, sessionReads: 0, vault: null, consumed: false };
+  const state = { oauth: null, session: { jti }, sessionReads: 0, vault: null, account: null, consumed: false };
   return {
     state,
     prepare(sql) {
@@ -36,11 +36,25 @@ function memoryDb() {
                   provider_account_hash: args[3], encrypted_payload_json: args[4],
                   access_expires_at: args[5], status: "active", version: 1
                 };
+              } else if (sql.includes("UPDATE mina_social_token_vault SET status = 'revoked'")) {
+                if (state.vault && state.vault.connection_id === args[1]) {
+                  state.vault.status = "revoked";
+                  state.vault.encrypted_payload_json = "";
+                  state.vault.version += 1;
+                }
               }
               return { meta: { changes: 1 } };
             },
             first: async () => {
               if (sql.includes("SELECT jti FROM mina_admin_sessions")) { state.sessionReads++; return state.session; }
+              if (sql.includes("INSERT INTO mina_social_accounts")) {
+                state.account = {
+                  id: args[0], platform: args[1], provider_account_id: args[2],
+                  display_name: args[3], created_at: args[4], updated_at: args[5],
+                  owner_id: args[6], token_connection_id: args[7], connected: 1, enabled: 0
+                };
+                return { ...state.account };
+              }
               if (sql.includes("UPDATE mina_social_oauth_transactions")) {
                 if (!state.oauth || state.consumed || args[1] !== state.oauth.state_hash
                   || args[2] !== state.oauth.session_jti || args[3] !== state.oauth.provider
@@ -111,6 +125,9 @@ test("completes callback, persists only encrypted token material, and rejects re
   assert.equal(result.status, 200);
   assert.equal(result.body.connected, true);
   assert.equal(result.body.provider, "instagram");
+  assert.equal(result.body.enabled, false);
+  assert.equal(db.state.account.provider_account_id, "17840000000000000");
+  assert.equal(db.state.account.token_connection_id, result.body.connectionId);
   assert.equal(db.state.vault.status, "active");
   assert.notEqual(db.state.vault.encrypted_payload_json, "long-lived-instagram-token");
   assert.equal(db.state.consumed, true);
@@ -165,6 +182,40 @@ test("does not persist a token if the initiating session is revoked during provi
   assert.equal(result.body.error, "instagram_oauth_session_expired");
   assert.equal(db.state.vault, null);
   assert.equal(db.state.sessionReads, 2);
+});
+
+
+test("revokes the newly saved token if account registry ownership prevents registration", async () => {
+  const db = memoryDb();
+  const originalPrepare = db.prepare.bind(db);
+  db.prepare = sql => {
+    if (sql.includes("INSERT INTO mina_social_accounts")) {
+      return { bind: () => ({ first: async () => null }) };
+    }
+    return originalPrepare(sql);
+  };
+  const env = { ...baseEnv, MINA_DB: db };
+  const started = await startInstagramOAuth({ env, sessionPayload, now, cryptoApi: webcrypto });
+  const state = new URL(started.body.authorizationUrl).searchParams.get("state");
+  const fetchImpl = async input => {
+    if (String(input) === "https://api.instagram.com/oauth/access_token") {
+      return new Response(JSON.stringify({
+        access_token: "short-lived-instagram-token",
+        user_id: "17840000000000000",
+        permissions: ["instagram_business_basic", "instagram_business_content_publish"]
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      access_token: "long-lived-instagram-token", token_type: "bearer", expires_in: 5_184_000
+    }), { status: 200 });
+  };
+  const result = await handleInstagramOAuthCallback({
+    request: new Request(baseEnv.SOCIAL_INSTAGRAM_REDIRECT_URI + "?code=authorization-code-123456&state=" + encodeURIComponent(state)),
+    env, now, cryptoApi: webcrypto, fetchImpl
+  });
+  assert.equal(result.status, 503);
+  assert.equal(db.state.vault.status, "revoked");
+  assert.equal(db.state.vault.encrypted_payload_json, "");
 });
 
 test("rejects invalid sessions when starting OAuth", async () => {
