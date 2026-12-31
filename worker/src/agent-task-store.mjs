@@ -125,8 +125,16 @@ export function createAgentTaskRepository(db) {
     },
 
     async saveCheckpoint({ taskId, ownerId, leaseToken, expectedVersion, checkpoint, now = Date.now() }) {
-      const encoded = JSON.stringify(checkpoint);
-      if (!safeOwner(ownerId) || typeof taskId !== "string" || typeof leaseToken !== "string" || !Number.isInteger(expectedVersion) || typeof encoded !== "string" || encoded.length > 8192) return { saved: false, reason: "invalid_checkpoint" };
+      let encoded;
+      try {
+        if (!checkpoint || typeof checkpoint !== "object" || Array.isArray(checkpoint) || Object.getPrototypeOf(checkpoint) !== Object.prototype) {
+          return { saved: false, reason: "invalid_checkpoint" };
+        }
+        encoded = JSON.stringify(checkpoint);
+      } catch {
+        return { saved: false, reason: "invalid_checkpoint" };
+      }
+      if (!safeOwner(ownerId) || typeof taskId !== "string" || typeof leaseToken !== "string" || !Number.isInteger(expectedVersion) || typeof encoded !== "string" || new TextEncoder().encode(encoded).byteLength > 8192) return { saved: false, reason: "invalid_checkpoint" };
       const result = await db.prepare("UPDATE mina_agent_work_items SET checkpoint_json = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND lease_token = ? AND version = ? AND status = 'in_progress' AND lease_until > ?").bind(encoded, now, taskId, ownerId, leaseToken, expectedVersion, now).run();
       return changes(result) === 1 ? { saved: true, version: expectedVersion + 1 } : { saved: false, reason: "concurrent_or_expired_lease" };
     },
