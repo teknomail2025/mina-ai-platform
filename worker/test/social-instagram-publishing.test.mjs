@@ -51,11 +51,11 @@ test("publishes a single JPEG image using the Instagram Login container flow", a
     assert.equal(options.headers.Authorization, "Bearer " + token);
     if (options.method === "GET" && String(url).includes("/content_publishing_limit")) return jsonResponse({ data: [{ quota_usage: 2, config: { quota_total: 50 } }] });
     if (options.method === "GET") return jsonResponse({ status_code: "FINISHED" });
-    const body = JSON.parse(options.body);
+    const body = Object.fromEntries(new URLSearchParams(options.body));
     if (String(url).endsWith("/media")) {
       assert.equal(body.image_url, oneImage[0]);
       assert.equal(body.caption, "Mina'dan merhaba");
-      assert.equal(body.is_ai_generated, true);
+      assert.equal(body.is_ai_generated, "true");
       return jsonResponse({ id: "container-1" });
     }
     assert.ok(String(url).endsWith("/media_publish"));
@@ -77,25 +77,25 @@ test("publishes carousel children first and applies AI disclosure only to the pa
   const provider = createProvider(async (url, options) => {
     if (options.method === "GET" && String(url).includes("/content_publishing_limit")) return jsonResponse({ data: [{ quota_usage: 1, config: { quota_total: 50 } }] });
     if (options.method === "GET") return jsonResponse({ status_code: "FINISHED" });
-    const body = JSON.parse(options.body);
+    const body = Object.fromEntries(new URLSearchParams(options.body));
     if (String(url).endsWith("/media_publish")) {
       assert.deepEqual(body, { creation_id: "carousel-container" });
       return jsonResponse({ id: "carousel-post" });
     }
     created.push(body);
     if (created.length === 1) {
-      assert.equal(body.is_carousel_item, true);
+      assert.equal(body.is_carousel_item, "true");
       assert.equal(body.is_ai_generated, undefined);
       return jsonResponse({ id: "child-1" });
     }
     if (created.length === 2) {
-      assert.equal(body.is_carousel_item, true);
+      assert.equal(body.is_carousel_item, "true");
       assert.equal(body.is_ai_generated, undefined);
       return jsonResponse({ id: "child-2" });
     }
     assert.equal(body.media_type, "CAROUSEL");
     assert.equal(body.children, "child-1,child-2");
-    assert.equal(body.is_ai_generated, true);
+    assert.equal(body.is_ai_generated, "true");
     return jsonResponse({ id: "carousel-container" });
   });
   const result = await provider.publish({
