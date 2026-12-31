@@ -108,7 +108,8 @@ export async function handleInstagramDraftRequest({
     if (resolved.error) return response(resolved.error === "instagram_media_host_not_configured" ? 503 : 400, { error: resolved.error });
     media = resolved.urls;
   } else {
-    if (body.videoAssetId !== undefined || (Array.isArray(body.media) === Array.isArray(body.mediaAssetIds))) {
+    if (body.videoAssetId !== undefined || (body.media === undefined && body.mediaAssetIds === undefined)
+      || (body.media !== undefined && body.mediaAssetIds !== undefined)) {
       return response(400, { error: "instagram_draft_input_invalid" });
     }
     if (body.mediaAssetIds !== undefined) {
