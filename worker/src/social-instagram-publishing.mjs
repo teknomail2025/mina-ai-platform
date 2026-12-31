@@ -33,7 +33,7 @@ function allowedVideoUrl(value, allowedHosts) {
   try {
     const url = new URL(value);
     return url.protocol === "https:" && !url.username && !url.password && !url.hash
-      && allowedHosts.has(url.hostname.toLowerCase()) && /\\.mp4$/i.test(url.pathname);
+      && allowedHosts.has(url.hostname.toLowerCase()) && /\.mp4$/i.test(url.pathname);
   } catch { return false; }
 }
 
