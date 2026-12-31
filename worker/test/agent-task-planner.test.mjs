@@ -27,6 +27,8 @@ test("task decomposition rejects undersized, oversized, duplicate and unknown de
  assert.equal(decomposeAgentTask({ task: base, subtasks: [{ id: "task-one001", title: "A", description: "A" }] }).reason, "invalid_subtask_count");
  const tooMany = Array.from({ length: 11 }, (_, i) => ({ id: "task-item" + String(i).padStart(3, "0"), title: "Task " + i, description: "Description" }));
  assert.equal(decomposeAgentTask({ task: base, subtasks: tooMany }).reason, "invalid_subtask_count");
+ assert.equal(decomposeAgentTask({ task: base, subtasks: tooMany, maxSubtasks: Number.NaN }).reason, "invalid_subtask_count");
+ assert.equal(decomposeAgentTask({ task: base, subtasks: tooMany, maxSubtasks: "untrusted" }).reason, "invalid_subtask_count");
  assert.equal(decomposeAgentTask({ task: base, subtasks: [
   { id: "task-dup0001", title: "A", description: "A" },
   { id: "task-dup0001", title: "B", description: "B" }
