@@ -36,7 +36,10 @@ function createD1Harness() {
       approved_by TEXT,
       lease_token TEXT,
       lease_until INTEGER,
+      checkpoint_json TEXT,
       attempt_count INTEGER NOT NULL DEFAULT 0,
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      max_retries INTEGER NOT NULL DEFAULT 3,
       next_attempt_at INTEGER,
       dependencies_json TEXT NOT NULL DEFAULT '[]',
       last_error TEXT,
@@ -317,6 +320,111 @@ test("status transitions revoke prior approval and restore the task to the indep
       approved_at: null, approved_by: null
     });
     assert.equal((await harness.repository.listPendingApprovals("request-owner")).length, 1);
+  } finally {
+    harness.close();
+  }
+});
+
+test("expired lease recovery rolls back every task when a recovery audit is suppressed", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-recovery-audit-rollback");
+    harness.sqlite.prepare(`
+      UPDATE mina_agent_work_items
+      SET status = 'in_progress', lease_token = 'expired-lease-token',
+          lease_until = ?, checkpoint_json = NULL
+      WHERE id = ?
+    `).run(now - 1, "task-recovery-audit-rollback");
+    harness.sqlite.exec(`
+      CREATE TRIGGER suppress_lease_recovered_audit
+      BEFORE INSERT ON mina_agent_work_item_events
+      WHEN NEW.event = 'lease_recovered'
+      BEGIN
+        SELECT RAISE(IGNORE);
+      END;
+    `);
+
+    const result = await harness.repository.recoverExpired({ now });
+    assert.deepEqual(result, { recovered: 0, reason: "event_record_failed" });
+    const task = harness.sqlite.prepare(
+      "SELECT status, version, lease_token, lease_until, requires_approval FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-recovery-audit-rollback");
+    assert.deepEqual({ ...task }, {
+      status: "in_progress", version: 1, lease_token: "expired-lease-token",
+      lease_until: now - 1, requires_approval: 1
+    });
+  } finally {
+    harness.close();
+  }
+});
+
+test("failure retry rolls back its state change when the retry audit is suppressed", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-retry-audit-rollback");
+    harness.sqlite.prepare(`
+      UPDATE mina_agent_work_items
+      SET status = 'in_progress', requires_approval = 0, lease_token = 'retry-lease-token',
+          lease_until = ?, attempt_count = 1, max_retries = 3
+      WHERE id = ?
+    `).run(now + 60000, "task-retry-audit-rollback");
+    harness.sqlite.exec(`
+      CREATE TRIGGER suppress_retry_audit
+      BEFORE INSERT ON mina_agent_work_item_events
+      WHEN NEW.event = 'retry_scheduled'
+      BEGIN
+        SELECT RAISE(IGNORE);
+      END;
+    `);
+
+    const result = await harness.repository.recordFailure({
+      taskId: "task-retry-audit-rollback", ownerId: "request-owner",
+      leaseToken: "retry-lease-token", failureCode: "provider_429",
+      expectedVersion: 1, now
+    });
+    assert.deepEqual(result, { recorded: false, reason: "event_record_failed" });
+    const task = harness.sqlite.prepare(
+      "SELECT status, version, lease_token, requires_approval, retry_count FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-retry-audit-rollback");
+    assert.deepEqual({ ...task }, {
+      status: "in_progress", version: 1, lease_token: "retry-lease-token",
+      requires_approval: 0, retry_count: 0
+    });
+  } finally {
+    harness.close();
+  }
+});
+
+test("task completion rolls back when its completion audit is suppressed", async () => {
+  const harness = createD1Harness();
+  try {
+    harness.seed("task-completion-audit-rollback");
+    harness.sqlite.prepare(`
+      UPDATE mina_agent_work_items
+      SET status = 'in_progress', requires_approval = 0, lease_token = 'completion-lease-token',
+          lease_until = ?
+      WHERE id = ?
+    `).run(now + 60000, "task-completion-audit-rollback");
+    harness.sqlite.exec(`
+      CREATE TRIGGER suppress_completed_audit
+      BEFORE INSERT ON mina_agent_work_item_events
+      WHEN NEW.event = 'completed'
+      BEGIN
+        SELECT RAISE(IGNORE);
+      END;
+    `);
+
+    const result = await harness.repository.complete({
+      taskId: "task-completion-audit-rollback", ownerId: "request-owner",
+      leaseToken: "completion-lease-token", expectedVersion: 1, now
+    });
+    assert.deepEqual(result, { completed: false, reason: "event_record_failed" });
+    const task = harness.sqlite.prepare(
+      "SELECT status, version, lease_token FROM mina_agent_work_items WHERE id = ?"
+    ).get("task-completion-audit-rollback");
+    assert.deepEqual({ ...task }, {
+      status: "in_progress", version: 1, lease_token: "completion-lease-token"
+    });
   } finally {
     harness.close();
   }
