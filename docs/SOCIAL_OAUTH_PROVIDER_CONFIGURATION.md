@@ -18,7 +18,7 @@ Redirect URIs must be exact, canonical HTTPS URLs and must also be registered in
 ### Least-privilege publishing scopes
 
 - **X:** `tweet.write users.read offline.access` are required for publishing, account identity and refresh-token eligibility. `tweet.read` is optional and should be added only if Mina needs to read back posts.
-- **Instagram Login:** `instagram_business_basic,instagram_business_content_publish`. This is the Instagram Login flow, not Facebook Login for Business. It is intended for professional accounts and does not require a Facebook Page for this login path.
+- **Instagram Login:** `instagram_business_basic,instagram_business_content_publish`. These are the exact OAuth `scope` values in Meta's Business Login guide. Meta's changelog also uses the permission label `instagram_business_content_publishing`; do not substitute that label for the OAuth scope. This is the Instagram Login flow, not Facebook Login for Business. It is intended for professional accounts and does not require a Facebook Page for this login path.
 - **Facebook Login:** `pages_show_list,pages_read_engagement,pages_manage_posts` for listing Pages and publishing as a Page.
 - **Reddit:** `identity submit` for identifying the connected user and submitting posts. Add `read` only when a separately implemented read/comment feature needs it.
 
@@ -45,7 +45,8 @@ Do not mark a provider connected until all of those server-side steps are comple
 
 - X OAuth 2.0 Authorization Code with PKCE: https://docs.x.com/fundamentals/authentication/oauth-2-0/user-access-token
 - X OAuth overview: https://docs.x.com/fundamentals/authentication/oauth-2-0/overview
-- Meta Instagram API changelog (Instagram Login and permission names): https://developers.facebook.com/docs/instagram/platform/instagram-api/changelog/
+- Meta Business Login for Instagram (exact OAuth scope values and code/token exchange): https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login/
+- Meta Instagram API changelog (permission labels): https://developers.facebook.com/docs/instagram/platform/instagram-api/changelog/
 - Meta Facebook Page Feed publishing requirements: https://developers.facebook.com/docs/graph-api/reference/page/feed/
 - Reddit OAuth2 authorization-code flow: https://github.com/reddit-archive/reddit/wiki/oauth2
 - Reddit Data API access and approval requirements: https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data
