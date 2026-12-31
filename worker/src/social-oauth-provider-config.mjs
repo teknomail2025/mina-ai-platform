@@ -15,8 +15,8 @@ const PROVIDER_DEFINITIONS = Object.freeze({
     clientIdEnv: "SOCIAL_INSTAGRAM_CLIENT_ID",
     redirectEnv: "SOCIAL_INSTAGRAM_REDIRECT_URI",
     scopesEnv: "SOCIAL_INSTAGRAM_SCOPES",
-    allowedScopes: ["instagram_business_basic", "instagram_business_content_publish"],
-    requiredScopes: ["instagram_business_basic", "instagram_business_content_publish"],
+    allowedScopes: ["instagram_business_basic", "instagram_business_content_publishing"],
+    requiredScopes: ["instagram_business_basic", "instagram_business_content_publishing"],
     pkce: false
   },
   facebook: {
