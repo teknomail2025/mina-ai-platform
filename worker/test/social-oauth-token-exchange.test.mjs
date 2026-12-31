@@ -41,14 +41,14 @@ function successfulFetch(calls = []) {
 test("exchanges Instagram authorization code and upgrades to a long-lived token server-side", async () => {
   const calls = [];
   const result = await exchangeInstagramAuthorizationCode({
-    code: "one-time-code", env, fetchImpl: successfulFetch(calls), now: 1_800_000_000
+    code: "one-time-code", env, fetchImpl: successfulFetch(calls), now: 1_800_000_000_000
   });
   assert.equal(result.valid, true);
   assert.equal(result.provider, "instagram");
-  assert.equal(result.accountId, "17840000000000000");
+  assert.equal(result.providerAccountId, "17840000000000000");
   assert.equal(result.accessToken, "long-lived-token");
   assert.equal(result.refreshToken, null);
-  assert.equal(result.expiresAt, 1_800_000_000 + 5_183_944);
+  assert.equal(result.accessExpiresAt, 1_800_000_000_000 + 5_183_944 * 1000);
   assert.deepEqual(result.grantedScopes, [
     "instagram_business_basic", "instagram_business_content_publish"
   ]);
