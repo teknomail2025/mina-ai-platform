@@ -7,6 +7,7 @@ function base64Url(bytes) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
+// Best-effort comparison in JavaScript; this is not a formal constant-time guarantee.
 function constantTimeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string") return false;
   const a = new TextEncoder().encode(left);
@@ -56,7 +57,7 @@ export async function createSocialOAuthTransaction({
  * initiating session. The caller must atomically consume that transaction
  * after success to prevent replay.
  */
-export function verifySocialOAuthCallback({ transaction, returnedState, now = Date.now() } = {}) {
+export async function verifySocialOAuthCallback({ transaction, returnedState, now = Date.now(), cryptoApi = globalThis.crypto } = {}) {
   if (!transaction || typeof transaction !== "object") return { valid: false, reason: "transaction_missing" };
   if (!Number.isFinite(now) || !Number.isFinite(transaction.expiresAt)
     || !Number.isFinite(transaction.createdAt) || transaction.expiresAt <= transaction.createdAt) {
@@ -66,10 +67,16 @@ export function verifySocialOAuthCallback({ transaction, returnedState, now = Da
   if (now > transaction.expiresAt || now < transaction.createdAt - 30_000) return { valid: false, reason: "transaction_expired" };
   if (typeof transaction.codeVerifier !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(transaction.codeVerifier)
     || transaction.codeChallengeMethod !== "S256"
-    || typeof transaction.codeChallenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(transaction.codeChallenge)) {
+    || typeof transaction.codeChallenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(transaction.codeChallenge)
+    || typeof transaction.state !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(transaction.state)) {
     return { valid: false, reason: "pkce_transaction_invalid" };
   }
   if (!constantTimeEqual(transaction.state, returnedState)) return { valid: false, reason: "state_mismatch" };
+  if (!validCrypto(cryptoApi)) return { valid: false, reason: "web_crypto_unavailable" };
+  const digest = await cryptoApi.subtle.digest("SHA-256", new TextEncoder().encode(transaction.codeVerifier));
+  if (!constantTimeEqual(base64Url(new Uint8Array(digest)), transaction.codeChallenge)) {
+    return { valid: false, reason: "pkce_challenge_mismatch" };
+  }
   return { valid: true, codeVerifier: transaction.codeVerifier };
 }
 
@@ -79,7 +86,7 @@ export function validateSocialOAuthRedirectUri(redirectUri, allowedRedirectUris)
     || !allowedRedirectUris.includes(redirectUri)) return { valid: false, reason: "redirect_uri_not_allowlisted" };
   let parsed;
   try { parsed = new URL(redirectUri); } catch { return { valid: false, reason: "redirect_uri_invalid" }; }
-  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash) {
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash || parsed.toString() !== redirectUri) {
     return { valid: false, reason: "redirect_uri_must_be_secure" };
   }
   return { valid: true, redirectUri: parsed.toString() };

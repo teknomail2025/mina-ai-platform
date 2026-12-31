@@ -45,3 +45,14 @@ test("background task migration adds opt-in queue mode, bounded retries, and a d
   assert.match(taskMigration, /CHECK \(execution_mode IN \('manual','background'\)\)/);
   assert.match(taskMigration, /idx_mina_tasks_background_due/);
 });
+
+test("social OAuth transaction migration stores only hashed state and encrypted payload metadata", () => {
+  const oauthMigration = fs.readFileSync(path.join(__dirname, "../migrations/0014_social_oauth_transactions.sql"), "utf8");
+  assert.match(oauthMigration, /CREATE TABLE IF NOT EXISTS mina_social_oauth_transactions/);
+  assert.match(oauthMigration, /state_hash TEXT PRIMARY KEY/);
+  assert.match(oauthMigration, /encrypted_payload_json TEXT NOT NULL/);
+  assert.match(oauthMigration, /session_jti TEXT NOT NULL/);
+  assert.match(oauthMigration, /consumed_at INTEGER/);
+  assert.match(oauthMigration, /expires_at - created_at <= 900000/);
+  assert.doesNotMatch(oauthMigration, /access_token|refresh_token|client_secret/i);
+});
