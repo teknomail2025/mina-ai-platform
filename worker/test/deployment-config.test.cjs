@@ -77,6 +77,24 @@ test("README documents manual-only deployment and opt-in background task safety"
   assert.match(deployWorkflow, /workflow_dispatch:/);
 });
 
+test("GitHub Pages deployment actions are pinned to immutable commit SHAs", () => {
+  const actionRefs = [...pagesWorkflow.matchAll(/^\s+uses:\s+([^\s#]+)(?:\s+#.*)?$/gm)].map(match => match[1]);
+  assert.equal(actionRefs.length, 5);
+  for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "Pages deployment action must be SHA-pinned: " + ref);
+});
+
+test("GitHub Pages memory smoke test uses the required compare-and-swap version", () => {
+  assert.match(pagesWorkflow, /expectedUpdatedAt:\s*null/);
+});
+
+test("Pages browser smoke test allows localhost only in its local development Worker", () => {
+  const browserTest = pagesWorkflow.split("      - name: Browser UI language runtime test")[1]?.split("      - name: Verify required frontend files")[0] || "";
+  assert.match(browserTest, /--var DEPLOYMENT_ENV:development/);
+  assert.match(browserTest, /--var ALLOW_LOCAL_ORIGINS:true/);
+  assert.match(browserTest, /--var ALLOWED_ORIGINS:[^\n]*127\.0\.0\.1:8000/);
+  assert.match(productionConfig, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
+});
+
 test("GitHub Pages production deployment is manual-only", () => {
   const trigger = pagesWorkflow.split("\n\npermissions:")[0].split("on:\n")[1] || "";
   assert.match(trigger, /^\s+workflow_dispatch:\s*$/m);

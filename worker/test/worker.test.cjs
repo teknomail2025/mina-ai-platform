@@ -10,14 +10,12 @@ const characterPromptForTests = new Function(characterSourceForTests + "\nreturn
 const prioritySourceForTests = fs.readFileSync(path.join(workerDir, "src/instruction-priority.mjs"), "utf8").replace(/^export const /gm, "const ").replace(/^export function /gm, "function ");
 const priorityPolicyForTests = new Function(prioritySourceForTests + "\nreturn MINA_INSTRUCTION_PRIORITY_POLICY;")();
 const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8")
-  .replace('import minaTraining from "./training.json";', "")
+  .replace(/^import minaTraining from "\.\/training\.json";\s*/, "")
   .replace('import { MINA_CHARACTER_PROMPT } from "./mina-personality.mjs";', "")
   .replace('import { MINA_INSTRUCTION_PRIORITY_POLICY } from "./instruction-priority.mjs";', "")
   .replace('import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";', "")
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {")
-  .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptForTests)};
-const MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyForTests)};
-const DEFAULT_MODEL =`);
+  .replace("const DEFAULT_MODEL =", `const MINA_CHARACTER_PROMPT = ${JSON.stringify(characterPromptValue)};\nconst MINA_INSTRUCTION_PRIORITY_POLICY = ${JSON.stringify(priorityPolicyValue)};\nconst DEFAULT_MODEL =`);
 
 const env = {
   ALLOWED_ORIGINS: "https://teknomail2025.github.io",
