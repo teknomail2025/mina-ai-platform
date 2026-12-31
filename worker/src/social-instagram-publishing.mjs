@@ -101,6 +101,9 @@ export function createInstagramPublishingProvider({
         || connection.tokenSet?.providerAccountId !== accountId
         || !Number.isSafeInteger(connection.accessExpiresAt)
         || connection.accessExpiresAt <= currentTime
+        || !Number.isSafeInteger(connection.tokenSet.accessExpiresAt)
+        || connection.tokenSet.accessExpiresAt <= currentTime
+        || String(connection.tokenSet.tokenType || "").toLowerCase() !== "bearer"
         || !REQUIRED_SCOPES.every(scope => connection.tokenSet.grantedScopes?.includes(scope))
         || typeof connection.tokenSet.accessToken !== "string"
         || connection.tokenSet.accessToken.length < 8) {
