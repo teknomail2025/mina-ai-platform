@@ -12,7 +12,7 @@ const baseEnv = {
   SOCIAL_TOKEN_VAULT_KEY: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
   SOCIAL_INSTAGRAM_CLIENT_ID: "instagram-client-id",
   SOCIAL_INSTAGRAM_CLIENT_SECRET: "instagram-client-secret",
-  SOCIAL_INSTAGRAM_REDIRECT_URI: "https://mina.example/api/social/instagram/callback",
+  SOCIAL_INSTAGRAM_REDIRECT_URI: "https://mina.example/api/social/oauth/instagram/callback",
   SOCIAL_INSTAGRAM_SCOPES: "instagram_business_basic instagram_business_content_publish"
 };
 
