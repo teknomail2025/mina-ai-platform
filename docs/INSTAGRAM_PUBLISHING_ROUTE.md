@@ -2,7 +2,7 @@
 
 ## Draft generation and review
 
-`POST /api/social/content/instagram/draft` accepts a brief and one to ten publicly fetchable JPEG URLs on the exact `SOCIAL_MEDIA_ALLOWED_HOSTS` list. The authenticated Worker calls Gemini to generate a Turkish caption, then performs a separate strict Gemini review. Both model responses must be valid JSON. The review gate requires low risk, no sensitive data, no impersonation, no unsupported claims and required disclosure. Uncertain, malformed or unavailable model results fail closed. The endpoint stores the review hash and returns a `reviewId`; it never publishes.
+`POST /api/social/content/instagram/draft` accepts a brief and one to ten publicly fetchable JPEG URLs on the exact `SOCIAL_MEDIA_ALLOWED_HOSTS` list. The authenticated Worker calls Gemini to generate a Turkish caption, then performs a separate strict Gemini review. Both model responses must be valid JSON. The policy version is assigned by the Worker (`mina-social-policy-2026-12-v1`), never trusted from the model. The review gate requires low risk, no sensitive data, no impersonation, no unsupported claims and required disclosure. Uncertain, malformed or unavailable model results fail closed. The endpoint stores the review hash and returns a `reviewId`; it never publishes.
 
 The draft response includes the exact caption, media URLs and review ID. A subsequent publish request must send that exact caption and media list, with the same AI-generated disclosure flag, or the hash comparison fails.
 
