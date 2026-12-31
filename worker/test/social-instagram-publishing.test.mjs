@@ -51,6 +51,7 @@ test("publishes a single JPEG image using the Instagram Login container flow", a
     assert.equal(options.headers.Authorization, "Bearer " + token);
     if (options.method === "GET" && String(url).includes("/content_publishing_limit")) return jsonResponse({ data: [{ quota_usage: 2, config: { quota_total: 50 } }] });
     if (options.method === "GET") return jsonResponse({ status_code: "FINISHED" });
+    assert.equal(options.headers["Content-Type"], "application/x-www-form-urlencoded");
     const body = Object.fromEntries(new URLSearchParams(options.body));
     if (String(url).endsWith("/media")) {
       assert.equal(body.image_url, oneImage[0]);
