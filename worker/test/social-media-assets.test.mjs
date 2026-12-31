@@ -151,3 +151,112 @@ test("removes expired media objects and marks their registry records deleted", a
   assert.equal(h.deleted[0], key);
   assert.equal(h.rows.get(id).status, "deleted");
 });
+
+
+const png = Uint8Array.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00]);
+const webp = Uint8Array.from([0x52,0x49,0x46,0x46,0x00,0x00,0x00,0x00,0x57,0x45,0x42,0x50]);
+function imageBinding({ format = "image/png", width = 640, height = 480, output = jpeg } = {}) {
+  const calls = { info: 0, transform: null, output: null };
+  return {
+    calls,
+    async info(bytes) { calls.info++; return { format, width, height, fileSize: bytes.byteLength }; },
+    input(bytes) {
+      calls.inputSize = bytes.byteLength;
+      return {
+        transform(options) { calls.transform = options; return this; },
+        output(options) {
+          calls.output = options;
+          return { async response() {
+            return new Response(output, { status: 200, headers: { "Content-Type": "image/jpeg" } });
+          }};
+        }
+      };
+    }
+  };
+}
+
+test("converts PNG to bounded JPEG before storing public media", async () => {
+  const h = harness();
+  const images = imageBinding();
+  const result = await handleSocialMediaUploadRequest({
+    request: uploadRequest(b64(png), "image/png"),
+    url: new URL("https://api.example.test/api/social/media"),
+    env: { ...baseEnv, MINA_DB: h.db, MINA_FILES: h.bucket, MINA_IMAGES: images },
+    ownerId: "mina-admin",
+    readJsonLimited: async req => ({ value: await req.json() }),
+    cryptoApi: { randomUUID: () => "123e4567-e89b-42d3-a456-426614174000", subtle: globalThis.crypto.subtle },
+    now: () => now
+  });
+  assert.equal(result.status, 201);
+  assert.equal(images.calls.info, 1);
+  assert.deepEqual(images.calls.transform, { width: 2048, height: 2048, fit: "scale-down" });
+  assert.deepEqual(images.calls.output, { format: "image/jpeg", quality: 85, anim: false });
+  const stored = [...h.objects.values()][0];
+  assert.deepEqual(stored.bytes, jpeg);
+  assert.equal(stored.httpMetadata.contentType, "image/jpeg");
+});
+
+test("fails closed for PNG/WebP when the optional Images binding is not configured", async () => {
+  const h = harness();
+  for (const [bytes, mimeType] of [[png, "image/png"], [webp, "image/webp"]]) {
+    const result = await handleSocialMediaUploadRequest({
+      request: uploadRequest(b64(bytes), mimeType),
+      url: new URL("https://api.example.test/api/social/media"),
+      env: { ...baseEnv, MINA_DB: h.db, MINA_FILES: h.bucket },
+      ownerId: "mina-admin",
+      readJsonLimited: async req => ({ value: await req.json() }),
+      cryptoApi: globalThis.crypto, now: () => now
+    });
+    assert.equal(result.status, 503);
+    assert.equal((await result.json()).error, "social_media_image_converter_unavailable");
+  }
+  assert.equal(h.objects.size, 0);
+});
+
+test("rejects oversized image dimensions before transformation", async () => {
+  const h = harness();
+  const images = imageBinding({ width: 12000, height: 12000 });
+  const result = await handleSocialMediaUploadRequest({
+    request: uploadRequest(b64(png), "image/png"),
+    url: new URL("https://api.example.test/api/social/media"),
+    env: { ...baseEnv, MINA_DB: h.db, MINA_FILES: h.bucket, MINA_IMAGES: images },
+    ownerId: "mina-admin",
+    readJsonLimited: async req => ({ value: await req.json() }),
+    cryptoApi: globalThis.crypto, now: () => now
+  });
+  assert.equal(result.status, 400);
+  assert.equal((await result.json()).error, "social_media_image_dimensions_invalid");
+  assert.equal(images.calls.transform, null);
+  assert.equal(h.objects.size, 0);
+});
+
+test("rejects declared MIME types that do not match the source image signature", async () => {
+  const h = harness();
+  const result = await handleSocialMediaUploadRequest({
+    request: uploadRequest(b64(png), "image/webp"),
+    url: new URL("https://api.example.test/api/social/media"),
+    env: { ...baseEnv, MINA_DB: h.db, MINA_FILES: h.bucket, MINA_IMAGES: imageBinding() },
+    ownerId: "mina-admin",
+    readJsonLimited: async req => ({ value: await req.json() }),
+    cryptoApi: globalThis.crypto, now: () => now
+  });
+  assert.equal(result.status, 400);
+  assert.equal((await result.json()).error, "social_media_image_invalid");
+  assert.equal(h.objects.size, 0);
+});
+
+test("rejects a converter response that is not a valid bounded JPEG", async () => {
+  const h = harness();
+  const images = imageBinding({ output: Uint8Array.from([1, 2, 3, 4]) });
+  const result = await handleSocialMediaUploadRequest({
+    request: uploadRequest(b64(png), "image/png"),
+    url: new URL("https://api.example.test/api/social/media"),
+    env: { ...baseEnv, MINA_DB: h.db, MINA_FILES: h.bucket, MINA_IMAGES: images },
+    ownerId: "mina-admin",
+    readJsonLimited: async req => ({ value: await req.json() }),
+    cryptoApi: globalThis.crypto, now: () => now
+  });
+  assert.equal(result.status, 400);
+  assert.equal((await result.json()).error, "social_media_image_invalid");
+  assert.equal(h.objects.size, 0);
+});
