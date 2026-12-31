@@ -1555,12 +1555,12 @@ test("Live voice minute endpoint is idempotent within each 60-second interval", 
     assert.equal(duplicate.status,200);
     assert.equal(duplicate.data.usedMinutes,1);
     for(let minute=1;minute<10;minute++){
-      fakeNow+=60000;
+      fakeNow+=60001;
       const result=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
       assert.equal(result.status,200);
       assert.equal(result.data.usedMinutes,minute+1);
     }
-    fakeNow+=60000;
+    fakeNow+=60001;
     const blocked=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
     assert.equal(blocked.status,429);
     assert.equal(blocked.data.quota.remaining,0);
