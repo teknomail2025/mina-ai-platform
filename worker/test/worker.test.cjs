@@ -11,6 +11,8 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { startInstagramOAuth, handleInstagramOAuthCallback } from "./social-instagram-oauth-routes.mjs";', 'const startInstagramOAuth = async () => ({ status: 501, body: { error: "not_in_cjs_harness" } }); const handleInstagramOAuthCallback = startInstagramOAuth;')
   .replace('import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.mjs";', 'const refreshDueInstagramTokenConnections = async () => ({ skipped: true });')
   .replace('import { handleSocialAccountRequest } from "./social-account-routes.mjs";', 'const handleSocialAccountRequest = async () => null;')
+  .replace('import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";', 'const handleInstagramPublishRequest = async () => null;')
+  .replace('import { handleInstagramDraftRequest } from "./social-instagram-draft-route.mjs";', 'const handleInstagramDraftRequest = async () => null;')
   .replace("export default {", "const handleSelfHealingRequest = async () => null; const recordSelfHealingIncident = async () => {}; return {");
 
 const env = {

@@ -43,10 +43,10 @@ export async function generateReviewAndPublishSocialContent({ request, generator
     await store.save({ status: "rejected", platform: request.platform, reason: gate.reason, title: valid.post.title, text: valid.post.text, review, createdAt: now });
     return { status: "rejected", reason: gate.reason };
   }
-  const record = { platform: request.platform, title: valid.post.title, text: valid.post.text, media: valid.post.media, status: "approved", policyVersion: gate.policyVersion, review, createdAt: now, scheduledAt: schedule.at };
+  const record = { platform: request.platform, title: valid.post.title, text: valid.post.text, media: valid.post.media, isAiGenerated: valid.post.isAiGenerated === true, status: "approved", policyVersion: gate.policyVersion, review, createdAt: now, scheduledAt: schedule.at };
   if (autoPublish !== true) {
-    await store.save({ ...record, status: "draft" });
-    return { status: "draft", reason: "automatic_publishing_disabled" };
+    const saved = await store.save({ ...record, status: "draft" });
+    return { status: "draft", reason: "automatic_publishing_disabled", reviewId: saved?.reviewId || null, text: valid.post.text, media: valid.post.media };
   }
   if (schedule.at !== null) {
     if (typeof scheduler?.enqueue !== "function") {

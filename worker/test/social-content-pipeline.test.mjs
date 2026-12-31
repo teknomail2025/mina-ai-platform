@@ -8,7 +8,7 @@ function deps(overrides = {}) {
  return { calls, generator: async () => ({ text: "Merhaba, Mina AI ile tanışın." }), reviewer: async () => good,
   publisher: async () => { calls.publish++; return { published: true, postId: "post-1" }; },
   scheduler: { enqueue: async () => { calls.queue++; return { jobId: "job-1" }; } },
-  store: { save: async row => calls.saved.push(row) }, ...overrides };
+  store: { save: async row => { calls.saved.push(row); return { reviewId: "review-id-test" }; } }, ...overrides };
 }
 const run = (d, extra = {}) => generateReviewAndPublishSocialContent({ request, ...d, ...extra, autoPublish: true, now: 1800000000000 });
 test("review gate rejects missing, risky, unsupported, private and undisclosed content", () => {
@@ -24,7 +24,7 @@ test("approved content is published when auto publishing is explicitly enabled",
 });
 test("disabled auto publishing stores a draft", async () => {
  const d = deps(); const result = await generateReviewAndPublishSocialContent({ request, ...d, autoPublish: false, now: 1800000000000 });
- assert.equal(result.status, "draft"); assert.equal(d.calls.publish, 0);
+ assert.equal(result.status, "draft"); assert.equal(result.reviewId, "review-id-test"); assert.equal(d.calls.publish, 0);
 });
 test("review rejection and reviewer outage fail closed", async () => {
  const bad = deps({ reviewer: async () => ({ ...good, allowed: false }) });
