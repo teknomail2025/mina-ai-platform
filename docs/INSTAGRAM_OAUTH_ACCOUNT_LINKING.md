@@ -42,7 +42,7 @@ This document describes the first end-to-end server-side Instagram account-linki
 
 - No production Cloudflare secret provisioning or D1 migration execution has been performed by this PR.
 - No live Instagram account has been connected.
-- No scheduled token-refresh job is wired; the refresh module exists separately.
+- Scheduled maintenance now checks active Instagram connections expiring within seven days and attempts refresh. It limits each run to 20 accounts, defers tokens younger than 24 hours, and never exposes token values.
 - No Instagram media upload/container creation/publish adapter exists yet.
 - No account disconnect/provider-side token revocation route exists yet.
 - No live Meta developer-app test has been performed.
