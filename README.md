@@ -27,9 +27,9 @@ Mina, Türkçe konuşan ve görev türüne göre yanıt ayarlarını değiştire
 - Projeler: tarayıcıda proje oluşturma/silme, sohbetleri projelere bağlama ve proje sohbetlerini açma.
 - Zamanlayıcılar: sekme açıkken çalışan geri sayım; sayfa yeniden açıldığında bitiş zamanından kalan süre hesaplanır. Tarayıcı kapalıyken sistem bildirimi garantisi yoktur.
 - Kitaplık: en fazla 500 KB metin/kod dosyasını tarayıcıda saklama, açma, indirme ve silme. Sunucuya yükleme ve cihazlar arası eşitleme yoktur.
-- Eklentiler: kullanılabilir araçları tek ekranda listeler ve ilgili arayüzü açar; GitHub OAuth/depo işlemleri henüz etkin değildir.
-- GitHub düğmesi yalnızca bağlantı durumunu gösterir; OAuth ve depo üzerinde güvenli okuma/yazma henüz etkin değildir.
-- PDF/DOCX dosyalarının içeriğini çıkarma henüz desteklenmez.
+- Eklenti merkezi: mevcut araçları listeler ve ilgili arayüzleri açar; GitHub bağlantısı yönetici OAuth akışıyla salt-okunur depo ve dosya incelemesini destekler.
+- GitHub OAuth, yönetici oturumu arkasında salt-okunur depo ve içerik erişimi sağlar. Repository yazma, commit ve yayınlama işlemleri etkin değildir.
+- PDF içeriği güvenli R2 deposundan doğrulanıp Gemini'ye belge olarak gönderilir. DOCX metni tarayıcıda Mammoth ile çıkarılır ve sohbete eklenir; bu akışlar için gerçek tarayıcı doğrulaması ayrıca gerekir.
 - Android APK paketleme ve mağaza dağıtımı henüz yapılmamıştır; PWA altyapısı sonraki Capacitor paketlemesine hazırlık sağlar.
 - Ren'Py odaklı özel eğitim, mevcut temel özellikler tamamlandıktan sonraki aşamadır.
 
