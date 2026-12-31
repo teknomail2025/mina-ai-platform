@@ -69,6 +69,7 @@ export async function handleInstagramDraftRequest({
       reviewId: result.reviewId,
       text: result.text || null,
       media: body.media,
+      isAiGenerated: true,
       reason: result.reason
     });
   }
