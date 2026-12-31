@@ -753,7 +753,8 @@ export default {
       if(!result.response.ok) throw new Error("instagram_review_failed");
       const payload = await result.response.json();
       const raw = (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("").trim();
-      return JSON.parse(raw);
+      const verdict = JSON.parse(raw);
+      return { ...verdict, policyVersion: "mina-social-policy-2026-12-v1" };
     }
   });
   if(instagramDraftResponse) return json(
