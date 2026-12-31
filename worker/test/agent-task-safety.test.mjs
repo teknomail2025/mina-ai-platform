@@ -522,3 +522,40 @@ test("55: approver review queue returns only owner-scoped tasks still requiring 
   assert.match(query, /status IN \('proposed','planned','blocked'\)/);
   assert.deepEqual(boundValues, ["admin-owner", 100]);
 });
+
+test("60: a configured zero retry budget is preserved instead of defaulting to three", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            sql, values,
+            async first() { return { attempt_count: 1, max_retries: 0 }; }
+          };
+        }
+      };
+    },
+    async batch(items) {
+      statements.push(...items);
+      return items.map(() => ({ meta: { changes: 1 } }));
+    }
+  };
+  const { createAgentTaskRepository } = await import("../src/agent-task-store.mjs");
+  const result = await createAgentTaskRepository(db).recordFailure({
+    taskId: "task-zero-retry-01",
+    ownerId: "admin-owner",
+    leaseToken: "lease-token-000001",
+    failureCode: "provider_429",
+    expectedVersion: 2,
+    now: 6000
+  });
+  assert.equal(result.recorded, true);
+  assert.equal(result.retry, false);
+  assert.equal(result.reason, "retry_limit_reached");
+  assert.equal(result.status, "blocked");
+  assert.equal(statements[0].values[0], "blocked");
+  assert.equal(statements[0].values[1], 0);
+  assert.equal(statements[0].values[2], null);
+});
+
