@@ -135,3 +135,41 @@ test("maps duplicate approval attempts to conflict", async () => {
   assert.equal(result.status, 409);
   assert.equal(result.body.published, false);
 });
+
+
+test("publishes only a Reel whose media type and MP4 URL match the approved review hash", async () => {
+  const reelPost = {
+    platform: "instagram", text: "Mina Reel",
+    media: ["https://cdn.example.test/reels/launch.mp4"],
+    mediaType: "reel", isAiGenerated: true
+  };
+  const hash = await hashInstagramApprovedContent(reelPost, cryptoApi);
+  const h = setup({ reviewHash: hash });
+  const request = new Request(h.request.url, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...h.body, text: reelPost.text, media: reelPost.media,
+      mediaType: "reel", isAiGenerated: true
+    })
+  });
+  const result = await handleInstagramPublishRequest({ ...h.args, request });
+  assert.equal(result.status, 200);
+  assert.equal(h.calls.input.input.mediaType, "reel");
+  assert.equal(h.calls.input.input.media[0], reelPost.media[0]);
+});
+
+test("does not treat an image approval as approval for a Reel", async () => {
+  const imageHash = await hashInstagramApprovedContent(post, cryptoApi);
+  const h = setup({ reviewHash: imageHash });
+  const request = new Request(h.request.url, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...h.body, media: ["https://cdn.example.test/reels/launch.mp4"],
+      mediaType: "reel"
+    })
+  });
+  const result = await handleInstagramPublishRequest({ ...h.args, request });
+  assert.equal(result.status, 403);
+  assert.equal(result.body.error, "matching_approved_review_required");
+  assert.equal(h.calls.published, 0);
+});
