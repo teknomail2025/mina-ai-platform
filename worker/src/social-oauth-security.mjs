@@ -7,7 +7,7 @@ function base64Url(bytes) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function constantTimeEqual(left, right) {
+// Best-effort comparison in JavaScript; this is not a formal constant-time guarantee.\nfunction constantTimeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string") return false;
   const a = new TextEncoder().encode(left);
   const b = new TextEncoder().encode(right);
@@ -56,7 +56,7 @@ export async function createSocialOAuthTransaction({
  * initiating session. The caller must atomically consume that transaction
  * after success to prevent replay.
  */
-export function verifySocialOAuthCallback({ transaction, returnedState, now = Date.now() } = {}) {
+export async function verifySocialOAuthCallback({ transaction, returnedState, now = Date.now(), cryptoApi = globalThis.crypto } = {}) {
   if (!transaction || typeof transaction !== "object") return { valid: false, reason: "transaction_missing" };
   if (!Number.isFinite(now) || !Number.isFinite(transaction.expiresAt)
     || !Number.isFinite(transaction.createdAt) || transaction.expiresAt <= transaction.createdAt) {
@@ -79,7 +79,7 @@ export function validateSocialOAuthRedirectUri(redirectUri, allowedRedirectUris)
     || !allowedRedirectUris.includes(redirectUri)) return { valid: false, reason: "redirect_uri_not_allowlisted" };
   let parsed;
   try { parsed = new URL(redirectUri); } catch { return { valid: false, reason: "redirect_uri_invalid" }; }
-  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash) {
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash || parsed.toString() !== redirectUri) {
     return { valid: false, reason: "redirect_uri_must_be_secure" };
   }
   return { valid: true, redirectUri: parsed.toString() };
