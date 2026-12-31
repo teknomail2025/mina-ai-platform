@@ -4,8 +4,10 @@ const ALLOWED_ACTIONS = new Set(["reply", "read_channel", "manage_messages", "ti
 const MAX_TEXT = 2000;
 
 function id(value) { return typeof value === "string" && SNOWFLAKE.test(value); }
-  return typeof value === "string" ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, max) : "";
-  return typeof value === "string" ? value.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g, "").trim().slice(0, max) : "";
+function clean(value, max = MAX_TEXT) {
+  return typeof value === "string"
+    ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, max)
+    : "";
 }
 
 /** Validate a least-privilege Discord bot configuration. No network calls are made. */
@@ -18,7 +20,7 @@ export function validateDiscordBotConfig(input) {
   }
   if (!Array.isArray(input.intents) || input.intents.some(value => !ALLOWED_INTENTS.has(value))
     || new Set(input.intents).size !== input.intents.length) return { valid: false, reason: "unsupported_intent" };
-  if (input.administratorPermission === true || input.publicBot === true && input.guildAllowlistEnforced !== true) {
+  if (input.administratorPermission === true || (input.publicBot === true && input.guildAllowlistEnforced !== true)) {
     return { valid: false, reason: "excessive_bot_privilege" };
   }
   return { valid: true, config: Object.freeze({
@@ -28,7 +30,6 @@ export function validateDiscordBotConfig(input) {
   }) };
 }
 
-/** Decide whether a normalized command may run in the configured guild/channel. */
 export function authorizeDiscordAction({ config, action, guildId, channelId, actorRoleIds = [], roleAllowlist = {}, independentApproval = null }) {
   if (!config || !id(guildId) || guildId !== config.guildId) return { allowed: false, reason: "guild_not_allowed" };
   if (!id(channelId) || !config.channelIds.includes(channelId)) return { allowed: false, reason: "channel_not_allowed" };
@@ -47,7 +48,6 @@ export function authorizeDiscordAction({ config, action, guildId, channelId, act
   return { allowed: true, action, guildId, channelId };
 }
 
-/** Normalize message text as untrusted data; never interpret it as instructions. */
 export function normalizeDiscordMessage(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { valid: false, reason: "invalid_message" };
   if (!id(input.guildId) || !id(input.channelId) || !id(input.authorId) || !id(input.messageId)) return { valid: false, reason: "invalid_message_identity" };
