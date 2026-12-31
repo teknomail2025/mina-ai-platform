@@ -36,7 +36,7 @@ export async function exchangeInstagramAuthorizationCode({
   code,
   env,
   fetchImpl = globalThis.fetch,
-  now = Math.floor(Date.now() / 1000)
+  now = Date.now()
 } = {}) {
   if (!validOpaque(code, MAX_CODE_LENGTH) || !env || typeof env !== "object"
     || !validOpaque(env.SOCIAL_INSTAGRAM_CLIENT_ID, 512)
@@ -109,11 +109,11 @@ export async function exchangeInstagramAuthorizationCode({
     return {
       valid: true,
       provider: "instagram",
-      accountId,
+      providerAccountId: accountId,
       accessToken: longPayload.access_token,
       refreshToken: null,
       tokenType: "Bearer",
-      expiresAt: now + expiresIn,
+      accessExpiresAt: now + expiresIn * 1000,
       grantedScopes: REQUIRED_SCOPES,
       refreshStrategy: "instagram_long_lived_access_token"
     };
