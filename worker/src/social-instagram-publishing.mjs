@@ -1,0 +1,165 @@
+import { importUserDataKey } from "./user-data-encryption.mjs";
+import { readSocialTokenConnection } from "./social-token-vault.mjs";
+
+const API_HOST = "https://graph.instagram.com";
+const REQUIRED_SCOPES = Object.freeze([
+  "instagram_business_basic",
+  "instagram_business_content_publish"
+]);
+const MAX_CAPTION_LENGTH = 2200;
+const MAX_MEDIA_ITEMS = 10;
+
+function parseJson(response) {
+  return response.json().then(value =>
+    value && typeof value === "object" && !Array.isArray(value) ? value : null
+  ).catch(() => null);
+}
+
+function allowedMediaUrl(value, allowedHosts) {
+  if (typeof value !== "string" || value.length > 4096) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:"
+      && !url.username && !url.password && !url.hash
+      && allowedHosts.has(url.hostname.toLowerCase())
+      && /\.(?:jpe?g)$/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function providerEndpoint(version, accountId, suffix) {
+  return API_HOST + "/" + version + "/" + encodeURIComponent(accountId) + "/" + suffix;
+}
+
+async function postJson(fetchImpl, url, token, body) {
+  const response = await fetchImpl(url, {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      "Authorization": "Bearer " + token,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body)
+  });
+  const payload = await parseJson(response);
+  if (!response?.ok || !payload || typeof payload.id !== "string" || !payload.id.trim()) {
+    throw new Error("instagram_provider_request_failed");
+  }
+  return payload.id;
+}
+
+/**
+ * Creates the Instagram Login publishing provider consumed by publishSocialPost.
+ * Supports JPEG single-image and carousel feed posts. Video/Reels use a
+ * separate resumable-upload flow and are intentionally not accepted here.
+ */
+export function createInstagramPublishingProvider({
+  db,
+  ownerId,
+  connectionId,
+  vaultKey,
+  env,
+  fetchImpl = globalThis.fetch,
+  cryptoApi = globalThis.crypto,
+  vaultReader = readSocialTokenConnection,
+  keyImporter = importUserDataKey,
+  now = () => Date.now()
+} = {}) {
+  return {
+    async publish({ accountId, text, media, isAiGenerated = false } = {}) {
+      if (!db?.prepare || typeof ownerId !== "string" || !ownerId.trim()
+        || typeof connectionId !== "string" || !connectionId.trim()
+        || typeof vaultKey !== "string" || !vaultKey
+        || typeof fetchImpl !== "function" || typeof now !== "function") {
+        throw new Error("instagram_publishing_configuration_invalid");
+      }
+      if (typeof text !== "string" || !text.trim() || text.length > MAX_CAPTION_LENGTH
+        || !Array.isArray(media) || media.length < 1 || media.length > MAX_MEDIA_ITEMS
+        || typeof isAiGenerated !== "boolean") {
+        throw new Error("instagram_publishing_input_invalid");
+      }
+
+      const allowedHosts = new Set(String(env?.SOCIAL_MEDIA_ALLOWED_HOSTS || "")
+        .split(",").map(host => host.trim().toLowerCase()).filter(Boolean));
+      if (allowedHosts.size === 0 || media.some(url => !allowedMediaUrl(url, allowedHosts))) {
+        throw new Error("instagram_media_url_not_allowed");
+      }
+
+      const version = env?.META_GRAPH_API_VERSION || "v27.0";
+      if (!/^v\d+\.\d+$/.test(version)) throw new Error("instagram_graph_version_invalid");
+
+      const currentTime = now();
+      if (!Number.isSafeInteger(currentTime) || currentTime < 0) {
+        throw new Error("instagram_publishing_clock_invalid");
+      }
+      const encryptionKey = await keyImporter(vaultKey, cryptoApi);
+      const connection = await vaultReader({
+        db, connectionId, ownerId, encryptionKey, cryptoApi
+      });
+      if (!connection || connection.provider !== "instagram"
+        || connection.tokenSet?.providerAccountId !== accountId
+        || !Number.isSafeInteger(connection.accessExpiresAt)
+        || connection.accessExpiresAt <= currentTime
+        || !REQUIRED_SCOPES.every(scope => connection.tokenSet.grantedScopes?.includes(scope))
+        || typeof connection.tokenSet.accessToken !== "string"
+        || connection.tokenSet.accessToken.length < 8) {
+        throw new Error("instagram_connection_not_ready");
+      }
+      const token = connection.tokenSet.accessToken;
+      const quotaUrl = new URL(providerEndpoint(version, accountId, "content_publishing_limit"));
+      quotaUrl.searchParams.set("fields", "quota_usage,config");
+      const quotaResponse = await fetchImpl(quotaUrl.toString(), {
+        method: "GET",
+        redirect: "error",
+        headers: { "Authorization": "Bearer " + token }
+      });
+      const quotaPayload = await parseJson(quotaResponse);
+      const quota = quotaPayload?.data?.[0];
+      const used = Number(quota?.quota_usage);
+      const total = Number(quota?.config?.quota_total);
+      if (!quotaResponse?.ok || !Number.isSafeInteger(used)
+        || !Number.isSafeInteger(total) || total < 1 || used >= total) {
+        throw new Error(used >= total && Number.isSafeInteger(total)
+          ? "instagram_publishing_quota_exhausted"
+          : "instagram_publishing_quota_unavailable");
+      }
+
+      let creationId;
+      if (media.length === 1) {
+        const body = { image_url: media[0], caption: text.trim() };
+        if (isAiGenerated) body.is_ai_generated = true;
+        creationId = await postJson(
+          fetchImpl, providerEndpoint(version, accountId, "media"), token, body
+        );
+      } else {
+        const children = [];
+        for (const imageUrl of media) {
+          children.push(await postJson(
+            fetchImpl,
+            providerEndpoint(version, accountId, "media"),
+            token,
+            { image_url: imageUrl, is_carousel_item: true }
+          ));
+        }
+        const carouselBody = {
+          media_type: "CAROUSEL",
+          children: children.join(","),
+          caption: text.trim()
+        };
+        if (isAiGenerated) carouselBody.is_ai_generated = true;
+        creationId = await postJson(
+          fetchImpl, providerEndpoint(version, accountId, "media"), token, carouselBody
+        );
+      }
+
+      const postId = await postJson(
+        fetchImpl,
+        providerEndpoint(version, accountId, "media_publish"),
+        token,
+        { creation_id: creationId }
+      );
+      return { postId };
+    }
+  };
+}
