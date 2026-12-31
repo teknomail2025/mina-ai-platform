@@ -33,7 +33,7 @@ export async function generateReviewAndPublishSocialContent({ request, generator
     return { status: "rejected", reason: valid.reason };
   }
   let review;
-  try { review = await reviewer({ platform: request.platform, title: valid.post.title, text: valid.post.text, media: valid.post.media, brief: request.brief.trim(), language: "tr", checks: ["policy", "privacy", "unsupported_claims", "impersonation", "disclosure", "platform_rules"] }); }
+  try { review = await reviewer({ platform: request.platform, title: valid.post.title, text: valid.post.text, media: valid.post.media, ...(request.platform === "instagram" ? { mediaType: valid.post.mediaType } : {}), brief: request.brief.trim(), language: "tr", checks: ["policy", "privacy", "unsupported_claims", "impersonation", "disclosure", "platform_rules"] }); }
   catch {
     await store.save({ status: "blocked", platform: request.platform, reason: "review_unavailable", title: valid.post.title, text: valid.post.text, createdAt: now });
     return { status: "blocked", reason: "review_unavailable" };
