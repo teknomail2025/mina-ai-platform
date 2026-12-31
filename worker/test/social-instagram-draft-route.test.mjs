@@ -11,22 +11,22 @@ const good = {
   policyVersion: "social-policy-v1"
 };
 
-function harness({ review = good, hosts = "cdn.example.test", generator } = {}) {
+function harness({ review = good, hosts = "cdn.example.test", generator, body, assetRows = [] } = {}) {
   const rows = [];
   const db = {
     prepare(sql) {
-      return { bind(...args) { return { run: async () => { rows.push({ sql, args }); return { meta: { changes: 1 } }; } }; } };
+      return { bind(...args) { return { first: async () => assetRows.find(row => row.id === args[0]) || null, run: async () => { rows.push({ sql, args }); return { meta: { changes: 1 } }; } }; } };
     }
   };
   const request = new Request(url, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ brief: "Mina'nın yeni özelliğini tanıt.", media })
+    body: JSON.stringify(body || { brief: "Mina'nın yeni özelliğini tanıt.", media })
   });
   return {
     rows,
     args: {
       request, url,
-      env: { MINA_DB: db, SOCIAL_MEDIA_ALLOWED_HOSTS: hosts },
+      env: { MINA_DB: db, SOCIAL_MEDIA_ALLOWED_HOSTS: hosts, SOCIAL_MEDIA_PUBLIC_BASE_URL: "https://cdn.example.test" },
       ownerId: "mina-admin",
       readJsonLimited: async req => ({ value: await req.json() }),
       cryptoApi: { randomUUID: () => "review-id-123", subtle: globalThis.crypto.subtle },
@@ -83,6 +83,57 @@ test("rejects unexpected fields and never accepts caller-provided review verdict
     body: JSON.stringify({ brief: "Mina", media, review: good, allowed: true })
   });
   const result = await handleInstagramDraftRequest({ ...h.args, request });
+  assert.equal(result.status, 400);
+  assert.equal(h.rows.length, 0);
+});
+
+test("resolves only active uploaded assets owned by the authenticated admin", async () => {
+  const id = "123e4567-e89b-42d3-a456-426614174000";
+  const h = harness({
+    body: { brief: "Mina'nın görselini tanıt.", mediaAssetIds: [id] },
+    assetRows: [{ id, owner_id: "mina-admin", object_key: "social-media/" + id + ".jpg", mime_type: "image/jpeg", status: "active", expires_at: 1900000000000 }]
+  });
+  const result = await handleInstagramDraftRequest(h.args);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.media, ["https://cdn.example.test/api/social/media/" + id + ".jpg"]);
+  assert.equal(h.rows.length, 1);
+});
+
+test("rejects uploaded media belonging to another owner before generating a draft", async () => {
+  const id = "123e4567-e89b-42d3-a456-426614174000";
+  const h = harness({
+    body: { brief: "Mina", mediaAssetIds: [id] },
+    assetRows: [{ id, owner_id: "someone-else", object_key: "social-media/" + id + ".jpg", mime_type: "image/jpeg", status: "active", expires_at: 1900000000000 }]
+  });
+  const result = await handleInstagramDraftRequest(h.args);
+  assert.equal(result.status, 400);
+  assert.equal(result.body.error, "instagram_media_asset_unavailable");
+  assert.equal(h.rows.length, 0);
+});
+
+test("rejects expired or non-canonical uploaded media records", async () => {
+  const id = "123e4567-e89b-42d3-a456-426614174000";
+  for (const patch of [
+    { expires_at: 1700000000000 },
+    { object_key: "private-files/" + id + ".jpg" },
+    { status: "deleted" },
+    { mime_type: "image/png" }
+  ]) {
+    const h = harness({
+      body: { brief: "Mina", mediaAssetIds: [id] },
+      assetRows: [{ id, owner_id: "mina-admin", object_key: "social-media/" + id + ".jpg", mime_type: "image/jpeg", status: "active", expires_at: 1900000000000, ...patch }]
+    });
+    const result = await handleInstagramDraftRequest(h.args);
+    assert.equal(result.status, 400);
+    assert.equal(result.body.error, "instagram_media_asset_unavailable");
+    assert.equal(h.rows.length, 0);
+  }
+});
+
+test("rejects mixing uploaded asset IDs and arbitrary media URLs", async () => {
+  const id = "123e4567-e89b-42d3-a456-426614174000";
+  const h = harness({ body: { brief: "Mina", mediaAssetIds: [id], media }, assetRows: [] });
+  const result = await handleInstagramDraftRequest(h.args);
   assert.equal(result.status, 400);
   assert.equal(h.rows.length, 0);
 });

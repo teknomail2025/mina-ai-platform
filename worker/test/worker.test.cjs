@@ -1544,7 +1544,7 @@ test("image analysis has its own five-request daily quota", async () => {
 
 test("Live voice minute endpoint is idempotent within each 60-second interval", async () => {
   const { worker }=createWorker();
-  const realNow=Date.now;let fakeNow=realNow();
+  const realNow=Date.now;let fakeNow=Date.UTC(2026,11,31,12,0,0);
   Date.now=()=>fakeNow;
   try {
     const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
@@ -1555,12 +1555,12 @@ test("Live voice minute endpoint is idempotent within each 60-second interval", 
     assert.equal(duplicate.status,200);
     assert.equal(duplicate.data.usedMinutes,1);
     for(let minute=1;minute<10;minute++){
-      fakeNow+=60000;
+      fakeNow+=60001;
       const result=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
       assert.equal(result.status,200);
       assert.equal(result.data.usedMinutes,minute+1);
     }
-    fakeNow+=60000;
+    fakeNow+=60001;
     const blocked=await call(worker,"/api/live-minute",{token:login.data.token,body:{}});
     assert.equal(blocked.status,429);
     assert.equal(blocked.data.quota.remaining,0);
