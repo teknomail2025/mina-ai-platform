@@ -27,9 +27,9 @@ function harness() {
         return {
           run: async () => {
             if (sql.startsWith("INSERT INTO mina_social_media_assets")) {
-              const [id, ownerId, objectKey, mimeType, size, sha, status, createdAt, expiresAt] = args;
-              rows.set(id, { id, owner_id: ownerId, object_key: objectKey, mime_type: mimeType,
-                size_bytes: size, sha256: sha, status, created_at: createdAt, expires_at: expiresAt });
+              const [id, ownerId, objectKey, size, sha, createdAt, expiresAt] = args;
+              rows.set(id, { id, owner_id: ownerId, object_key: objectKey, mime_type: "image/jpeg",
+                size_bytes: size, sha256: sha, status: "active", created_at: createdAt, expires_at: expiresAt });
               return { meta: { changes: 1 } };
             }
             if (sql.startsWith("UPDATE mina_social_media_assets")) {
