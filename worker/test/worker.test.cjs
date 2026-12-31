@@ -1544,7 +1544,7 @@ test("image analysis has its own five-request daily quota", async () => {
 
 test("Live voice minute endpoint is idempotent within each 60-second interval", async () => {
   const { worker }=createWorker();
-  const realNow=Date.now;let fakeNow=realNow();
+  const realNow=Date.now;let fakeNow=Date.UTC(2026,11,31,12,0,0);
   Date.now=()=>fakeNow;
   try {
     const login=await call(worker,"/api/auth/login",{method:"POST",body:{username:"Argion",password:env.ADMIN_PASSWORD}});
