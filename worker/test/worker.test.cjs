@@ -1380,6 +1380,252 @@ test("task approver has a separate role-scoped login and cannot access admin API
   assert.equal(revoked.status,401);
 });
 
+test("administrator sessions cannot read approver queues or submit approvals", async () => {
+  const { worker, adminSessions } = createWorker();
+  const adminLogin = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }
+  });
+  assert.equal(adminLogin.status, 200);
+  const before = adminSessions.size;
+
+  const queue = await call(worker, "/api/approver/agent/tasks", {
+    token: adminLogin.data.token,
+    env: {
+      TASK_APPROVER_USERNAME: "MinaReviewer",
+      TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
+      TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
+    }
+  });
+  assert.equal(queue.status, 401);
+
+  const history = await call(worker, "/api/approver/agent/approvals", {
+    token: adminLogin.data.token,
+    env: {
+      TASK_APPROVER_USERNAME: "MinaReviewer",
+      TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
+      TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
+    }
+  });
+  assert.equal(history.status, 401);
+
+  const approve = await call(worker, "/api/approver/agent/tasks/task-12345678/approve", {
+    method: "POST",
+    token: adminLogin.data.token,
+    body: { expectedVersion: 1 },
+    env: {
+      TASK_APPROVER_USERNAME: "MinaReviewer",
+      TASK_APPROVER_PASSWORD: "separate-reviewer-password-123",
+      TASK_APPROVER_TOTP_SECRET: "JBSWY3DPEHPK3PXP"
+    }
+  });
+  assert.equal(approve.status, 401);
+  assert.equal(adminSessions.size, before, "role-denied requests must not create or revoke sessions");
+});
+
+test("approver login rejects untrusted browser origins before rate-limit or session writes", async () => {
+  const { worker, adminSessions, loginAttempts } = createWorker();
+  const request = new Request("https://mina-test.workers.dev/api/approver/login", {
+    method: "POST",
+    headers: {
+      Origin: "https://attacker.example",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      username: "MinaReviewer",
+      password: "separate-reviewer-password-123"
+    })
+  });
+  const response = await worker.fetch(request, {
+    ...env,
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  });
+  assert.equal(response.status, 403);
+  assert.notEqual(response.headers.get("Access-Control-Allow-Origin"), "https://attacker.example");
+  assert.equal(adminSessions.size, 0);
+  assert.equal(loginAttempts.size, 0, "untrusted origin must be rejected before rate-limit writes");
+});
+
+test("task approver sessions are always short-lived, non-remembered, and non-cacheable", async () => {
+  const { worker, adminSessions } = createWorker();
+  const approverEnv = {
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  };
+  const login = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: {
+      username: approverEnv.TASK_APPROVER_USERNAME,
+      password: approverEnv.TASK_APPROVER_PASSWORD,
+      rememberMe: true
+    },
+    env: approverEnv
+  });
+
+  assert.equal(login.status, 200);
+  assert.equal(login.data.expires_in, 8 * 60 * 60);
+  assert.equal(login.data.remembered, false);
+  assert.equal(login.response.headers.get("Cache-Control"), "no-store");
+
+  const payload = JSON.parse(Buffer.from(login.data.token.split(".")[0], "base64url").toString("utf8"));
+  assert.equal(payload.sub, approverEnv.TASK_APPROVER_USERNAME);
+  assert.equal(payload.role, "task_approver");
+  assert.equal(payload.remembered, false);
+  assert.equal(payload.exp - payload.iat, 8 * 60 * 60);
+  assert.deepEqual(adminSessions.get(payload.jti), {
+    expires_at: payload.exp,
+    revoked_at: null,
+    created_at: payload.iat
+  });
+
+  const verified = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
+  assert.equal(verified.status, 200);
+
+  // The signed token alone is insufficient: the server-side session must still be active.
+  adminSessions.get(payload.jti).expires_at = Math.floor(Date.now() / 1000) - 1;
+  const expiredServerSession = await call(worker, "/api/approver/me", {
+    token: login.data.token,
+    env: approverEnv
+  });
+  assert.equal(expiredServerSession.status, 401);
+});
+
+test("task approver logout revokes the server session and immediately invalidates its token", async () => {
+  const { worker, adminSessions } = createWorker();
+  const approverEnv = {
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  };
+  const login = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD },
+    env: approverEnv
+  });
+  assert.equal(login.status, 200);
+  const before = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
+  assert.equal(before.status, 200);
+  const adminLogin = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD },
+    env: approverEnv
+  });
+  assert.equal(adminLogin.status, 200);
+
+  const logout = await call(worker, "/api/auth/logout", {
+    method: "POST",
+    token: login.data.token,
+    env: approverEnv
+  });
+  assert.equal(logout.status, 200);
+  assert.equal(logout.data.loggedOut, true);
+  const payload = JSON.parse(Buffer.from(login.data.token.split(".")[0], "base64url").toString("utf8"));
+  assert.equal(adminSessions.has(payload.jti), false);
+
+  const after = await call(worker, "/api/approver/me", { token: login.data.token, env: approverEnv });
+  assert.equal(after.status, 401);
+  const adminStillActive = await call(worker, "/api/auth/me", { token: adminLogin.data.token, env: approverEnv });
+  assert.equal(adminStillActive.status, 200, "approver logout must not revoke the administrator session");
+  const repeatedLogout = await call(worker, "/api/auth/logout", {
+    method: "POST",
+    token: login.data.token,
+    env: approverEnv
+  });
+  // Logout is intentionally idempotent: repeating it cannot restore the revoked session.
+  assert.equal(repeatedLogout.status, 200);
+  assert.equal(repeatedLogout.data.loggedOut, true);
+});
+
+test("admin login success cannot reset the independent approver IP rate limit", async () => {
+  const { worker, adminSessions, loginAttempts } = createWorker();
+  const approverEnv = {
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  };
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const denied = await call(worker, "/api/approver/login", {
+      method: "POST",
+      body: { username: approverEnv.TASK_APPROVER_USERNAME, password: "incorrect-password" },
+      env: approverEnv
+    });
+    assert.equal(denied.status, 401);
+  }
+
+  // A valid administrator login from the same IP must not clear the approver's
+  // failed-login counter or let the next approver password attempt through.
+  const adminLogin = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }
+  });
+  assert.equal(adminLogin.status, 200);
+
+  const limited = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: { username: approverEnv.TASK_APPROVER_USERNAME, password: "incorrect-password" },
+    env: approverEnv
+  });
+  assert.equal(limited.status, 429);
+  const retryAfter = Number(limited.response.headers.get("Retry-After"));
+  assert.ok(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 900);
+
+  const correctCredentialsStillLimited = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD },
+    env: approverEnv
+  });
+  assert.equal(correctCredentialsStillLimited.status, 429);
+  assert.equal(adminSessions.size, 1, "the administrator session remains valid");
+  assert.equal(loginAttempts.size, 1, "only the approver's scoped rate-limit row remains");
+});
+
+test("task approver cannot list, inspect, or revoke administrator sessions", async () => {
+  const { worker, adminSessions } = createWorker();
+  const approverEnv = {
+    TASK_APPROVER_USERNAME: "MinaReviewer",
+    TASK_APPROVER_PASSWORD: "separate-reviewer-password-123"
+  };
+  const adminLogin = await call(worker, "/api/auth/login", {
+    method: "POST",
+    body: { username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD },
+    env: approverEnv
+  });
+  const approverLogin = await call(worker, "/api/approver/login", {
+    method: "POST",
+    body: { username: approverEnv.TASK_APPROVER_USERNAME, password: approverEnv.TASK_APPROVER_PASSWORD },
+    env: approverEnv
+  });
+  assert.equal(adminLogin.status, 200);
+  assert.equal(approverLogin.status, 200);
+
+  const adminPayload = JSON.parse(Buffer.from(adminLogin.data.token.split(".")[0], "base64url").toString("utf8"));
+  const list = await call(worker, "/api/auth/sessions", {
+    token: approverLogin.data.token,
+    env: approverEnv
+  });
+  assert.equal(list.status, 401);
+
+  const revoke = await call(worker, "/api/auth/sessions/" + adminPayload.jti, {
+    method: "DELETE",
+    token: approverLogin.data.token,
+    env: approverEnv
+  });
+  assert.equal(revoke.status, 401);
+  assert.equal(adminSessions.has(adminPayload.jti), true);
+
+  const adminMe = await call(worker, "/api/auth/me", {
+    token: approverLogin.data.token,
+    env: approverEnv
+  });
+  assert.equal(adminMe.status, 401);
+
+  const adminStillActive = await call(worker, "/api/auth/me", {
+    token: adminLogin.data.token,
+    env: approverEnv
+  });
+  assert.equal(adminStillActive.status, 200);
+});
+
 test("task approver identity must be distinct from the administrator", async () => {
   const {worker}=createWorker();
   const collision=await call(worker,"/api/approver/login",{method:"POST",body:{username:env.ADMIN_USERNAME,password:env.ADMIN_PASSWORD},env:{
@@ -3689,6 +3935,14 @@ test("independent approver console is isolated, session-only, accessible and avo
   assert.match(script, /X-Mina-TOTP/);
   assert.match(script, /\/api\/approver\/agent\/tasks/);
   assert.match(script, /textContent/);
+  const logoutStart = script.indexOf('document.getElementById("approverLogoutButton")');
+  const logoutEnd = script.indexOf("\n  });", logoutStart);
+  assert.ok(logoutStart >= 0 && logoutEnd > logoutStart, "approver logout handler must exist");
+  const logoutHandler = script.slice(logoutStart, logoutEnd);
+  const revokeCall = logoutHandler.indexOf('"/api/auth/logout"');
+  const clearToken = logoutHandler.indexOf('setToken("")');
+  assert.ok(revokeCall >= 0 && clearToken > revokeCall, "server revocation must be attempted before local token removal");
+  assert.match(logoutHandler, /cache:\s*"no-store"/);
   assert.match(styles, /@media\(max-width:680px\)/);
   assert.match(serviceWorker, /\.\/approver\.html/);
   assert.match(serviceWorker, /\.\/approver\.js/);
@@ -3759,4 +4013,151 @@ test("approval history query is owner-scoped and returns only the public audit p
     approvedBy: "independent-reviewer", taskVersion: 4, actionScope: "execute",
     status: "consumed", createdAt: 100, consumedAt: 101, expiresAt: 200
   }]);
+});
+
+
+test("approval repository rejects stale task versions before any approval batch", async () => {
+  let batchCalls = 0;
+  const db = {
+    prepare() {
+      return { bind() { return { first: async () => ({
+        request_fingerprint: "a".repeat(64), requires_approval: 1, status: "planned", version: 2
+      }) }; } };
+    },
+    async batch() { batchCalls += 1; throw new Error("stale approval must not reach batch"); }
+  };
+  const repository = createAgentTaskRepositoryForTests(
+    db,
+    taskSafetyHelpersForTests.validateAgentTaskIdempotency,
+    taskSafetyHelpersForTests.validateAgentTaskApproval,
+    taskSafetyHelpersForTests.evaluateAgentTaskRetry
+  );
+  const result = await repository.approve({
+    taskId: "task-stale-0001", ownerId: "request-owner", approverId: "independent-reviewer",
+    expectedVersion: 3, approvalId: "123e4567-e89b-42d3-a456-426614174001",
+    totpStep: 11, now: 1_800_000_000_000
+  });
+  assert.deepEqual(result, { approved: false, reason: "task_version_conflict" });
+  assert.equal(batchCalls, 0);
+});
+
+test("approval repository rejects malformed stored fingerprints before any approval batch", async () => {
+  let batchCalls = 0;
+  const db = {
+    prepare() {
+      return { bind() { return { first: async () => ({
+        request_fingerprint: "not-a-sha256-fingerprint", requires_approval: 1, status: "planned", version: 2
+      }) }; } };
+    },
+    async batch() { batchCalls += 1; throw new Error("invalid fingerprint must not reach batch"); }
+  };
+  const repository = createAgentTaskRepositoryForTests(
+    db,
+    taskSafetyHelpersForTests.validateAgentTaskIdempotency,
+    taskSafetyHelpersForTests.validateAgentTaskApproval,
+    taskSafetyHelpersForTests.evaluateAgentTaskRetry
+  );
+  const result = await repository.approve({
+    taskId: "task-fingerprint-0001", ownerId: "request-owner", approverId: "independent-reviewer",
+    expectedVersion: 2, approvalId: "123e4567-e89b-42d3-a456-426614174002",
+    totpStep: 12, now: 1_800_000_000_000
+  });
+  assert.deepEqual(result, { approved: false, reason: "task_fingerprint_invalid" });
+  assert.equal(batchCalls, 0);
+});
+
+test("approval transaction guards roll back when any conditional write misses", () => {
+  const source = fs.readFileSync(path.resolve(workerDir, "src/agent-task-store.mjs"), "utf8");
+  const migration = fs.readFileSync(path.resolve(workerDir, "migrations/0018_agent_task_approvals.sql"), "utf8");
+  assert.ok(source.includes("event = 'independent_approval_consumed'"));
+  assert.ok(source.includes("details_json = ?"));
+  assert.ok(source.includes("ELSE 'audit_missing' END"));
+  assert.ok(source.includes("ELSE -2 END"));
+  assert.ok(source.includes("db.batch([mfa, ledger, update, audit, auditGuard, transactionGuard])"));
+  assert.ok(migration.includes("last_accepted_step INTEGER NOT NULL DEFAULT -1 CHECK (last_accepted_step >= -1)"));
+  assert.ok(source.includes("approval.expires_at > ?"));
+  assert.ok(source.includes("task.version = ?"));
+  assert.ok(source.includes("event.details_json = ?"));
+});
+
+
+test("retry and recovery paths invalidate prior approval and require fresh approval", () => {
+  const source = fs.readFileSync(path.resolve(workerDir, "src/agent-task-store.mjs"), "utf8");
+  const failureStart = source.indexOf("async recordFailure(");
+  const failureEnd = source.indexOf("async complete(", failureStart);
+  assert.ok(failureStart >= 0 && failureEnd > failureStart);
+  const failurePath = source.slice(failureStart, failureEnd);
+  assert.match(failurePath, /requires_approval = 1/);
+  assert.match(failurePath, /approved_at = NULL/);
+  assert.match(failurePath, /approved_by = NULL/);
+  assert.match(failurePath, /version = version \+ 1/);
+
+  const recoveryStart = source.indexOf("async recoverExpired(");
+  const recoveryEnd = source.indexOf("async recordFailure(", recoveryStart);
+  assert.ok(recoveryStart >= 0 && recoveryEnd > recoveryStart);
+  const recoveryPath = source.slice(recoveryStart, recoveryEnd);
+  assert.match(recoveryPath, /requires_approval = 1/);
+  assert.match(recoveryPath, /approved_at = NULL/);
+  assert.match(recoveryPath, /approved_by = NULL/);
+  assert.match(recoveryPath, /freshApprovalRequired/);
+});
+
+
+test("independent approval migration enforces consumed-only, distinct, expiring evidence", () => {
+  const migration = fs.readFileSync(path.resolve(workerDir, "migrations/0018_agent_task_approvals.sql"), "utf8");
+  assert.match(migration, /status TEXT NOT NULL CHECK \(status IN \('consumed'\)\)/);
+  assert.match(migration, /CHECK \(requester_id <> approver_id\)/);
+  assert.match(migration, /CHECK \(expires_at > consumed_at\)/);
+  assert.match(migration, /UNIQUE \(task_id, task_version\)/);
+  assert.match(migration, /FOREIGN KEY \(task_id\) REFERENCES mina_agent_work_items\(id\) ON DELETE RESTRICT/);
+  assert.match(migration, /last_accepted_step INTEGER NOT NULL DEFAULT -1 CHECK \(last_accepted_step >= -1\)/);
+});
+
+test("task claim requires the exact consumed independent approval ledger entry and an unexpired approval", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      const statement = { sql, values: [] };
+      statements.push(statement);
+      return { bind(...values) {
+        statement.values = values;
+        return { run: async () => ({ meta: { changes: 1 } }) };
+      } };
+    },
+    async batch(items) {
+      if (items.length === 3) {
+        return items.map(() => ({ meta: { changes: 0 } }));
+      }
+      return items.map(() => ({ meta: { changes: 1 } }));
+    }
+  };
+  const repository = createAgentTaskRepositoryForTests(
+    db,
+    taskSafetyHelpersForTests.validateAgentTaskIdempotency,
+    taskSafetyHelpersForTests.validateAgentTaskApproval,
+    taskSafetyHelpersForTests.evaluateAgentTaskRetry
+  );
+  const result = await repository.claim({
+    taskId: "task-claim-0001", ownerId: "request-owner",
+    leaseToken: "lease-token-0123456789", now: 1_800_000_000_000
+  });
+  assert.equal(result.claimed, true);
+  const claimStatement = statements.find(statement => statement.sql.includes("SET status = 'in_progress'"));
+  assert.ok(claimStatement);
+  const claimSql = claimStatement.sql;
+  assert.match(claimSql, /approval\.task_id = mina_agent_work_items\.id/);
+  assert.match(claimSql, /approval\.owner_id = mina_agent_work_items\.owner_id/);
+  assert.match(claimSql, /approval\.requester_id = mina_agent_work_items\.owner_id/);
+  assert.match(claimSql, /approval\.approver_id = mina_agent_work_items\.approved_by/);
+  assert.match(claimSql, /approval\.task_version = mina_agent_work_items\.version - 1/);
+  assert.match(claimSql, /approval\.request_fingerprint = mina_agent_work_items\.request_fingerprint/);
+  assert.match(claimSql, /approval\.action_scope = 'execute'/);
+  assert.match(claimSql, /approval\.status = 'consumed'/);
+  assert.match(claimSql, /approval\.expires_at > approval\.consumed_at/);
+  assert.match(claimSql, /approval\.expires_at > \?/);
+  assert.deepEqual(claimStatement.values, [
+    "lease-token-0123456789", 1_800_000_060_000, 1_800_000_000_000,
+    "task-claim-0001", "request-owner", 1_800_000_000_000,
+    1_800_000_000_000, 1_800_000_000_000
+  ]);
 });

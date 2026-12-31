@@ -373,8 +373,8 @@ async function hashLoginIp(ip) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(ip || "unknown")));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
-async function checkLoginRateLimit(db, ip, now = Math.floor(Date.now()/1000)) {
-  const ipHash = await hashLoginIp(ip);
+async function checkLoginRateLimit(db, ip, scope = "admin", now = Math.floor(Date.now()/1000)) {
+  const ipHash = await hashLoginIp(String(scope) + ":" + String(ip));
   await db.prepare(`INSERT INTO mina_admin_login_attempts (ip_hash, window_started_at, attempts, updated_at)
     VALUES (?, ?, 1, ?)
     ON CONFLICT(ip_hash) DO UPDATE SET
@@ -387,8 +387,8 @@ async function checkLoginRateLimit(db, ip, now = Math.floor(Date.now()/1000)) {
   const retryAfter = blocked ? Math.max(1, LOGIN_RATE_LIMIT_WINDOW_SECONDS - (now - Number(row.window_started_at))) : 0;
   return { blocked, retryAfter };
 }
-async function clearLoginAttempts(db, ip) {
-  const ipHash = await hashLoginIp(ip);
+async function clearLoginAttempts(db, ip, scope = "admin") {
+  const ipHash = await hashLoginIp(String(scope) + ":" + String(ip));
   await db.prepare("DELETE FROM mina_admin_login_attempts WHERE ip_hash = ?").bind(ipHash).run();
 }
 async function readSessionPayload(request, env) {
@@ -929,7 +929,7 @@ export default {
     if(!env.MINA_DB)return json({error:"Giriş güvenliği veritabanı yapılandırılmamış."},503,cors);
     const clientIp=request.headers.get("CF-Connecting-IP")||"unknown";
     let loginLimit;
-    try{loginLimit=await checkLoginRateLimit(env.MINA_DB,clientIp);}catch{return json({error:"Giriş güvenliği şu anda kullanılamıyor."},503,cors);}
+    try{loginLimit=await checkLoginRateLimit(env.MINA_DB,clientIp,"task_approver");}catch{return json({error:"Giriş güvenliği şu anda kullanılamıyor."},503,cors);}
     if(loginLimit.blocked){if(!(await recordLoginSecurityEvent(env,request,"login_rate_limited","task_approver_rate_limited",loginLimit.attempts||null)))return json({error:"Güvenlik olayı kaydedilemedi; giriş isteği reddedildi."},503,cors);return json({error:"Çok fazla başarısız giriş denemesi. Lütfen daha sonra tekrar deneyin."},429,{...cors,"Retry-After":String(loginLimit.retryAfter),"Cache-Control":"no-store"});}
     const credentials=parsedLogin.value;
     if(!credentials||typeof credentials!=="object"||Array.isArray(credentials))return json({error:"Geçersiz giriş bilgileri."},400,cors);
@@ -939,7 +939,7 @@ export default {
       if(!(await recordLoginSecurityEvent(env,request,"login_failed","task_approver_invalid_credentials")))return json({error:"Güvenlik olayı kaydedilemedi; giriş reddedildi."},503,cors);
       return json({error:"Kullanıcı adı veya şifre hatalı."},401,cors);
     }
-    try{await clearLoginAttempts(env.MINA_DB,clientIp);}catch{return json({error:"Giriş güvenliği kaydı tamamlanamadı."},503,cors);}
+    try{await clearLoginAttempts(env.MINA_DB,clientIp,"task_approver");}catch{return json({error:"Giriş güvenliği kaydı tamamlanamadı."},503,cors);}
     const now=Math.floor(Date.now()/1000),expiresIn=AUTH_TOKEN_TTL_SECONDS,jti=crypto.randomUUID(),expiresAt=now+expiresIn;
     try{await env.MINA_DB.prepare("INSERT INTO mina_admin_sessions (jti, expires_at, revoked_at, created_at) VALUES (?, ?, NULL, ?)").bind(jti,expiresAt,now).run();}
     catch{return json({error:"Güvenli onaylayıcı oturumu oluşturulamadı."},503,cors);}
