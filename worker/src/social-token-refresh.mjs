@@ -34,35 +34,40 @@ export async function refreshInstagramTokenConnection({
   encryptionKey,
   fetchImpl = globalThis.fetch,
   cryptoApi = globalThis.crypto,
-  now = Date.now()
+  now = Date.now(),
+  vault = {
+    read: readSocialTokenConnection,
+    rotate: rotateSocialTokenConnection
+  }
 } = {}) {
-  if (!db?.prepare || !validToken(encryptionKey) || typeof fetchImpl !== "function"
-    || !Number.isSafeInteger(now) || now < 0) {
+  if (!db?.prepare || !/^[A-Za-z0-9_-]{43}$/.test(encryptionKey || "")
+    || typeof fetchImpl !== "function" || !Number.isSafeInteger(now) || now < 0
+    || typeof vault?.read !== "function" || typeof vault?.rotate !== "function") {
     return { refreshed: false, reason: "instagram_token_refresh_configuration_invalid" };
   }
 
-  const current = await readSocialTokenConnection({
-    db, connectionId, ownerId, encryptionKey, cryptoApi
-  });
-  if (!current || current.provider !== "instagram") {
-    return { refreshed: false, reason: "instagram_token_connection_unavailable" };
-  }
-
-  const tokenSet = current.tokenSet;
-  if (!validToken(tokenSet.accessToken)
-    || !Array.isArray(tokenSet.grantedScopes)
-    || REQUIRED_SCOPES.some(scope => !tokenSet.grantedScopes.includes(scope))) {
-    return { refreshed: false, reason: "instagram_token_permissions_invalid" };
-  }
-  if (!Number.isSafeInteger(current.updatedAt) || current.updatedAt > now
-    || now - current.updatedAt < MIN_TOKEN_AGE_MS) {
-    return { refreshed: false, reason: "instagram_token_not_yet_refreshable" };
-  }
-  if (!Number.isSafeInteger(current.accessExpiresAt) || current.accessExpiresAt <= now) {
-    return { refreshed: false, reason: "instagram_token_reconnect_required" };
-  }
-
   try {
+    const current = await vault.read({
+      db, connectionId, ownerId, encryptionKey, cryptoApi
+    });
+    if (!current || current.provider !== "instagram") {
+      return { refreshed: false, reason: "instagram_token_connection_unavailable" };
+    }
+
+    const tokenSet = current.tokenSet;
+    if (!validToken(tokenSet?.accessToken)
+      || !Array.isArray(tokenSet.grantedScopes)
+      || REQUIRED_SCOPES.some(scope => !tokenSet.grantedScopes.includes(scope))) {
+      return { refreshed: false, reason: "instagram_token_permissions_invalid" };
+    }
+    if (!Number.isSafeInteger(current.updatedAt) || current.updatedAt > now
+      || now - current.updatedAt < MIN_TOKEN_AGE_MS) {
+      return { refreshed: false, reason: "instagram_token_not_yet_refreshable" };
+    }
+    if (!Number.isSafeInteger(current.accessExpiresAt) || current.accessExpiresAt <= now) {
+      return { refreshed: false, reason: "instagram_token_reconnect_required" };
+    }
+
     const url = new URL(REFRESH_ENDPOINT);
     url.searchParams.set("grant_type", "ig_refresh_token");
     url.searchParams.set("access_token", tokenSet.accessToken);
@@ -82,7 +87,7 @@ export async function refreshInstagramTokenConnection({
       return { refreshed: false, reason: "instagram_token_provider_response_invalid" };
     }
 
-    const rotated = await rotateSocialTokenConnection({
+    const rotated = await vault.rotate({
       db,
       connectionId,
       ownerId,
@@ -99,8 +104,8 @@ export async function refreshInstagramTokenConnection({
       cryptoApi,
       now
     });
-    if (!rotated.rotated) {
-      return { refreshed: false, reason: rotated.reason };
+    if (!rotated?.rotated) {
+      return { refreshed: false, reason: rotated?.reason || "instagram_token_version_conflict" };
     }
     return {
       refreshed: true,
