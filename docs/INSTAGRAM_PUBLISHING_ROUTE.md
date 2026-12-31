@@ -1,5 +1,11 @@
 # Instagram publishing route
 
+## Draft generation and review
+
+`POST /api/social/content/instagram/draft` accepts a brief and one to ten publicly fetchable JPEG URLs on the exact `SOCIAL_MEDIA_ALLOWED_HOSTS` list. The authenticated Worker calls Gemini to generate a Turkish caption, then performs a separate strict Gemini review. Both model responses must be valid JSON. The review gate requires low risk, no sensitive data, no impersonation, no unsupported claims and required disclosure. Uncertain, malformed or unavailable model results fail closed. The endpoint stores the review hash and returns a `reviewId`; it never publishes.
+
+The draft response includes the exact caption, media URLs and review ID. A subsequent publish request must send that exact caption and media list, with the same AI-generated disclosure flag, or the hash comparison fails.
+
 ## Endpoint
 
 `POST /api/social/publish/instagram`
@@ -35,7 +41,7 @@ Post attempts are recorded as `publishing`, then `published` or `failed`. An unr
 
 ## Current integration boundary
 
-The endpoint is deliberately not a content-review creation endpoint. It only consumes an approval already stored by a trusted server-side content-review workflow. The generation/reviewer pipeline must be wired to persist the exact canonical hash and policy version before this endpoint can publish. Until that integration exists, no content can pass the approval gate merely by sending a request.
+The endpoint is deliberately not a content-review creation endpoint. It only consumes an approval already stored by a trusted server-side content-review workflow. The draft endpoint now runs the trusted server-side generation/reviewer pipeline and persists the exact canonical hash and policy version. The publish route consumes only the returned review ID and matching content; the client cannot mint or alter an approval.
 
 ## Required Cloudflare configuration
 
