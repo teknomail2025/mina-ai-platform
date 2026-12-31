@@ -15,7 +15,8 @@ class MemoryD1 {
       bind(...args) { v = args; return this; },
       async run() {
         if (sql.startsWith("INSERT INTO mina_social_token_vault")) {
-          const [id, owner, provider, hash, encrypted, expires, created, updated] = v;\n          const status = "active", version = 1;
+          const [id, owner, provider, hash, encrypted, expires, created, updated] = v;
+          const status = "active", version = 1;
           if ([...db.rows.values()].some(r => r.provider === provider && r.provider_account_hash === hash)) throw new Error("unique_provider_account");
           db.rows.set(id,{connection_id:id,owner_id:owner,provider,provider_account_hash:hash,encrypted_payload_json:encrypted,access_expires_at:expires,status,version,created_at:created,updated_at:updated});
           return {meta:{changes:1}};
