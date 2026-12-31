@@ -11,11 +11,11 @@ const good = {
   policyVersion: "social-policy-v1"
 };
 
-function harness({ review = good, hosts = "cdn.example.test", generator, body, assetRows = [] } = {}) {
+function harness({ review = good, hosts = "cdn.example.test", generator, body, assetRows = [], videoRows = [] } = {}) {
   const rows = [];
   const db = {
     prepare(sql) {
-      return { bind(...args) { return { first: async () => assetRows.find(row => row.id === args[0]) || null, run: async () => { rows.push({ sql, args }); return { meta: { changes: 1 } }; } }; } };
+      return { bind(...args) { return { first: async () => (sql.includes("mina_social_video_assets") ? videoRows : assetRows).find(row => row.id === args[0]) || null, run: async () => { rows.push({ sql, args }); return { meta: { changes: 1 } }; } }; } };
     }
   };
   const request = new Request(url, {
@@ -136,4 +136,59 @@ test("rejects mixing uploaded asset IDs and arbitrary media URLs", async () => {
   const result = await handleInstagramDraftRequest(h.args);
   assert.equal(result.status, 400);
   assert.equal(h.rows.length, 0);
+});
+
+
+test("resolves an owned active MP4 asset into a reviewed Reel draft", async () => {
+  const id = "323e4567-e89b-42d3-a456-426614174000";
+  const h = harness({
+    body: { brief: "Mina'nın videosunu tanıt.", mediaType: "reel", videoAssetId: id },
+    videoRows: [{
+      id, owner_id: "mina-admin", object_key: "social-media-videos/" + id + ".mp4",
+      mime_type: "video/mp4", status: "active", expires_at: 1900000000000
+    }]
+  });
+  const result = await handleInstagramDraftRequest(h.args);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.mediaType, "reel");
+  assert.deepEqual(result.body.media, ["https://cdn.example.test/api/social/video/" + id + ".mp4"]);
+  assert.equal(h.rows.length, 1);
+});
+
+test("rejects another owner's or expired MP4 asset before content generation", async () => {
+  const id = "323e4567-e89b-42d3-a456-426614174000";
+  for (const patch of [
+    { owner_id: "another-admin" },
+    { expires_at: 1700000000000 },
+    { object_key: "other/" + id + ".mp4" },
+    { status: "deleted" },
+    { mime_type: "video/quicktime" }
+  ]) {
+    const h = harness({
+      body: { brief: "Mina", mediaType: "reel", videoAssetId: id },
+      videoRows: [{
+        id, owner_id: "mina-admin", object_key: "social-media-videos/" + id + ".mp4",
+        mime_type: "video/mp4", status: "active", expires_at: 1900000000000,
+        ...patch
+      }]
+    });
+    const result = await handleInstagramDraftRequest(h.args);
+    assert.equal(result.status, 400);
+    assert.equal(result.body.error, "instagram_video_asset_unavailable");
+    assert.equal(h.rows.length, 0);
+  }
+});
+
+test("rejects mixing Reel video assets with image media or missing video asset IDs", async () => {
+  const id = "323e4567-e89b-42d3-a456-426614174000";
+  for (const body of [
+    { brief: "Mina", mediaType: "reel", videoAssetId: id, media },
+    { brief: "Mina", mediaType: "reel" },
+    { brief: "Mina", mediaType: "image", videoAssetId: id, media }
+  ]) {
+    const h = harness({ body });
+    const result = await handleInstagramDraftRequest(h.args);
+    assert.equal(result.status, 400);
+    assert.equal(h.rows.length, 0);
+  }
 });
