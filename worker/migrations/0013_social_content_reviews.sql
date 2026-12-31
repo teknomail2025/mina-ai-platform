@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS mina_social_content_reviews (
   id TEXT PRIMARY KEY,
-  platform TEXT NOT NULL CHECK (platform IN ('x', 'instagram')),
+  platform TEXT NOT NULL CHECK (platform IN ('x', 'instagram', 'facebook', 'reddit')),
   status TEXT NOT NULL CHECK (status IN ('draft', 'approved', 'rejected', 'blocked', 'queued', 'published')),
   content_hash TEXT NOT NULL,
   policy_version TEXT,

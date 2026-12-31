@@ -1,5 +1,6 @@
-const PLATFORMS = new Set(["x", "instagram"]);
-const LIMITS = Object.freeze({ x: 280, instagram: 2200 });
+const PLATFORMS = new Set(["x", "instagram", "facebook", "reddit"]);
+const LIMITS = Object.freeze({ x: 280, instagram: 2200, facebook: 63206, reddit: 40000 });
+const REDDIT_TITLE_LIMIT = 300;
 
 export function validateSocialPost(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { valid: false, reason: "invalid_input" };
@@ -9,13 +10,18 @@ export function validateSocialPost(input) {
   const text = input.text.trim();
   if (!text) return { valid: false, reason: "text_required" };
   if (text.length > LIMITS[platform]) return { valid: false, reason: "text_too_long", limit: LIMITS[platform] };
+  const title = platform === "reddit" ? (typeof input.title === "string" ? input.title.trim() : "") : undefined;
+  if (platform === "reddit" && !title) return { valid: false, reason: "reddit_title_required" };
+  if (platform === "reddit" && title.length > REDDIT_TITLE_LIMIT) return { valid: false, reason: "reddit_title_too_long", limit: REDDIT_TITLE_LIMIT };
   const media = input.media == null ? [] : input.media;
   if (!Array.isArray(media) || media.length > 10) return { valid: false, reason: "invalid_media" };
   if (media.some(item => typeof item !== "string" || !/^https:\/\/[^\s]+$/i.test(item))) {
     return { valid: false, reason: "media_must_use_https" };
   }
   if (platform === "instagram" && media.length === 0) return { valid: false, reason: "instagram_media_required" };
-  return { valid: true, post: Object.freeze({ platform, text, media: [...media] }) };
+  const post = { platform, text, media: [...media] };
+  if (platform === "reddit") post.title = title;
+  return { valid: true, post: Object.freeze(post) };
 }
 
 export async function publishSocialPost({
@@ -60,6 +66,7 @@ export async function publishSocialPost({
     const result = await provider.publish({
       accountId: account.accountId,
       platform: validated.post.platform,
+      title: validated.post.title,
       text: validated.post.text,
       media: validated.post.media,
       idempotencyKey
@@ -81,3 +88,4 @@ export async function publishSocialPost({
 }
 
 export const SOCIAL_POST_LIMITS = LIMITS;
+export const SOCIAL_REDDIT_TITLE_LIMIT = REDDIT_TITLE_LIMIT;

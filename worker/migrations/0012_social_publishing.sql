@@ -1,7 +1,7 @@
 -- Social publishing: metadata only. OAuth tokens/secrets must never be stored in these tables.
 CREATE TABLE IF NOT EXISTS mina_social_accounts (
   id TEXT PRIMARY KEY,
-  platform TEXT NOT NULL CHECK (platform IN ('x', 'instagram')),
+  platform TEXT NOT NULL CHECK (platform IN ('x', 'instagram', 'facebook', 'reddit')),
   provider_account_id TEXT NOT NULL,
   display_name TEXT,
   connected INTEGER NOT NULL DEFAULT 0 CHECK (connected IN (0, 1)),
@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS mina_social_accounts (
 
 CREATE TABLE IF NOT EXISTS mina_social_posts (
   id TEXT PRIMARY KEY,
-  platform TEXT NOT NULL CHECK (platform IN ('x', 'instagram')),
+  platform TEXT NOT NULL CHECK (platform IN ('x', 'instagram', 'facebook', 'reddit')),
   account_id TEXT NOT NULL,
   content_json TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('draft', 'rejected', 'queued', 'publishing', 'published', 'failed')),
