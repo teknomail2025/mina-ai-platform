@@ -6,6 +6,8 @@
   const form = $("socialMediaForm");
   const brief = $("socialMediaBrief");
   const filesInput = $("socialMediaFiles");
+  const mediaTypeInput = $("socialMediaType");
+  const fileHint = $("socialMediaFileHint");
   const submit = $("socialMediaCreate");
   const status = $("socialMediaStatus");
   const draft = $("socialMediaDraft");
@@ -28,6 +30,41 @@
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !dialog.hidden) closeDialog();
   });
+
+  function updateMediaInput() {
+    const isReel = mediaTypeInput?.value === "reel";
+    filesInput.accept = isReel ? "video/mp4" : "image/jpeg,image/png,image/webp";
+    filesInput.multiple = !isReel;
+    if (fileHint) fileHint.textContent = isReel
+      ? "Tek MP4 video, en fazla 50 MB. Dosyanın Meta'nın Reels video özelliklerine uygun olması gerekir."
+      : "1–10 görsel, her biri en fazla 8 MB. PNG/WebP dönüşümü için sunucuda Images hizmeti gerekir.";
+    filesInput.value = "";
+  }
+  mediaTypeInput?.addEventListener("change", updateMediaInput);
+  updateMediaInput();
+
+  async function uploadVideo(file) {
+    if (file.type !== "video/mp4" || file.size < 12 || file.size > 50 * 1024 * 1024) {
+      throw new Error("Reels için tek MP4 dosyası seç; dosya 50 MB'ı aşmamalı.");
+    }
+    status.textContent = "Reels videosu yükleniyor…";
+    const formData = new FormData();
+    formData.append("file", file, file.name);
+    const response = await fetch(API_BASE + "/api/social/video", {
+      method: "POST",
+      body: formData
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.id) {
+      const messages = {
+        social_video_public_host_not_configured: "Sosyal medya için genel HTTPS alan adı henüz yapılandırılmamış.",
+        social_video_upload_too_large: "Video 50 MB sınırını aşıyor.",
+        social_video_format_invalid: "Dosya geçerli MP4 kapsayıcısı olarak doğrulanamadı."
+      };
+      throw new Error(messages[result.error] || result.error || "Reels videosu yüklenemedi.");
+    }
+    return result.id;
+  }
 
   function toBase64(buffer) {
     const bytes = new Uint8Array(buffer);
@@ -73,23 +110,31 @@
       return;
     }
     const selected = Array.from(filesInput.files || []);
-    if (!brief.value.trim() || selected.length < 1 || selected.length > 10) {
-      status.textContent = "Bir içerik özeti ve 1–10 görsel seç.";
+    const mediaType = mediaTypeInput?.value === "reel" ? "reel" : "image";
+    if (!brief.value.trim() || selected.length < 1 || selected.length > (mediaType === "reel" ? 1 : 10)) {
+      status.textContent = mediaType === "reel" ? "Bir MP4 videosu seç." : "Bir içerik özeti ve 1–10 görsel seç.";
       return;
     }
     submit.disabled = true;
     draft.hidden = true;
     draft.replaceChildren();
     try {
-      const assetIds = [];
-      for (let i = 0; i < selected.length; i++) {
-        assetIds.push(await uploadImage(selected[i], i + 1, selected.length));
+      let draftPayload;
+      if (mediaType === "reel") {
+        const videoAssetId = await uploadVideo(selected[0]);
+        draftPayload = { brief: brief.value.trim(), mediaType: "reel", videoAssetId };
+      } else {
+        const assetIds = [];
+        for (let i = 0; i < selected.length; i++) {
+          assetIds.push(await uploadImage(selected[i], i + 1, selected.length));
+        }
+        draftPayload = { brief: brief.value.trim(), mediaType: "image", mediaAssetIds: assetIds };
       }
       status.textContent = "Mina açıklamayı hazırlıyor ve güvenlik kontrolü yapıyor…";
       const response = await fetch(API_BASE + "/api/social/content/instagram/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ brief: brief.value.trim(), mediaAssetIds: assetIds })
+        body: JSON.stringify(draftPayload)
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || result.status !== "draft") {
@@ -100,7 +145,7 @@
       caption.textContent = result.text || "Açıklama oluşturulamadı.";
       const mediaList = document.createElement("p");
       mediaList.className = "social-media-hint";
-      mediaList.textContent = (result.media || []).length + " güvenli görsel hazırlandı. İnceleme kimliği: " + result.reviewId;
+      mediaList.textContent = mediaType === "reel" ? "Güvenli video taslağı hazırlandı. İnceleme kimliği: " + result.reviewId : (result.media || []).length + " güvenli görsel hazırlandı. İnceleme kimliği: " + result.reviewId;
       draft.append(caption, mediaList);
       draft.hidden = false;
       status.textContent = "Taslak oluşturuldu. Henüz hiçbir platformda paylaşılmadı.";
