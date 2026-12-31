@@ -72,3 +72,14 @@ The Instagram draft route resolves each ID server-side and requires:
 - The configured public HTTPS origin matches the exact host allowlist.
 
 The route constructs the media URLs itself. It rejects requests that mix `mediaAssetIds` with caller-supplied `media` URLs. Existing allowlisted `media` URLs remain supported for backwards compatibility. The normal content generator and independent reviewer still run; this route creates a draft only and never publishes.
+
+
+## Instagram Reels video asset storage
+
+The authenticated `POST /api/social/video` endpoint accepts a single multipart form field named `file` containing an MP4. The current upload cap is 50 MiB per file. It checks the declared MIME type and the ISO-BMFF `ftyp` box signature, stores the bytes in the isolated R2 prefix `social-media-videos/{uuid}.mp4`, and registers owner-bound metadata in `mina_social_video_assets`.
+
+The public `GET /api/social/video/{uuid}.mp4` endpoint serves only active, unexpired objects whose R2 metadata and SHA-256 match the D1 registry. Expired video objects are removed by scheduled maintenance. Public video URLs use the same exact HTTPS origin and hostname allowlist as image assets.
+
+This is storage and basic container-signature validation only. It does not decode or transcode video, inspect codecs, duration, frame rate, aspect ratio, edit lists, or moov-atom placement. Meta performs its own media validation; the uploader must provide a compatible MOV/MP4 file. The initial upload limit is intentionally below Meta's documented 300 MB Reels maximum and can be raised only after a chunked upload path is implemented.
+
+Instagram Login can use a public `video_url` when creating a `REELS` container. Meta documents resumable `rupload.facebook.com` sessions as available only to apps using Facebook Login for Business; this implementation therefore does not pretend that the Instagram Login connection supports that resumable flow. See the official [Content Publishing guide](https://developers.facebook.com/documentation/instagram-platform/content-publishing) and [IG User Media reference](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media).
