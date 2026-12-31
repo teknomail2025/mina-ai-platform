@@ -130,6 +130,11 @@ export async function handleInstagramOAuthCallback({ request, env, now = Date.no
     const exchanged = await exchangeInstagramAuthorizationCode({ code, env, fetchImpl, now });
     if (!exchanged.valid) return result(400, { error: exchanged.reason });
 
+    const sessionStillActive = await env.MINA_DB.prepare(
+      "SELECT jti FROM mina_admin_sessions WHERE jti = ? AND revoked_at IS NULL AND expires_at > ?"
+    ).bind(verifiedState.sessionJti, Math.floor(now / 1000)).first();
+    if (!sessionStillActive) return result(401, { error: "instagram_oauth_session_expired" });
+
     const vaultKey = await importUserDataKey(env.SOCIAL_TOKEN_VAULT_KEY, cryptoApi);
     const definition = getSocialOAuthProviderDefinition(PROVIDER);
     const saved = await saveSocialTokenConnection({
