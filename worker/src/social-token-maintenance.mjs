@@ -3,12 +3,25 @@ import { listSocialTokenConnections } from "./social-token-vault.mjs";
 import { refreshInstagramTokenConnection } from "./social-token-refresh.mjs";
 
 const DEFAULT_REFRESH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const REFRESH_ATTEMPT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const MAX_CONNECTIONS_PER_RUN = 20;
 
+async function claimRefreshAttempt(db, connectionId, ownerId, now) {
+  return db.prepare(
+    "INSERT INTO mina_social_token_refresh_attempts (connection_id, owner_id, attempted_at, result_code) VALUES (?, ?, ?, 'pending') ON CONFLICT(connection_id) DO UPDATE SET owner_id = excluded.owner_id, attempted_at = excluded.attempted_at, result_code = 'pending' WHERE mina_social_token_refresh_attempts.owner_id = excluded.owner_id AND mina_social_token_refresh_attempts.attempted_at <= ? RETURNING connection_id"
+  ).bind(connectionId, ownerId, now, now - REFRESH_ATTEMPT_COOLDOWN_MS).first();
+}
+
+async function finishRefreshAttempt(db, connectionId, ownerId, now, resultCode) {
+  await db.prepare(
+    "UPDATE mina_social_token_refresh_attempts SET result_code = ? WHERE connection_id = ? AND owner_id = ? AND attempted_at = ?"
+  ).bind(resultCode, connectionId, ownerId, now).run();
+}
+
 /**
- * Refresh Instagram connections that are approaching expiry.
- * The scheduler is intentionally best-effort: transient provider errors are
- * counted but do not block unrelated maintenance jobs.
+ * Refresh Instagram connections approaching expiry. A D1 cooldown claim
+ * prevents the every-minute Worker cron from retrying a failed token refresh
+ * on every tick. The claim is written before contacting Meta.
  */
 export async function refreshDueInstagramTokenConnections({
   db,
@@ -23,7 +36,8 @@ export async function refreshDueInstagramTokenConnections({
     list: listSocialTokenConnections,
     refresh: refreshInstagramTokenConnection,
     importKey: importUserDataKey
-  }
+  },
+  attemptStore = { claim: claimRefreshAttempt, finish: finishRefreshAttempt }
 } = {}) {
   if (!db?.prepare || typeof ownerId !== "string" || !ownerId.trim()
     || typeof vaultKey !== "string" || !vaultKey
@@ -46,6 +60,11 @@ export async function refreshDueInstagramTokenConnections({
 
     const summary = { skipped: false, checked: due.length, refreshed: 0, deferred: 0, failed: 0 };
     for (const connection of due) {
+      const claim = await attemptStore.claim(db, connection.connectionId, ownerId, now);
+      if (!claim) {
+        summary.deferred += 1;
+        continue;
+      }
       const result = await vault.refresh({
         db,
         connectionId: connection.connectionId,
@@ -55,12 +74,12 @@ export async function refreshDueInstagramTokenConnections({
         fetchImpl,
         now
       });
-      if (result?.refreshed) summary.refreshed += 1;
-      else if ([
-        "instagram_token_not_yet_refreshable",
-        "instagram_token_reconnect_required",
-        "social_token_version_conflict"
-      ].includes(result?.reason)) summary.deferred += 1;
+      const resultCode = result?.refreshed ? "refreshed"
+        : ["instagram_token_not_yet_refreshable", "instagram_token_reconnect_required",
+          "social_token_version_conflict"].includes(result?.reason) ? "deferred" : "failed";
+      await attemptStore.finish(db, connection.connectionId, ownerId, now, resultCode);
+      if (resultCode === "refreshed") summary.refreshed += 1;
+      else if (resultCode === "deferred") summary.deferred += 1;
       else summary.failed += 1;
     }
     return summary;
