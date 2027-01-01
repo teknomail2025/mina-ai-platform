@@ -65,3 +65,15 @@ test("social token vault stores encrypted payloads and no plaintext token column
   assert.match(vaultMigration, /UNIQUE\(provider, provider_account_hash\)/);
   assert.doesNotMatch(vaultMigration, /access_token|refresh_token|client_secret/i);
 });
+
+test("WhatsApp and Telegram messaging migration enforces provider-scoped deduplication and rate limits", () => {
+  const messagingMigration = fs.readFileSync(path.join(__dirname, "../migrations/0023_messaging_channels.sql"), "utf8");
+  assert.match(messagingMigration, /CREATE TABLE IF NOT EXISTS mina_messaging_inbound_events/);
+  assert.match(messagingMigration, /PRIMARY KEY \(provider, event_id\)/);
+  assert.match(messagingMigration, /status TEXT NOT NULL DEFAULT 'processing'/);
+  assert.match(messagingMigration, /lease_until INTEGER NOT NULL/);
+  assert.match(messagingMigration, /CREATE TABLE IF NOT EXISTS mina_messaging_rate_limits/);
+  assert.match(messagingMigration, /PRIMARY KEY \(provider, sender_id, window_start\)/);
+  assert.ok(worker.includes("mina_messaging_inbound_events"));
+  assert.ok(worker.includes("mina_messaging_rate_limits"));
+});
