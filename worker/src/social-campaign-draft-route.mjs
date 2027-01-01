@@ -52,10 +52,11 @@ export async function handleSocialCampaignDraftRequest({
     });
     results.push({ platform, status: outcome?.body?.status || "failed",
       reviewId: outcome?.body?.reviewId || null, scheduledJobs: outcome?.body?.scheduledJobs || 0,
+      scheduleFailed: outcome?.body?.scheduleFailed === true,
       title: outcome?.body?.title || null, text: outcome?.body?.text || null,
       error: outcome?.body?.error || null });
   }
   const scheduledJobs = results.reduce((sum, item) => sum + item.scheduledJobs, 0);
   return response(201, { status: "campaign", results, scheduledJobs,
-    scheduled: scheduledJobs > 0, partialFailure: results.some(item => item.status === "failed" || item.status === "rejected") });
+    scheduled: scheduledJobs > 0, partialFailure: results.some(item => item.status === "failed" || item.status === "rejected" || item.scheduleFailed) });
 }
