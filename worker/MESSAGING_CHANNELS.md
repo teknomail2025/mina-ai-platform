@@ -28,5 +28,5 @@ Register the webhook with Telegram's `setWebhook` method, using callback URL `ht
 - D1 stores provider event IDs for deduplication and applies a per-sender limit of five messages per minute.
 - The AI receives inbound text explicitly marked as untrusted input.
 - Non-text events are ignored. No contact import, group moderation, bulk send, campaign scheduling, or proactive messaging is implemented.
-- The endpoints acknowledge accepted webhooks and process work through the Worker execution context. Configure monitoring and test delivery with dedicated provider test accounts before enabling production webhooks.
+- Webhook requests are processed before acknowledgement so provider retries can recover transient failures. A failed processing attempt releases its idempotency lease; successful replies are recorded as completed. Configure monitoring and test delivery with dedicated provider test accounts before enabling production webhooks.
 - WhatsApp and Telegram are conversational channels, not social publishing destinations in the shared campaign queue.
