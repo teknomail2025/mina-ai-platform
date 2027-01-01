@@ -838,15 +838,6 @@ export default {
     socialCampaignDraftResponse.body, socialCampaignDraftResponse.status,
     {...cors,...socialCampaignDraftResponse.headers}
   );
-  const socialCampaignDraftResponse = await handleSocialCampaignDraftRequest({
-    request, url, env, ownerId: String(env.ADMIN_USERNAME || ""), readJsonLimited,
-    generator: input => generateSocialProviderDraft(env, input),
-    reviewer: candidate => reviewSocialProviderDraft(env, candidate)
-  });
-  if(socialCampaignDraftResponse) return json(
-    socialCampaignDraftResponse.body, socialCampaignDraftResponse.status,
-    {...cors,...socialCampaignDraftResponse.headers}
-  );
   const socialProviderDraftResponse = await handleSocialProviderDraftRequest({
     request, url, env, ownerId: String(env.ADMIN_USERNAME || ""), readJsonLimited,
     ...socialDraftDependencies
