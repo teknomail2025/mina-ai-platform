@@ -101,7 +101,7 @@ test("connects X through OAuth 2.0 PKCE and stores only encrypted user tokens", 
     provider: "x", request: new Request(callbackUrl(env.SOCIAL_X_REDIRECT_URI, state)),
     env, now, cryptoApi: webcrypto, fetchImpl
   });
-  assert.equal(callback.status, 200);
+  assert.equal(callback.status, 200, JSON.stringify(callback.body));
   assert.equal(callback.body.connected, true);
   assert.equal(callback.body.provider, "x");
   assert.equal(db.state.accounts[0].provider_account_id, "x-user-123");
