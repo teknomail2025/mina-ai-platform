@@ -42,7 +42,7 @@ class MemoryD1 {
           const row = [...db.rows.values()].find(r => r.provider === provider && r.provider_account_hash === hash);
           return row ? { connection_id: row.connection_id, owner_id: row.owner_id, status: row.status, version: row.version } : null;
         }
-        if (sql.startsWith("UPDATE mina_social_token_vault SET encrypted_payload_json") && sql.includes("status = 'active'")) {
+        if (sql.startsWith("UPDATE mina_social_token_vault SET encrypted_payload_json") && sql.includes("provider_account_hash = ? AND status = ? AND version = ?")) {
           const [encrypted, expires, updated, id, owner, provider, hash, status, version] = v;
           const row = db.rows.get(id);
           if (!row || row.owner_id !== owner || row.provider !== provider || row.provider_account_hash !== hash
