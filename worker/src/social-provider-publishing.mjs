@@ -99,7 +99,7 @@ export function createSocialProviderPublishingProvider({
 
       if (platform === "facebook") {
         const version = env?.META_GRAPH_API_VERSION || "v27.0";
-        if (!/^v\\d+\\.\\d+$/.test(version)) throw new Error("social_facebook_graph_version_invalid");
+        if (!validGraphVersion(version)) throw new Error("social_facebook_graph_version_invalid");
         const endpoint = "https://graph.facebook.com/" + version + "/" + encodeURIComponent(accountId)
           + (media.length ? "/photos" : "/feed");
         const payload = await postForm(fetchImpl, endpoint, token, media.length
