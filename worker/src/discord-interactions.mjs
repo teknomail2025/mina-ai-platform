@@ -127,7 +127,7 @@ export async function handleDiscordInteractionRequest({
     try {
       const edited = await fetchImpl("https://discord.com/api/v10/webhooks/" + encodeURIComponent(env.SOCIAL_DISCORD_APPLICATION_ID)
         + "/" + encodeURIComponent(interaction.token) + "/messages/@original", {
-        method: "PATCH", redirect: "error",
+        method: "PATCH", redirect: "error", signal: AbortSignal.timeout(20000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content, allowed_mentions: { parse: [] } })
       });
@@ -154,13 +154,13 @@ export async function sendDiscordChannelMessage({ env, channelId, content, fetch
   if (!/^[0-9]{17,20}$/.test(guildId || "")) throw new Error("discord_guild_not_configured");
   const headers = { Authorization: "Bot " + env.SOCIAL_DISCORD_BOT_TOKEN };
   const channelResponse = await fetchImpl("https://discord.com/api/v10/channels/" + encodeURIComponent(channelId), {
-    method: "GET", redirect: "error", headers
+    method: "GET", redirect: "error", signal: AbortSignal.timeout(20000), headers
   });
   let channel = null;
   try { channel = await channelResponse.json(); } catch {}
   if (!channelResponse?.ok || channel?.guild_id !== guildId) throw new Error("discord_channel_guild_mismatch");
   const response = await fetchImpl("https://discord.com/api/v10/channels/" + encodeURIComponent(channelId) + "/messages", {
-    method: "POST", redirect: "error",
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
     headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ content: content.trim(), allowed_mentions: { parse: [] } })
   });
