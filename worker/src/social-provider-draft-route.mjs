@@ -2,7 +2,7 @@ import { validateSocialPost } from "./social-publishing.mjs";
 import { validateSocialContentReview } from "./social-content-pipeline.mjs";
 import { createSocialProviderContentReviewStore } from "./social-provider-review-store.mjs";
 
-const PLATFORMS = new Set(["x", "facebook", "reddit"]);
+const PLATFORMS = new Set(["x", "facebook", "reddit", "discord"]);
 function response(status, body) {
   return { status, body, headers: { "Cache-Control": "no-store" } };
 }
@@ -19,7 +19,8 @@ export async function handleSocialProviderDraftRequest({
   const routes = {
     "/api/social/content/x/draft": "x",
     "/api/social/content/facebook/draft": "facebook",
-    "/api/social/content/reddit/draft": "reddit"
+    "/api/social/content/reddit/draft": "reddit",
+    "/api/social/content/discord/draft": "discord"
   };
   const platform = routes[url?.pathname];
   if (!platform || request?.method !== "POST") return null;
@@ -39,7 +40,7 @@ export async function handleSocialProviderDraftRequest({
   let generated;
   try { generated = await generator({ platform, brief: body.brief.trim(), language: "tr" }); }
   catch { return response(503, { error: "social_draft_generation_unavailable" }); }
-  if (!generated || !validText(generated.text, 1, platform === "x" ? 280 : platform === "facebook" ? 63206 : 40000)) {
+  if (!generated || !validText(generated.text, 1, platform === "x" ? 280 : platform === "facebook" ? 63206 : platform === "discord" ? 2000 : 40000)) {
     return response(422, { error: "social_draft_generation_invalid" });
   }
   const candidate = { platform, text: generated.text.trim(), media: [] };
