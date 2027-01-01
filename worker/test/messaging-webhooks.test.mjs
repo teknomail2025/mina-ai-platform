@@ -18,14 +18,15 @@ function fakeDb() {
       return { bind(...args) {
         return {
           run: async () => {
-            if (sql.includes("INSERT OR IGNORE INTO mina_messaging_inbound_events")) {
-              const key = args[0] + ":" + args[1];
-              if (events.has(key)) return { meta: { changes: 0 } };
-              events.add(key); return { meta: { changes: 1 } };
-            }
+            if (sql.includes("UPDATE mina_messaging_inbound_events SET status = 'completed'")) return { meta: { changes: 1 } };
             throw new Error("unexpected_run");
           },
           first: async () => {
+            if (sql.includes("INSERT INTO mina_messaging_inbound_events")) {
+              const key = args[0] + ":" + args[1];
+              if (events.has(key)) return null;
+              events.add(key); return { event_id: args[1] };
+            }
             const key = args[0] + ":" + args[1] + ":" + args[2];
             const count = (rates.get(key) || 0) + 1;
             rates.set(key, count);
