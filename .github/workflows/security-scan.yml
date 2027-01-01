@@ -1,0 +1,39 @@
+name: Mina dependency audit
+
+on:
+  pull_request:
+    paths:
+      - "package.json"
+      - "worker/package.json"
+      - ".github/workflows/security-scan.yml"
+  push:
+    branches:
+      - main
+      - fix/patch-ws-transitive-security-20261231
+    paths:
+      - "package.json"
+      - "worker/package.json"
+      - ".github/workflows/security-scan.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [".", "worker"]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Generate temporary lockfile for audit
+        working-directory: ${{ matrix.directory }}
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Fail on high or critical dependency advisories
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --audit-level=high

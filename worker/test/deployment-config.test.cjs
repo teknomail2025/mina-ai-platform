@@ -10,7 +10,7 @@ const previewConfig = fs.readFileSync(path.join(root, "worker/wrangler.toml"), "
 const productionConfig = fs.readFileSync(path.join(root, "worker/wrangler.production.toml"), "utf8");
 const previewMigrationConfig = fs.readFileSync(path.join(root, "worker/wrangler.preview-migrations.toml"), "utf8");
 const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/deploy-worker.yml"), "utf8");
-const pagesWorkflow = fs.readFileSync(path.join(root, ".github/workflows/pages.yml"), "utf8");
+const pagesWorkflow = fs.readFileSync(path.join(root, ".github/workflows/pages.yml"), "utf8").replace(/\r\n/g, "\n");
 const frontend = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, "worker/package.json"), "utf8"));
 
@@ -78,7 +78,7 @@ test("README documents manual-only deployment and opt-in background task safety"
 });
 
 test("GitHub Pages deployment actions are pinned to immutable commit SHAs", () => {
-  const actionRefs = [...pagesWorkflow.matchAll(/^\s+uses:\s+([^\s#]+)(?:\s+#.*)?$/gm)].map(match => match[1]);
+  const actionRefs = [...pagesWorkflow.matchAll(/^\s+(?:-\s+)?uses:\s+([^\s#]+)(?:\s+#.*)?$/gm)].map(match => match[1]);
   assert.equal(actionRefs.length, 5);
   for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "Pages deployment action must be SHA-pinned: " + ref);
 });
@@ -93,6 +93,14 @@ test("Pages browser smoke test allows localhost only in its local development Wo
   assert.match(browserTest, /--var ALLOW_LOCAL_ORIGINS:true/);
   assert.match(browserTest, /--var ALLOWED_ORIGINS:[^\n]*127\.0\.0\.1:8000/);
   assert.match(productionConfig, /^ALLOW_LOCAL_ORIGINS = "false"$/m);
+});
+
+const securityWorkflow = fs.readFileSync(path.join(root, ".github/workflows/security-scan.yml"), "utf8");
+
+test("dependency audit workflow actions are pinned to immutable commit SHAs", () => {
+  const actionRefs = [...securityWorkflow.matchAll(/^\s+(?:-\s+)?uses:\s+([^\s#]+)(?:\s+#.*)?$/gm)].map(match => match[1]);
+  assert.equal(actionRefs.length, 2);
+  for (const ref of actionRefs) assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, "Dependency audit action must be SHA-pinned: " + ref);
 });
 
 test("GitHub Pages production deployment is manual-only", () => {
