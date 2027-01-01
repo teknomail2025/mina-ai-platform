@@ -60,7 +60,7 @@
     const heading = $("socialMediaTitle");
     if (heading) heading.textContent = platform === "instagram" ? "Instagram içerik taslağı"
       : platform === "x" ? "X içerik taslağı"
-      : platform === "facebook" ? "Facebook içerik taslağı" : "Reddit içerik taslağı";
+      : platform === "facebook" ? "Facebook içerik taslağı" : platform === "reddit" ? "Reddit içerik taslağı" : "Discord içerik taslağı";
     if (isInstagram) updateMediaInput();
     else if (fileHint) fileHint.textContent = "";
   }
@@ -143,6 +143,10 @@
       return;
     }
     const platform = platformInput?.value || "instagram";
+    if (platform === "discord") {
+      status.textContent = "Discord bağlantısı OAuth ile değil, sunucuya kurulan bot ve güvenli Worker Secrets ayarlarıyla yapılır.";
+      return;
+    }
     connectButton.disabled = true;
     status.textContent = "Güvenli hesap bağlantısı hazırlanıyor…";
     try {
