@@ -8,7 +8,7 @@ function response(status, body) {
 }
 function validText(value, min = 1, max = 4096) {
   return typeof value === "string" && value.trim().length >= min && value.length <= max
-    && !/[\\u0000-\\u001f\\u007f]/.test(value);
+    && ![...value].some(character => { const code = character.charCodeAt(0); return code < 32 || code === 127; });
 }
 
 /** Generates and reviews text-only drafts; publishing remains a separate exact-hash-gated action. */
