@@ -88,7 +88,7 @@ test("refresh scheduler isolates provider failures and uses the D1 cooldown clai
     },
     attemptStore: {
       claim: async () => ({ claimed: true }),
-      finish: async (...args) => { calls.push(args[3]); }
+      finish: async (...args) => { calls.push(args[4]); }
     }
   });
   assert.deepEqual(result, { skipped: false, checked: 1, refreshed: 1, deferred: 0, failed: 0 });
