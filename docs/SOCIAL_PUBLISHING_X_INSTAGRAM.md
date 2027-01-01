@@ -31,7 +31,7 @@ Tüm medya referansları HTTPS olmalı; sağlayıcı adaptörleri kendi platform
 
 ## Henüz tamamlanmamış işler
 
-- Kuyruk yönetim ekranı, iptal/yeniden planlama UI ve başarısız gönderiler için yönetici reconciliation akışı.
+- Başarısız/sonucu belirsiz gönderiler için yönetici reconciliation akışı; otomatik tekrar deneme bilinçli olarak kapalıdır.
 - Tek brief ile X/Facebook/Reddit/Discord için platform-native metin kampanyası vardır; Instagram dahil tüm platformları kapsayan medya uyarlama ve kampanya planlama henüz tamamlanmadı.
 - X/Reddit için medya yükleme; Facebook için carousel/video; Instagram Reels için gerçek medya kare/ses incelemesi ve platformlara özgü medya süre/codec/ölçü doğrulamaları.
 - Facebook Page token yenileme/otomatik yeniden yetkilendirme ve provider tarafındaki tam revoke doğrulaması.
