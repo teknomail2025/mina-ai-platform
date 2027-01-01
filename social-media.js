@@ -13,6 +13,9 @@
   const mediaTypeInput = $("socialMediaType");
   const fileHint = $("socialMediaFileHint");
   const submit = $("socialMediaCreate");
+  const connectButton = $("socialMediaConnect");
+  const refreshAccountsButton = $("socialMediaRefreshAccounts");
+  const accountsPanel = $("socialMediaAccounts");
   const status = $("socialMediaStatus");
   const draft = $("socialMediaDraft");
   if (!dialog || !form) return;
@@ -22,6 +25,7 @@
     dialog.hidden = false;
     status.textContent = "";
     brief.focus();
+    loadAccounts();
   }
   function closeDialog() {
     dialog.hidden = true;
@@ -85,6 +89,79 @@
     }
     return result.id;
   }
+
+
+  async function loadAccounts() {
+    if (!accountsPanel || window.MINA_AUTHENTICATED !== true) return;
+    accountsPanel.textContent = "Bağlı hesaplar yükleniyor…";
+    try {
+      const response = await fetch(API_BASE + "/api/social/accounts", { method: "GET" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(data.accounts)) throw new Error(data.error || "Hesaplar yüklenemedi.");
+      accountsPanel.replaceChildren();
+      if (!data.accounts.length) {
+        accountsPanel.textContent = "Henüz bağlı sosyal medya hesabı yok.";
+        return;
+      }
+      for (const account of data.accounts) {
+        const label = document.createElement("label");
+        label.className = "social-media-account";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = account.enabled === true;
+        checkbox.addEventListener("change", async () => {
+          checkbox.disabled = true;
+          try {
+            const update = await fetch(API_BASE + "/api/social/accounts/" + encodeURIComponent(account.id), {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ enabled: checkbox.checked })
+            });
+            if (!update.ok) throw new Error("Hesap ayarı kaydedilemedi.");
+          } catch (error) {
+            checkbox.checked = !checkbox.checked;
+            status.textContent = error?.message || "Hesap ayarı kaydedilemedi.";
+          } finally {
+            checkbox.disabled = false;
+          }
+        });
+        const name = document.createElement("span");
+        name.textContent = (account.platform || "Sosyal") + " · " + (account.displayName || account.providerAccountId || "Hesap");
+        const state = document.createElement("small");
+        state.textContent = account.enabled ? "Yayına izin verildi" : "Yayın kapalı";
+        label.append(checkbox, name, state);
+        accountsPanel.append(label);
+      }
+    } catch (error) {
+      accountsPanel.textContent = error?.message || "Bağlı hesaplar yüklenemedi.";
+    }
+  }
+
+  connectButton?.addEventListener("click", async () => {
+    if (window.MINA_AUTHENTICATED !== true) {
+      status.textContent = "Önce yönetici oturumu açmalısın.";
+      return;
+    }
+    const platform = platformInput?.value || "instagram";
+    connectButton.disabled = true;
+    status.textContent = "Güvenli hesap bağlantısı hazırlanıyor…";
+    try {
+      const response = await fetch(API_BASE + "/api/social/oauth/" + platform + "/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}"
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || typeof result.authorizationUrl !== "string") {
+        throw new Error(result.error || "Hesap bağlantısı başlatılamadı.");
+      }
+      window.location.assign(result.authorizationUrl);
+    } catch (error) {
+      status.textContent = error?.message || "Hesap bağlantısı başlatılamadı.";
+      connectButton.disabled = false;
+    }
+  });
+  refreshAccountsButton?.addEventListener("click", loadAccounts);
 
   function toBase64(buffer) {
     const bytes = new Uint8Array(buffer);
