@@ -33,7 +33,7 @@ function form(values) {
   return new URLSearchParams(Object.entries(values).filter(([, value]) => value != null).map(([key, value]) => [key, String(value)]));
 }
 function basicAuth(id, secret) {
-  return "Basic " + btoa(unescape(encodeURIComponent(id + ":" + secret)));
+  return "Basic " + btoa(id + ":" + secret);
 }
 async function providerFetch(fetchImpl, url, init) {
   const response = await fetchImpl(url, { redirect: "error", ...init });
@@ -97,8 +97,9 @@ async function exchangeFacebook({ code, env, fetchImpl, now }) {
   const permissions = await providerFetch(fetchImpl,
     "https://graph.facebook.com/" + version + "/me/permissions?access_token=" + encodeURIComponent(shortToken.access_token),
     { method: "GET" });
-  const grantedScopes = (permissions.data || []).filter(item => item?.status === "granted").map(item => item.permission);
   const definition = getSocialOAuthProviderDefinition("facebook");
+  const grantedScopes = (permissions.data || []).filter(item => item?.status === "granted"
+    && definition.allowedScopes.includes(item.permission)).map(item => item.permission);
   if (!definition.requiredScopes.every(scope => grantedScopes.includes(scope))
     || grantedScopes.some(scope => !definition.allowedScopes.includes(scope))) throw new Error("social_facebook_scope_invalid");
 
