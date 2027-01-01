@@ -41,7 +41,7 @@ async function postForm(fetchImpl, url, token, values, headers = {}) {
 }
 async function postJson(fetchImpl, url, token, body) {
   const response = await fetchImpl(url, {
-    method: "POST", redirect: "error",
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(30000),
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify(body)
   });
