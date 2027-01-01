@@ -26,7 +26,7 @@ function allowedImageUrl(value, env) {
     const hosts = new Set(String(env?.SOCIAL_MEDIA_ALLOWED_HOSTS || "")
       .split(",").map(host => host.trim().toLowerCase()).filter(Boolean));
     return url.protocol === "https:" && !url.username && !url.password && !url.hash
-      && hosts.has(url.hostname.toLowerCase()) && /\\.jpe?g$/i.test(url.pathname);
+      && hosts.has(url.hostname.toLowerCase()) && (url.pathname.toLowerCase().endsWith(".jpg") || url.pathname.toLowerCase().endsWith(".jpeg"));
   } catch { return false; }
 }
 async function postForm(fetchImpl, url, token, values, headers = {}) {
