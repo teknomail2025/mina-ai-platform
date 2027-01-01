@@ -258,7 +258,7 @@
           body: JSON.stringify(payload)
         });
         const result = await response.json().catch(() => ({}));
-        if (!response.ok || result.status !== "draft") throw new Error(result.error || "Sosyal medya taslağı oluşturulamadı.");
+        if (!response.ok || !["draft", "scheduled"].includes(result.status)) throw new Error(result.error || "Sosyal medya taslağı oluşturulamadı.");
         if (result.title) {
           const title = document.createElement("strong");
           title.className = "social-media-caption";
@@ -270,10 +270,14 @@
         caption.textContent = result.text || "İçerik oluşturulamadı.";
         const details = document.createElement("p");
         details.className = "social-media-hint";
-        details.textContent = "Güvenlik incelemesi tamamlandı. İnceleme kimliği: " + result.reviewId + ". Henüz paylaşılmadı.";
+        details.textContent = result.status === "scheduled"
+          ? "Güvenlik incelemesi tamamlandı. " + result.scheduledJobs + " hesap/kanal için yayın kuyruğuna alındı. İnceleme kimliği: " + result.reviewId + "."
+          : "Güvenlik incelemesi tamamlandı. İnceleme kimliği: " + result.reviewId + ". Henüz paylaşılmadı.";
         draft.append(caption, details);
         draft.hidden = false;
-        status.textContent = "Taslak hazırlandı. Bağlı platform hesabına henüz gönderilmedi.";
+        status.textContent = result.status === "scheduled"
+          ? "İçerik güvenlik incelemesini geçti ve planlandı. Yayın zamanı geldiğinde Mina gönderecek."
+          : "Taslak hazırlandı. Bağlı platform hesabına henüz gönderilmedi.";
       } catch (error) {
         status.textContent = error?.message || "İşlem başarısız oldu.";
       } finally {
