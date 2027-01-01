@@ -159,6 +159,11 @@
         </div>
         <label class="social-media-label" for="socialMediaBrief">İçerik özeti</label>
         <textarea id="socialMediaBrief" rows="3" maxlength="4000" required placeholder="Neyi tanıtmak veya anlatmak istiyoruz?"></textarea>
+        <div class="social-media-account-actions">
+          <button id="socialMediaConnect" type="button">Seçili platform hesabını bağla</button>
+          <button id="socialMediaRefreshAccounts" type="button">Bağlı hesapları yenile</button>
+        </div>
+        <div id="socialMediaAccounts" class="social-media-accounts" aria-live="polite"></div>
         <button id="socialMediaCreate" type="submit">Taslak oluştur</button>
       </form>
       <p id="socialMediaStatus" class="social-media-status" role="status" aria-live="polite"></p>
