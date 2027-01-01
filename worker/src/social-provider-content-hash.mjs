@@ -1,5 +1,5 @@
 export async function hashSocialProviderContent(post, cryptoApi = globalThis.crypto) {
-  if (!post || !["x", "facebook", "reddit"].includes(post.platform)
+  if (!post || !["x", "facebook", "reddit", "discord"].includes(post.platform)
     || typeof post.text !== "string" || !Array.isArray(post.media)) {
     throw new Error("social_content_hash_input_invalid");
   }
