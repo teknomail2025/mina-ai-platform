@@ -7,6 +7,7 @@ import { refreshDueSocialProviderTokenConnections } from "./social-provider-toke
 import { processDueSocialPublishJobs } from "./social-publish-queue.mjs";
 import { publishQueuedSocialJob } from "./social-queued-publisher.mjs";
 import { handleSocialAccountRequest } from "./social-account-routes.mjs";
+import { handleSocialPublishQueueRequest } from "./social-publish-queue-routes.mjs";
 import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";
 import { handleSocialProviderPublishRequest } from "./social-provider-publish-route.mjs";
 import { handleSocialProviderDraftRequest } from "./social-provider-draft-route.mjs";
@@ -790,6 +791,13 @@ export default {
     const outcome=await startInstagramOAuth({env,sessionPayload});
     return json(outcome.body,outcome.status,{...cors,...outcome.headers});
   }
+  const socialPublishQueueResponse = await handleSocialPublishQueueRequest({
+    request, url, env, ownerId: String(env.ADMIN_USERNAME || "")
+  });
+  if(socialPublishQueueResponse) return json(
+    socialPublishQueueResponse.body, socialPublishQueueResponse.status,
+    {...cors,...socialPublishQueueResponse.headers}
+  );
   const socialAccountResponse = await handleSocialAccountRequest({
     request, url, env, ownerId: String(env.ADMIN_USERNAME || ""), readJsonLimited
   });
