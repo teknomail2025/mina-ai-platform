@@ -32,11 +32,18 @@ async function verifyWhatsAppSignature(rawBody, signatureHeader, appSecret, cryp
     return equalSecret(expected, signatureHeader.toLowerCase());
   } catch { return false; }
 }
-async function reserveEvent(db, provider, eventId, now) {
-  const result = await db.prepare(
-    "INSERT OR IGNORE INTO mina_messaging_inbound_events (provider, event_id, created_at) VALUES (?, ?, ?)"
-  ).bind(provider, eventId, now).run();
-  return Number(result?.meta?.changes || 0) === 1;
+async function claimEvent(db, provider, eventId, now) {
+  const row = await db.prepare(
+    "INSERT INTO mina_messaging_inbound_events (provider, event_id, created_at, status, lease_until) VALUES (?, ?, ?, 'processing', ?) " +
+    "ON CONFLICT(provider, event_id) DO UPDATE SET created_at = excluded.created_at, status = 'processing', lease_until = excluded.lease_until " +
+    "WHERE mina_messaging_inbound_events.status <> 'completed' AND mina_messaging_inbound_events.lease_until < excluded.created_at RETURNING event_id"
+  ).bind(provider, eventId, now, now + 60_000).first();
+  return !!row?.event_id;
+}
+async function completeEvent(db, provider, eventId, now) {
+  await db.prepare(
+    "UPDATE mina_messaging_inbound_events SET status = 'completed', completed_at = ?, lease_until = 0 WHERE provider = ? AND event_id = ?"
+  ).bind(now, provider, eventId).run();
 }
 async function reserveRateLimit(db, provider, senderId, now) {
   const windowStart = Math.floor(now / 60_000) * 60_000;
@@ -97,10 +104,14 @@ async function processWhatsAppPayload({ payload, env, answer, fetchImpl, now }) 
     }
   }
   for (const message of messages) {
-    if (!await reserveEvent(env.MINA_DB, "whatsapp", message.id, now)) continue;
-    if (!await reserveRateLimit(env.MINA_DB, "whatsapp", message.from, now)) continue;
+    if (!await claimEvent(env.MINA_DB, "whatsapp", message.id, now)) continue;
+    if (!await reserveRateLimit(env.MINA_DB, "whatsapp", message.from, now)) {
+      await completeEvent(env.MINA_DB, "whatsapp", message.id, now);
+      continue;
+    }
     const reply = await answerSafely(answer, message.text, "whatsapp");
     await sendWhatsAppText({ env, to: message.from, text: reply, fetchImpl });
+    await completeEvent(env.MINA_DB, "whatsapp", message.id, now);
   }
 }
 async function processTelegramPayload({ payload, env, answer, fetchImpl, now }) {
@@ -113,15 +124,15 @@ async function processTelegramPayload({ payload, env, answer, fetchImpl, now }) 
   const text = safeText(message.text, 8_000);
   if (!text) return;
   const eventId = String(payload.update_id);
-  if (!validIdentifier(eventId) || !await reserveEvent(env.MINA_DB, "telegram", eventId, now)) return;
+  if (!validIdentifier(eventId) || !await claimEvent(env.MINA_DB, "telegram", eventId, now)) return;
   const senderId = String(message.from.id);
-  if (!await reserveRateLimit(env.MINA_DB, "telegram", senderId, now)) return;
+  if (!await reserveRateLimit(env.MINA_DB, "telegram", senderId, now)) {
+    await completeEvent(env.MINA_DB, "telegram", eventId, now);
+    return;
+  }
   const reply = await answerSafely(answer, text, "telegram");
   await sendTelegramText({ env, chatId: message.chat.id, text: reply, replyToMessageId: message.message_id, fetchImpl });
-}
-function schedule(ctx, promise) {
-  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(promise);
-  else return promise;
+  await completeEvent(env.MINA_DB, "telegram", eventId, now);
 }
 /** Public provider webhook entrypoint. Only signed/secret-authenticated events reach the AI callback. */
 export async function handleMessagingWebhookRequest({
