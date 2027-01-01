@@ -709,7 +709,7 @@ export default {
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
   const socialProviderCallbackMatch = ({"/api/social/oauth/x/callback":"x","/api/social/oauth/facebook/callback":"facebook","/api/social/oauth/reddit/callback":"reddit"})[url.pathname];
   if(socialProviderCallbackMatch&&request.method==="GET"){
-    const outcome=await handleSocialProviderOAuthCallback({provider:socialProviderCallbackMatch[1],request,env});
+    const outcome=await handleSocialProviderOAuthCallback({provider:socialProviderCallbackMatch,request,env});
     return json(outcome.body,outcome.status,{...cors,...outcome.headers});
   }
   if(url.pathname==="/api/social/oauth/instagram/callback"&&request.method==="GET"){
@@ -725,7 +725,7 @@ export default {
   const socialProviderConnectMatch = ({"/api/social/oauth/x/connect":"x","/api/social/oauth/facebook/connect":"facebook","/api/social/oauth/reddit/connect":"reddit"})[url.pathname];
   if(socialProviderConnectMatch&&request.method==="POST"){
     const sessionPayload=await readSessionPayload(request,env);
-    const outcome=await startSocialProviderOAuth({provider:socialProviderConnectMatch[1],env,sessionPayload});
+    const outcome=await startSocialProviderOAuth({provider:socialProviderConnectMatch,env,sessionPayload});
     return json(outcome.body,outcome.status,{...cors,...outcome.headers});
   }
   if(url.pathname==="/api/social/oauth/instagram/connect"&&request.method==="POST"){
