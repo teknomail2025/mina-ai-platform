@@ -7,7 +7,7 @@ function response(status, body) {
 }
 function validText(value, min = 1, max = 512) {
   return typeof value === "string" && value.trim().length >= min && value.length <= max
-    && !/[\\u0000-\\u001f\\u007f]/.test(value);
+    && ![...value].some(character => { const code = character.charCodeAt(0); return code < 32 || code === 127; });
 }
 function allowedChannels(env) {
   return String(env?.SOCIAL_DISCORD_ALLOWED_CHANNEL_IDS || "").split(",").map(value => value.trim()).filter(Boolean);
