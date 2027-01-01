@@ -20,6 +20,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { processDueSocialPublishJobs } from "./social-publish-queue.mjs";', 'const processDueSocialPublishJobs = async () => ({ skipped: true });')
   .replace('import { publishQueuedSocialJob } from "./social-queued-publisher.mjs";', 'const publishQueuedSocialJob = async () => ({ published: false });')
   .replace('import { handleSocialAccountRequest } from "./social-account-routes.mjs";', 'const handleSocialAccountRequest = async () => null;')
+  .replace('import { handleSocialPublishQueueRequest } from "./social-publish-queue-routes.mjs";', 'const handleSocialPublishQueueRequest = async () => null;')
   .replace('import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";', 'const handleInstagramPublishRequest = async () => null;')
   .replace('import { handleInstagramDraftRequest } from "./social-instagram-draft-route.mjs";', 'const handleInstagramDraftRequest = async () => null;')
   .replace('import { handlePublicSocialMediaRequest, handleSocialMediaUploadRequest, cleanupExpiredSocialMediaAssets } from "./social-media-assets.mjs";', 'const handlePublicSocialMediaRequest = async () => null; const handleSocialMediaUploadRequest = async () => null; const cleanupExpiredSocialMediaAssets = async () => ({ deleted: 0 });')
