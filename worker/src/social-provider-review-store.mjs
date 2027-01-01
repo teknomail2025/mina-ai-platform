@@ -6,7 +6,7 @@ export function createSocialProviderContentReviewStore({
 } = {}) {
   return {
     async save(record) {
-      if (!db?.prepare || !record || !["x", "facebook", "reddit"].includes(record.platform)
+      if (!db?.prepare || !record || !["x", "facebook", "reddit", "discord"].includes(record.platform)
         || typeof cryptoApi?.randomUUID !== "function" || typeof now !== "function") {
         throw new Error("social_provider_review_store_unavailable");
       }
