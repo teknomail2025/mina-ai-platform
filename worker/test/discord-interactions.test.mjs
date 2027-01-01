@@ -104,7 +104,7 @@ test("defers an authorized slash command and edits the original response asynchr
   assert.equal(pending.length, 1);
   await pending[0];
   assert.equal(edited.init.method, "PATCH");
-  assert.match(edited.url, /webhooks\\/52345678901234567\\/discord-interaction-token-long-enough\\/messages\\/@original$/);
+  assert.ok(edited.url.endsWith("/webhooks/52345678901234567/discord-interaction-token-long-enough/messages/@original"));
   assert.deepEqual(JSON.parse(edited.init.body), { content: "Merhaba Baba", allowed_mentions: { parse: [] } });
   assert.equal(db.rows.get(body.id).status, "completed");
 });
