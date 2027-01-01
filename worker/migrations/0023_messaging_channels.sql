@@ -2,6 +2,9 @@ CREATE TABLE IF NOT EXISTS mina_messaging_inbound_events (
   provider TEXT NOT NULL CHECK (provider IN ('whatsapp', 'telegram')),
   event_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'processing' CHECK (status IN ('processing', 'completed')),
+  lease_until INTEGER NOT NULL DEFAULT 0,
+  completed_at INTEGER,
   PRIMARY KEY (provider, event_id)
 );
 CREATE INDEX IF NOT EXISTS idx_mina_messaging_events_created
