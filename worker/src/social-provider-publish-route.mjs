@@ -41,9 +41,8 @@ export async function handleSocialProviderPublishRequest({
   providerFactory = createSocialProviderPublishingProvider,
   publisher = publishSocialPost
 } = {}) {
-  const match = url?.pathname.match(/^\\/api\\/social\\/publish\\/(x|facebook|reddit)$/);
-  if (!match || request?.method !== "POST") return null;
-  const platform = match[1];
+  const platform = ({"/api/social/publish/x":"x","/api/social/publish/facebook":"facebook","/api/social/publish/reddit":"reddit"})[url?.pathname];
+  if (!platform || request?.method !== "POST") return null;
   if (!env?.MINA_DB || !validText(ownerId) || typeof readJsonLimited !== "function") {
     return response(503, { error: "social_publishing_unavailable" });
   }
