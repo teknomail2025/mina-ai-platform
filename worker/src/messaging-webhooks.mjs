@@ -45,6 +45,18 @@ async function completeEvent(db, provider, eventId, now) {
     "UPDATE mina_messaging_inbound_events SET status = 'completed', completed_at = ?, lease_until = 0 WHERE provider = ? AND event_id = ?"
   ).bind(now, provider, eventId).run();
 }
+async function releaseEvent(db, provider, eventId) {
+  await db.prepare(
+    "UPDATE mina_messaging_inbound_events SET lease_until = 0 WHERE provider = ? AND event_id = ? AND status = 'processing'"
+  ).bind(provider, eventId).run();
+}
+export async function cleanupMessagingWebhookState(db, now = Date.now()) {
+  if (!db) return;
+  await db.batch([
+    db.prepare("DELETE FROM mina_messaging_inbound_events WHERE created_at < ?").bind(now - 30 * 24 * 60 * 60 * 1000),
+    db.prepare("DELETE FROM mina_messaging_rate_limits WHERE updated_at < ?").bind(now - 24 * 60 * 60 * 1000)
+  ]);
+}
 async function reserveRateLimit(db, provider, senderId, now) {
   const windowStart = Math.floor(now / 60_000) * 60_000;
   const row = await db.prepare(
@@ -109,9 +121,14 @@ async function processWhatsAppPayload({ payload, env, answer, fetchImpl, now }) 
       await completeEvent(env.MINA_DB, "whatsapp", message.id, now);
       continue;
     }
-    const reply = await answerSafely(answer, message.text, "whatsapp");
-    await sendWhatsAppText({ env, to: message.from, text: reply, fetchImpl });
-    await completeEvent(env.MINA_DB, "whatsapp", message.id, now);
+    try {
+      const reply = await answerSafely(answer, message.text, "whatsapp");
+      await sendWhatsAppText({ env, to: message.from, text: reply, fetchImpl });
+      await completeEvent(env.MINA_DB, "whatsapp", message.id, now);
+    } catch (error) {
+      await releaseEvent(env.MINA_DB, "whatsapp", message.id);
+      throw error;
+    }
   }
 }
 async function processTelegramPayload({ payload, env, answer, fetchImpl, now }) {
@@ -130,9 +147,14 @@ async function processTelegramPayload({ payload, env, answer, fetchImpl, now }) 
     await completeEvent(env.MINA_DB, "telegram", eventId, now);
     return;
   }
-  const reply = await answerSafely(answer, text, "telegram");
-  await sendTelegramText({ env, chatId: message.chat.id, text: reply, replyToMessageId: message.message_id, fetchImpl });
-  await completeEvent(env.MINA_DB, "telegram", eventId, now);
+  try {
+    const reply = await answerSafely(answer, text, "telegram");
+    await sendTelegramText({ env, chatId: message.chat.id, text: reply, replyToMessageId: message.message_id, fetchImpl });
+    await completeEvent(env.MINA_DB, "telegram", eventId, now);
+  } catch (error) {
+    await releaseEvent(env.MINA_DB, "telegram", eventId);
+    throw error;
+  }
 }
 /** Public provider webhook entrypoint. Only signed/secret-authenticated events reach the AI callback. */
 export async function handleMessagingWebhookRequest({
@@ -170,13 +192,9 @@ export async function handleMessagingWebhookRequest({
   try { payload = JSON.parse(rawBody); } catch { return json({ error: "webhook_payload_invalid" }, 400); }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return json({ error: "webhook_payload_invalid" }, 400);
   if (typeof answer !== "function") return json({ error: "messaging_ai_unavailable" }, 503);
-  const task = isWhatsApp
-    ? processWhatsAppPayload({ payload, env, answer, fetchImpl, now })
-    : processTelegramPayload({ payload, env, answer, fetchImpl, now });
   try {
-    const pending = Promise.resolve(task).catch(() => {});
-    if (executionCtx && typeof executionCtx.waitUntil === "function") executionCtx.waitUntil(pending);
-    else await pending;
-  } catch { return json({ error: "webhook_processing_unavailable" }, 503); }
+    if (isWhatsApp) await processWhatsAppPayload({ payload, env, answer, fetchImpl, now });
+    else await processTelegramPayload({ payload, env, answer, fetchImpl, now });
+  } catch { return json({ error: "webhook_processing_failed" }, 503); }
   return json({ accepted: true }, 200);
 }
