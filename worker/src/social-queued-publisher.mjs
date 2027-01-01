@@ -40,7 +40,7 @@ export async function publishQueuedSocialJob({ job, env, db = env?.MINA_DB, fetc
   }
   let content;
   try { content = JSON.parse(job.contentJson); } catch { return { published: false, reason: "social_publish_content_invalid" }; }
-  if (!content || content.platform !== job.platform || !validText(content.text, 40000) || !Array.isArray(content.media)) {
+  if (!content || content.platform !== job.platform || !validText(content.text, job.platform === "x" ? 280 : job.platform === "facebook" ? 63206 : job.platform === "discord" ? 2000 : 40000) || !Array.isArray(content.media)) {
     return { published: false, reason: "social_publish_content_invalid" };
   }
   let hash;
