@@ -62,7 +62,7 @@ export async function handleSocialProviderPublishRequest({
   }
   const media = body.media === undefined ? [] : body.media;
   if (!Array.isArray(media) || media.length > (platform === "facebook" ? 1 : 0)
-    || media.some(item => !validText(item, 1, 4096) || !/^https:\\/\\//i.test(item))) {
+    || media.some(item => !validText(item, 1, 4096) || !item.startsWith("https://"))) {
     return response(400, { error: "social_publish_media_invalid" });
   }
   if ((platform === "reddit" && (!validText(body.title, 1, 300)
