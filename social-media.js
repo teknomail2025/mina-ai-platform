@@ -324,11 +324,11 @@
           details.className = "social-media-hint";
           details.textContent = result.scheduled
             ? result.scheduledJobs + " yayın görevi güvenlik incelemesinden sonra kuyruğa alındı."
-            : "Platforma özel taslaklar oluşturuldu; otomatik yayın anahtarı kapalı olduğu için gönderilmedi.";
+            : "Platforma özel taslaklar oluşturuldu; yayın anahtarı veya hedef hesap/kanal etkin olmadığı için kuyruğa alınmadı.";
           draft.append(details);
           draft.hidden = false;
           status.textContent = result.partialFailure
-            ? "Kampanya kısmen hazırlandı; bazı platformlar için inceleme veya bağlantı gerekiyor."
+            ? "Kampanya kısmen hazırlandı; bazı platformlarda inceleme, bağlantı veya kuyruk hatası var."
             : "Platforma özel kampanya içerikleri hazırlandı.";
           loadQueue();
           return;
@@ -352,7 +352,7 @@
         draft.hidden = false;
         status.textContent = result.status === "scheduled"
           ? "İçerik güvenlik incelemesini geçti ve planlandı. Yayın zamanı geldiğinde Mina gönderecek."
-          : "Taslak hazırlandı. Bağlı platform hesabına henüz gönderilmedi.";
+          : (result.scheduleFailed ? "Taslak hazırlandı ancak otomatik yayın kuyruğuna eklenemedi." : "Taslak hazırlandı. Bağlı platform hesabına henüz gönderilmedi.");
         if (result.status === "scheduled") loadQueue();
       } catch (error) {
         status.textContent = error?.message || "İşlem başarısız oldu.";
