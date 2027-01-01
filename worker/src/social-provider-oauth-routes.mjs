@@ -18,7 +18,7 @@ function result(status, body) {
 }
 function validText(value, max = 4096) {
   return typeof value === "string" && value.trim().length > 0 && value.length <= max
-    && !/[\\u0000-\\u001f\\u007f]/.test(value);
+    && ![...value].some(character => { const code = character.charCodeAt(0); return code < 32 || code === 127; });
 }
 function validAdminSessionPayload(payload, env, nowSeconds) {
   return Boolean(payload && payload.sub === env.ADMIN_USERNAME
@@ -26,7 +26,7 @@ function validAdminSessionPayload(payload, env, nowSeconds) {
     && Number.isSafeInteger(payload.exp) && payload.exp > nowSeconds);
 }
 function parseScopes(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\\s,]+/) : [];
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.trim().split(/[ ,]+/) : [];
   return [...new Set(values.filter(item => typeof item === "string" && item.trim()).map(item => item.trim()))];
 }
 async function readJson(response) {
