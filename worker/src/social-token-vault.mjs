@@ -74,8 +74,28 @@ export async function saveSocialTokenConnection({
   if (!db?.prepare || !encryptionKey) throw new Error("social_token_vault_unavailable");
   if (!requiredText(ownerId) || !Number.isSafeInteger(now)) throw new Error("social_token_owner_invalid");
   const payload = normalizeTokenSet(provider, tokenSet, { allowedScopes, requiredScopes, now });
-  const connectionId = cryptoApi.randomUUID();
   const accountHash = await hashProviderAccount(provider, payload.providerAccountId, cryptoApi);
+  const existing = await db.prepare(
+    "SELECT connection_id, owner_id, status, version FROM mina_social_token_vault WHERE provider = ? AND provider_account_hash = ?"
+  ).bind(provider, accountHash).first();
+
+  if (existing) {
+    if (existing.owner_id !== ownerId) throw new Error("social_token_account_owned_by_another_admin");
+    if (!["active", "revoked"].includes(existing.status)
+      || !Number.isSafeInteger(Number(existing.version)) || Number(existing.version) < 1) {
+      throw new Error("social_token_reconnect_conflict");
+    }
+    const connectionId = existing.connection_id;
+    const version = Number(existing.version);
+    const encrypted = await encryptPayload(payload, encryptionKey, ownerId, connectionId, cryptoApi);
+    const updated = await db.prepare(
+      "UPDATE mina_social_token_vault SET encrypted_payload_json = ?, access_expires_at = ?, status = 'active', version = version + 1, updated_at = ? WHERE connection_id = ? AND owner_id = ? AND provider = ? AND provider_account_hash = ? AND status = ? AND version = ? RETURNING version"
+    ).bind(encrypted, payload.accessExpiresAt, now, connectionId, ownerId, provider, accountHash, existing.status, version).first();
+    if (!updated) throw new Error("social_token_reconnect_conflict");
+    return { connectionId, provider, accessExpiresAt: payload.accessExpiresAt, version: Number(updated.version) };
+  }
+
+  const connectionId = cryptoApi.randomUUID();
   const encrypted = await encryptPayload(payload, encryptionKey, ownerId, connectionId, cryptoApi);
   await db.prepare(
     "INSERT INTO mina_social_token_vault (connection_id, owner_id, provider, provider_account_hash, encrypted_payload_json, access_expires_at, status, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 1, ?, ?)"
