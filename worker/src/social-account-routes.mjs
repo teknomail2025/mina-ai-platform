@@ -18,6 +18,7 @@ function publicAccount(account) {
     displayName: account.displayName,
     connected: account.connected,
     enabled: account.enabled,
+    revocationPending: !account.connected && Boolean(account.tokenConnectionId),
     createdAt: account.createdAt,
     updatedAt: account.updatedAt
   };
