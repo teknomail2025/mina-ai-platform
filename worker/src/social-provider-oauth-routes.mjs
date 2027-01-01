@@ -238,27 +238,34 @@ export async function handleSocialProviderOAuthCallback({ provider, request, env
     const vaultKey = await importUserDataKey(env.SOCIAL_TOKEN_VAULT_KEY, cryptoApi);
     const definition = getSocialOAuthProviderDefinition(provider);
     const accounts = [];
+    const failedAccounts = [];
     for (const tokenSet of connections) {
-      const saved = await saveSocialTokenConnection({
-        db: env.MINA_DB, ownerId: String(env.ADMIN_USERNAME), provider, tokenSet,
-        encryptionKey: vaultKey, allowedScopes: definition.allowedScopes,
-        requiredScopes: definition.requiredScopes, cryptoApi, now
-      });
+      let saved = null;
       try {
+        saved = await saveSocialTokenConnection({
+          db: env.MINA_DB, ownerId: String(env.ADMIN_USERNAME), provider, tokenSet,
+          encryptionKey: vaultKey, allowedScopes: definition.allowedScopes,
+          requiredScopes: definition.requiredScopes, cryptoApi, now
+        });
         const account = await upsertSocialAccountConnection({
           db: env.MINA_DB, ownerId: String(env.ADMIN_USERNAME), provider,
           providerAccountId: tokenSet.providerAccountId, displayName: tokenSet.accountName,
           tokenConnectionId: saved.connectionId, cryptoApi, now
         });
-        accounts.push({ id: account.id, providerAccountId: account.providerAccountId, displayName: account.displayName, enabled: account.enabled });
+        accounts.push({ id: account.id, providerAccountId: account.providerAccountId,
+          displayName: account.displayName, enabled: account.enabled });
       } catch {
-        await revokeSocialTokenConnection({ db: env.MINA_DB, connectionId: saved.connectionId,
-          ownerId: String(env.ADMIN_USERNAME), now });
-        throw new Error("social_account_registry_failed");
+        if (saved?.connectionId) {
+          try {
+            await revokeSocialTokenConnection({ db: env.MINA_DB,
+              connectionId: saved.connectionId, ownerId: String(env.ADMIN_USERNAME), now });
+          } catch { /* The vault remains owner-scoped and the failure is reported without token data. */ }
+        }
+        failedAccounts.push("social_account_connection_failed");
       }
     }
-    if (!accounts.length) return result(400, { error: "social_provider_accounts_empty" });
-    return result(200, { connected: true, provider, accounts });
+    if (!accounts.length) return result(503, { error: "social_provider_accounts_unavailable" });
+    return result(200, { connected: true, provider, accounts, partialFailure: failedAccounts.length > 0 });
   } catch {
     return result(503, { error: "social_oauth_callback_unavailable" });
   }
