@@ -15,16 +15,16 @@ test("validates Facebook posts and enforces its text limit", () => {
 });
 
 test("requires a bounded Reddit title and a non-empty body", () => {
-  assert.equal(validateSocialPost({ platform: "reddit", title: "Mina AI", text: "Merhaba Reddit!" }).valid, true);
+  assert.equal(validateSocialPost({ platform: "reddit", title: "Mina AI", subreddit: "artificial", text: "Merhaba Reddit!" }).valid, true);
   assert.equal(validateSocialPost({ platform: "reddit", text: "body" }).reason, "reddit_title_required");
-  assert.equal(validateSocialPost({ platform: "reddit", title: "x".repeat(301), text: "body" }).reason, "reddit_title_too_long");
-  assert.equal(validateSocialPost({ platform: "reddit", title: "title", text: "x".repeat(40001) }).reason, "text_too_long");
+  assert.equal(validateSocialPost({ platform: "reddit", title: "x".repeat(301), subreddit: "artificial", text: "body" }).reason, "reddit_title_too_long");
+  assert.equal(validateSocialPost({ platform: "reddit", title: "title", subreddit: "artificial", text: "x".repeat(40001) }).reason, "text_too_long");
 });
 
 test("preserves Reddit title through moderation, provider publishing and audit completion", async () => {
   let moderated, published, completed;
   const result = await publishSocialPost({
-    input: { platform: "reddit", title: "Mina AI güncellemesi", text: "Yeni özelliklerimizi keşfedin." },
+    input: { platform: "reddit", title: "Mina AI güncellemesi", subreddit: "artificial", text: "Yeni özelliklerimizi keşfedin." },
     account: { platform: "reddit", accountId: "reddit-account", connected: true, enabled: true },
     settings: { enabled: true },
     moderator: async post => { moderated = post; return { allowed: true }; },
@@ -42,7 +42,7 @@ test("review pipeline accepts Facebook and Reddit while keeping Reddit title", a
   for (const platform of ["facebook", "reddit"]) {
     let providerInput;
     const result = await generateReviewAndPublishSocialContent({
-      request: { platform, brief: "Mina AI tanıtımı" },
+      request: { platform, brief: "Mina AI tanıtımı", ...(platform === "reddit" ? { subreddit: "artificial" } : {}) },
       generator: async () => ({ title: platform === "reddit" ? "Mina AI ile tanışın" : undefined, text: "Mina AI hakkında kısa bir tanıtım." }),
       reviewer: async () => review,
       publisher: async ({ input }) => { providerInput = input; return { published: true, postId: platform + "-1" }; },
