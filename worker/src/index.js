@@ -768,7 +768,14 @@ export default {
   const socialProviderCallbackMatch = ({"/api/social/oauth/x/callback":"x","/api/social/oauth/facebook/callback":"facebook","/api/social/oauth/reddit/callback":"reddit"})[url.pathname];
   if(socialProviderCallbackMatch&&request.method==="GET"){
     const outcome=await handleSocialProviderOAuthCallback({provider:socialProviderCallbackMatch,request,env});
-    return json(outcome.body,outcome.status,{...cors,...outcome.headers});
+    const destination = new URL("/", url.origin);
+    if(outcome.status === 200 && outcome.body?.connected === true) {
+      destination.searchParams.set("social_connected", socialProviderCallbackMatch);
+      if(outcome.body.partialFailure) destination.searchParams.set("social_partial", "1");
+    } else {
+      destination.searchParams.set("social_error", "connection_failed");
+    }
+    return Response.redirect(destination.toString(), 303);
   }
   if(url.pathname==="/api/social/oauth/instagram/callback"&&request.method==="GET"){
     const outcome=await handleInstagramOAuthCallback({request,env});
