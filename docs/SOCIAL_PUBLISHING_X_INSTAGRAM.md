@@ -31,10 +31,10 @@ Tüm medya referansları HTTPS olmalı; sağlayıcı adaptörleri kendi platform
 
 ## Henüz tamamlanmamış işler
 
-- Zamanlanmış yayın kuyruğu ve her platform için bağımsız, hata izolasyonlu scheduler.
-- Tek kampanyayı tüm seçili platformlara uyarlayan cross-post orkestrasyonu ve içerik/media dönüştürme.
-- X/Reddit için medya yükleme; Facebook için carousel/video; platformlara özgü medya süre/codec/ölçü doğrulamaları.
-- X/Facebook/Reddit token refresh/revoke ve disconnect; Instagram refresh dışında diğer provider token lifecycle.
+- Kuyruk yönetim ekranı, iptal/yeniden planlama UI ve başarısız gönderiler için yönetici reconciliation akışı.
+- Tek brief ile X/Facebook/Reddit/Discord için platform-native metin kampanyası vardır; Instagram dahil tüm platformları kapsayan medya uyarlama ve kampanya planlama henüz tamamlanmadı.
+- X/Reddit için medya yükleme; Facebook için carousel/video; Instagram Reels için gerçek medya kare/ses incelemesi ve platformlara özgü medya süre/codec/ölçü doğrulamaları.
+- Facebook Page token yenileme/otomatik yeniden yetkilendirme ve provider tarafındaki tam revoke doğrulaması.
 - Yorum/DM/etkileşim analizi, moderasyon işlemleri ve community management otomasyonu.
 - Discord Gateway ile sürekli mesaj dinleme; mevcut bot slash-command interaction webhook'u üzerinden çalışır.
 - Gerçek hesaplarla staging yayınları, rate-limit/permission/revocation tatbikatları ve TinyFish uçtan uca tarayıcı testleri.
@@ -42,3 +42,19 @@ Tüm medya referansları HTTPS olmalı; sağlayıcı adaptörleri kendi platform
 ## Üretime geçiş koşulları
 
 Provider developer app'leri ve sosyal hesaplar oluşturulmadan gerçek credential istenmez. Uygulama/redirect izinleri, Worker Secrets ve gerçek test hesapları hazır olduktan sonra önce staging'de bağlantı, token saklama, yayın, revoke/reconnect ve idempotency testleri geçmelidir. Bu kod/CI doğrulaması tek başına `Mina hazır` veya production-ready anlamına gelmez.
+
+## Otomatik kampanya ve yayın kuyruğu
+
+- SOCIAL_AUTO_PUBLISH_ENABLED=true olduğunda tek bir kampanya özeti X, Facebook, Reddit ve yapılandırılmış Discord kanalları için platforma özel ayrı taslaklara dönüştürülür. Her taslak ayrı incelenir; yalnızca onaylanan içerikler bağlı ve yönetici tarafından etkinleştirilmiş hesap/kanallara kuyruğa eklenir.
+- Otomatik yayın varsayılan olarak kapalıdır. SOCIAL_AUTO_PUBLISH_DELAY_MS varsayılan 15 dakika; izin verilen aralık 5 dakika–24 saattir. Worker scheduled handler due jobs'ları işler.
+- Kuyruk benzersiz idempotency anahtarı, lease ve attempt kaydı kullanır. Worker lease'i sona erdiğinde sağlayıcıya gönderimin sonucu bilinmiyorsa iş yeniden denenmez; olası çift gönderiyi önlemek için başarısız/inceleme gerekli olarak işaretlenir.
+- X ve Reddit token'ları süreleri yaklaşınca altı saatlik D1 cooldown ile yenilenir; Instagram'ın mevcut token yenilemesi ayrıdır. Facebook Page token'ı yenilenemezse yeniden OAuth bağlantısı gerekir.
+- Hesap bağlantısını kesme, hesabı önce yayın dışına alır, ardından token'ı iptal eder. Token iptali geçici olarak başarısız olursa güvenli tekrar deneme durumu korunur.
+
+### Otomatik yayın değişkenleri
+
+| Name | Type | Purpose |
+| --- | --- | --- |
+| SOCIAL_AUTO_PUBLISH_ENABLED | Variable | Reviewed X/Facebook/Reddit/Discord drafts are queued automatically; defaults off. |
+| SOCIAL_AUTO_PUBLISH_DELAY_MS | Variable | Delay before queued publication; defaults to 900000 (15 minutes), valid range 300000–86400000. |
+| SOCIAL_DISCORD_PUBLISHING_ENABLED | Variable | Separate Discord channel publishing switch; defaults off. |
