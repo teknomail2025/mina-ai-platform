@@ -1,6 +1,7 @@
 import minaTraining from "./training.json";
 import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-healing.mjs";
 import { startInstagramOAuth, handleInstagramOAuthCallback } from "./social-instagram-oauth-routes.mjs";
+import { startSocialProviderOAuth, handleSocialProviderOAuthCallback } from "./social-provider-oauth-routes.mjs";
 import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.mjs";
 import { handleSocialAccountRequest } from "./social-account-routes.mjs";
 import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";
@@ -706,6 +707,11 @@ export default {
     } catch { return json({error:"Oturum güvenli biçimde kapatılamadı."},503,cors); }
   }
   if(url.pathname==="/api/health"&&request.method==="GET") return json({ok:true,service:"mina-ai-api",provider:"Google Gemini",configured:!!env.GEMINI_API_KEY,adminAuthConfigured:!!(env.ADMIN_USERNAME&&env.ADMIN_PASSWORD&&env.SESSION_SECRET),memoryConfigured:!!env.MINA_DB},200,cors);
+  const socialProviderCallbackMatch=url.pathname.match(/^\\/api\\/social\\/oauth\\/(x|facebook|reddit)\\/callback$/);
+  if(socialProviderCallbackMatch&&request.method==="GET"){
+    const outcome=await handleSocialProviderOAuthCallback({provider:socialProviderCallbackMatch[1],request,env});
+    return json(outcome.body,outcome.status,{...cors,...outcome.headers});
+  }
   if(url.pathname==="/api/social/oauth/instagram/callback"&&request.method==="GET"){
     const outcome=await handleInstagramOAuthCallback({request,env});
     return json(outcome.body,outcome.status,{...cors,...outcome.headers});
@@ -716,6 +722,12 @@ export default {
   if(publicSocialVideoResponse) return publicSocialVideoResponse;
   if(!env.MINA_DB) return json({error:"Oturum doğrulama veritabanı şu anda kullanılamıyor."},503,cors);
   if(!(await verifySession(request,env))) return json({error:"Bu işlem için yönetici girişi gerekiyor."},401,cors);
+  const socialProviderConnectMatch=url.pathname.match(/^\\/api\\/social\\/oauth\\/(x|facebook|reddit)\\/connect$/);
+  if(socialProviderConnectMatch&&request.method==="POST"){
+    const sessionPayload=await readSessionPayload(request,env);
+    const outcome=await startSocialProviderOAuth({provider:socialProviderConnectMatch[1],env,sessionPayload});
+    return json(outcome.body,outcome.status,{...cors,...outcome.headers});
+  }
   if(url.pathname==="/api/social/oauth/instagram/connect"&&request.method==="POST"){
     const sessionPayload=await readSessionPayload(request,env);
     const outcome=await startInstagramOAuth({env,sessionPayload});
