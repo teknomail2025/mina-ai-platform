@@ -23,7 +23,7 @@ export async function enqueueSocialPublishJob({
   if (!db?.prepare || !validText(ownerId) || !PLATFORMS.has(platform)
     || !validText(accountId, 128) || !validText(reviewId, 64)
     || !validText(idempotencyKey, 160) || !/^[a-zA-Z0-9._:-]+$/.test(idempotencyKey)
-    || !content || content.platform !== platform || !validText(content.text, 40000)
+    || !content || content.platform !== platform || !validText(content.text, platform === "x" ? 280 : platform === "facebook" ? 63206 : platform === "discord" ? 2000 : 40000)
     || !Array.isArray(content.media) || !Number.isSafeInteger(scheduledAt)
     || !Number.isSafeInteger(now) || scheduledAt < now - 60_000
     || scheduledAt > now + 90 * 24 * 60 * 60 * 1000 || !cryptoApi?.randomUUID) {
