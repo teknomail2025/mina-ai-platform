@@ -91,7 +91,7 @@ async function exchangeFacebook({ code, env, fetchImpl, now }) {
   const clientId = env.SOCIAL_FACEBOOK_CLIENT_ID;
   const clientSecret = env.SOCIAL_FACEBOOK_CLIENT_SECRET;
   const redirectUri = env.SOCIAL_FACEBOOK_REDIRECT_URI;
-  if (!/^v\\d+\\.\\d+$/.test(version) || !validText(clientId, 512)
+  if (!validGraphVersion(version) || !validText(clientId, 512)
     || !validText(clientSecret, 4096) || !validText(redirectUri, 2048)) {
     throw new Error("social_facebook_configuration_invalid");
   }
