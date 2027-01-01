@@ -1,5 +1,5 @@
-const PLATFORMS = new Set(["x", "instagram", "facebook", "reddit"]);
-const LIMITS = Object.freeze({ x: 280, instagram: 2200, facebook: 63206, reddit: 40000 });
+const PLATFORMS = new Set(["x", "instagram", "facebook", "reddit", "discord"]);
+const LIMITS = Object.freeze({ x: 280, instagram: 2200, facebook: 63206, reddit: 40000, discord: 2000 });
 const REDDIT_TITLE_LIMIT = 300;
 
 export function validateSocialPost(input) {
@@ -13,6 +13,8 @@ export function validateSocialPost(input) {
   const title = platform === "reddit" ? (typeof input.title === "string" ? input.title.trim() : "") : undefined;
   if (platform === "reddit" && !title) return { valid: false, reason: "reddit_title_required" };
   if (platform === "reddit" && title.length > REDDIT_TITLE_LIMIT) return { valid: false, reason: "reddit_title_too_long", limit: REDDIT_TITLE_LIMIT };
+  const subreddit = platform === "reddit" ? (typeof input.subreddit === "string" ? input.subreddit.trim() : "") : undefined;
+  if (platform === "reddit" && !/^[A-Za-z0-9_]{2,21}$/.test(subreddit)) return { valid: false, reason: "reddit_subreddit_invalid" };
   const media = input.media == null ? [] : input.media;
   if (!Array.isArray(media) || media.length > 10) return { valid: false, reason: "invalid_media" };
   const mediaType = platform === "instagram" ? (input.mediaType === undefined ? "image" : input.mediaType) : undefined;
@@ -26,7 +28,7 @@ export function validateSocialPost(input) {
   const post = { platform, text, media: [...media] };
   if (platform === "instagram") post.mediaType = mediaType;
   if (platform === "instagram" && input.isAiGenerated === true) post.isAiGenerated = true;
-  if (platform === "reddit") post.title = title;
+  if (platform === "reddit") { post.title = title; post.subreddit = subreddit; }
   return { valid: true, post: Object.freeze(post) };
 }
 
@@ -73,6 +75,7 @@ export async function publishSocialPost({
       accountId: account.accountId,
       platform: validated.post.platform,
       title: validated.post.title,
+      subreddit: validated.post.subreddit,
       text: validated.post.text,
       media: validated.post.media,
       mediaType: validated.post.mediaType,

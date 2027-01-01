@@ -70,3 +70,30 @@ export async function getSocialAccountForPublishing({ db, ownerId, accountId } =
   ).bind(accountId, ownerId).first();
   return mapAccount(row);
 }
+
+/** Disconnects an owner-scoped account while retaining its token link until revocation succeeds. */
+export async function disconnectSocialAccount({ db, ownerId, accountId, now = Date.now() } = {}) {
+  if (!db?.prepare || !validText(ownerId) || !validText(accountId) || !Number.isSafeInteger(now)) {
+    throw new Error("social_account_disconnect_invalid");
+  }
+  const updated = await db.prepare(
+    "UPDATE mina_social_accounts SET connected = 0, enabled = 0, updated_at = ? WHERE id = ? AND owner_id = ? AND connected = 1 RETURNING token_connection_id"
+  ).bind(now, accountId, ownerId).first();
+  if (updated) return { disconnected: true, tokenConnectionId: updated.token_connection_id || null };
+  const existing = await db.prepare(
+    "SELECT token_connection_id FROM mina_social_accounts WHERE id = ? AND owner_id = ? AND connected = 0"
+  ).bind(accountId, ownerId).first();
+  return existing ? { disconnected: true, tokenConnectionId: existing.token_connection_id || null }
+    : { disconnected: false, reason: "social_account_not_connected" };
+}
+
+export async function clearDisconnectedSocialTokenLink({ db, ownerId, accountId, tokenConnectionId, now = Date.now() } = {}) {
+  if (!db?.prepare || !validText(ownerId) || !validText(accountId)
+    || !validText(tokenConnectionId) || !Number.isSafeInteger(now)) {
+    throw new Error("social_account_disconnect_invalid");
+  }
+  const result = await db.prepare(
+    "UPDATE mina_social_accounts SET token_connection_id = NULL, updated_at = ? WHERE id = ? AND owner_id = ? AND connected = 0 AND token_connection_id = ?"
+  ).bind(now, accountId, ownerId, tokenConnectionId).run();
+  return Number(result?.meta?.changes ?? result?.changes ?? 0) === 1;
+}

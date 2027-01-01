@@ -133,19 +133,40 @@
   <section class="workspace-dialog" id="socialMediaDialog" hidden role="dialog" aria-modal="true" aria-labelledby="socialMediaTitle">
     <div class="workspace-dialog-card social-media-card">
       <button type="button" id="socialMediaClose" class="workspace-dialog-close" aria-label="Kapat">×</button>
-      <h2 id="socialMediaTitle">Instagram içerik taslağı</h2>
-      <p class="settings-intro">Görselleri yükle; Mina açıklamayı hazırlayıp güvenlik incelemesinden geçirsin. Bu ekran yalnızca taslak oluşturur, paylaşım yapmaz.</p>
+      <h2 id="socialMediaTitle">Sosyal medya içerik taslağı</h2>
+      <p class="settings-intro">Platformu seç; Mina içeriği hazırlar ve güvenlik incelemesinden geçirir. Bu ekran taslak oluşturur, kendiliğinden paylaşım yapmaz.</p>
       <form id="socialMediaForm">
-        <label class="social-media-label" for="socialMediaType">Paylaşım türü</label>
-        <select id="socialMediaType">
-          <option value="image">Görsel gönderisi</option>
-          <option value="reel">Instagram Reels videosu</option>
+        <label class="social-media-label" for="socialMediaPlatform">Platform</label>
+        <select id="socialMediaPlatform">
+          <option value="instagram">Instagram</option>
+          <option value="x">X</option>
+          <option value="facebook">Facebook Sayfası</option>
+          <option value="reddit">Reddit</option>
+          <option value="discord">Discord</option>
+          <option value="campaign">Tüm bağlı platformlar</option>
         </select>
+        <div id="socialMediaInstagramFields">
+          <label class="social-media-label" for="socialMediaType">Paylaşım türü</label>
+          <select id="socialMediaType">
+            <option value="image">Görsel gönderisi</option>
+            <option value="reel">Instagram Reels videosu</option>
+          </select>
+          <label class="social-media-label" for="socialMediaFiles">Medya dosyası</label>
+          <input id="socialMediaFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+          <p id="socialMediaFileHint" class="social-media-hint">1–10 görsel, her biri en fazla 8 MB.</p>
+        </div>
+        <div id="socialMediaRedditFields" hidden>
+          <label class="social-media-label" for="socialMediaSubreddit">Reddit topluluğu</label>
+          <input id="socialMediaSubreddit" type="text" maxlength="21" pattern="[A-Za-z0-9_]{2,21}" placeholder="artificial" autocomplete="off">
+        </div>
         <label class="social-media-label" for="socialMediaBrief">İçerik özeti</label>
         <textarea id="socialMediaBrief" rows="3" maxlength="4000" required placeholder="Neyi tanıtmak veya anlatmak istiyoruz?"></textarea>
-        <label class="social-media-label" for="socialMediaFiles">Medya dosyası</label>
-        <input id="socialMediaFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
-        <p id="socialMediaFileHint" class="social-media-hint">1–10 görsel, her biri en fazla 8 MB. PNG/WebP dönüşümü için sunucuda Images hizmeti gerekir.</p>
+        <div class="social-media-account-actions">
+          <button id="socialMediaConnect" type="button">Seçili platform hesabını bağla</button>
+          <button id="socialMediaRefreshAccounts" type="button">Bağlı hesapları yenile</button>
+        </div>
+        <div id="socialMediaAccounts" class="social-media-accounts" aria-live="polite"></div>
+        <div id="socialMediaQueue" class="social-media-queue" aria-live="polite"></div>
         <button id="socialMediaCreate" type="submit">Taslak oluştur</button>
       </form>
       <p id="socialMediaStatus" class="social-media-status" role="status" aria-live="polite"></p>

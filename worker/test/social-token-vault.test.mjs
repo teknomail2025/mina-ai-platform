@@ -37,6 +37,20 @@ class MemoryD1 {
         throw new Error("unexpected_run_sql");
       },
       async first() {
+        if (sql.startsWith("SELECT connection_id, owner_id, status, version")) {
+          const [provider, hash] = v;
+          const row = [...db.rows.values()].find(r => r.provider === provider && r.provider_account_hash === hash);
+          return row ? { connection_id: row.connection_id, owner_id: row.owner_id, status: row.status, version: row.version } : null;
+        }
+        if (sql.startsWith("UPDATE mina_social_token_vault SET encrypted_payload_json") && sql.includes("provider_account_hash = ? AND status = ? AND version = ?")) {
+          const [encrypted, expires, updated, id, owner, provider, hash, status, version] = v;
+          const row = db.rows.get(id);
+          if (!row || row.owner_id !== owner || row.provider !== provider || row.provider_account_hash !== hash
+            || row.status !== status || row.version !== version) return null;
+          Object.assign(row, { encrypted_payload_json: encrypted, access_expires_at: expires,
+            status: "active", version: row.version + 1, updated_at: updated });
+          return { version: row.version };
+        }
         if (sql.startsWith("SELECT provider_account_hash")) {
           const [id,owner,provider,version]=v;
           const row=db.rows.get(id);
@@ -112,4 +126,63 @@ test("revocation wipes the encrypted token payload and blocks future reads",asyn
   assert.equal(await revokeSocialTokenConnection({db,connectionId:saved.connectionId,ownerId:"admin",now:now+1000}),true);
   assert.equal(db.rows.get(saved.connectionId).encrypted_payload_json,"");
   assert.equal(await readSocialTokenConnection({db,connectionId:saved.connectionId,ownerId:"admin",encryptionKey:key,cryptoApi:webcrypto}),null);
+});
+
+test("reconnects a revoked provider account for the same owner without reserving a second unique row", async () => {
+  const { db, key } = await setup();
+  const first = await saveSocialTokenConnection({
+    db, ownerId: "admin", provider: "x", tokenSet: makeTokens(),
+    encryptionKey: key, allowedScopes, requiredScopes, cryptoApi: webcrypto, now
+  });
+  assert.equal(await revokeSocialTokenConnection({
+    db, connectionId: first.connectionId, ownerId: "admin", now: now + 1000
+  }), true);
+
+  const reconnected = await saveSocialTokenConnection({
+    db, ownerId: "admin", provider: "x",
+    tokenSet: makeTokens({ accessToken: "reconnected-access-token", refreshToken: "reconnected-refresh-token" }),
+    encryptionKey: key, allowedScopes, requiredScopes, cryptoApi: webcrypto, now: now + 2000
+  });
+  assert.equal(reconnected.connectionId, first.connectionId);
+  assert.equal(reconnected.version, 3);
+  assert.equal(db.rows.size, 1);
+  assert.equal(db.rows.get(first.connectionId).status, "active");
+  const read = await readSocialTokenConnection({
+    db, connectionId: first.connectionId, ownerId: "admin", encryptionKey: key, cryptoApi: webcrypto
+  });
+  assert.equal(read.tokenSet.accessToken, "reconnected-access-token");
+});
+
+test("never lets a different owner reclaim a revoked provider account", async () => {
+  const { db, key } = await setup();
+  const first = await saveSocialTokenConnection({
+    db, ownerId: "admin", provider: "x", tokenSet: makeTokens(),
+    encryptionKey: key, allowedScopes, requiredScopes, cryptoApi: webcrypto, now
+  });
+  await revokeSocialTokenConnection({ db, connectionId: first.connectionId, ownerId: "admin", now: now + 1000 });
+  await assert.rejects(saveSocialTokenConnection({
+    db, ownerId: "other-admin", provider: "x", tokenSet: makeTokens(),
+    encryptionKey: key, allowedScopes, requiredScopes, cryptoApi: webcrypto, now: now + 2000
+  }), /social_token_account_owned_by_another_admin/);
+  assert.equal(db.rows.size, 1);
+  assert.equal(db.rows.get(first.connectionId).status, "revoked");
+});
+
+test("allows only one concurrent reconnect to win the optimistic version check", async () => {
+  const { db, key } = await setup();
+  const first = await saveSocialTokenConnection({
+    db, ownerId: "admin", provider: "x", tokenSet: makeTokens(),
+    encryptionKey: key, allowedScopes, requiredScopes, cryptoApi: webcrypto, now
+  });
+  await revokeSocialTokenConnection({ db, connectionId: first.connectionId, ownerId: "admin", now: now + 1000 });
+  const reconnect = suffix => saveSocialTokenConnection({
+    db, ownerId: "admin", provider: "x",
+    tokenSet: makeTokens({ accessToken: "concurrent-access-token-" + suffix }),
+    encryptionKey: key, allowedScopes, requiredScopes, cryptoApi: webcrypto, now: now + 2000
+  });
+  const outcomes = await Promise.allSettled([reconnect("one"), reconnect("two")]);
+  assert.equal(outcomes.filter(x => x.status === "fulfilled").length, 1);
+  assert.equal(outcomes.filter(x => x.status === "rejected").length, 1);
+  assert.equal(db.rows.size, 1);
+  assert.equal(db.rows.get(first.connectionId).status, "active");
 });
