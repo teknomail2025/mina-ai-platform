@@ -49,7 +49,7 @@ The module validates all configured scopes against a per-provider allowlist and 
 - Facebook currently publishes Page text posts or one allowlisted public JPEG.
 - Reddit currently publishes self-posts only; the subreddit name is validated, but subreddit-specific rules/flair and live posting permissions still require staging validation.
 - Instagram remains on its separate Instagram Login implementation. Its Reels route is fail-closed until actual video-frame/audio review is implemented.
-- Account disconnect/provider-side token revocation, automated token refresh for X/Facebook/Reddit, scheduled publication queue, cross-platform campaign orchestration, engagement ingestion and real-account staging tests are not complete.
+- Facebook Page token renewal and provider-side revocation verification, campaign scheduling UI/cancellation, engagement ingestion and real-account staging tests are not complete.
 - Provider apps, redirect URIs, permissions and accounts must be created by the owner. Until then, fixture-based tests are used; no credentials are requested or fabricated.
 
 ## Secret and variable checklist
@@ -68,6 +68,8 @@ Configure only after the corresponding developer apps and social accounts exist:
 | `SOCIAL_REDDIT_CLIENT_SECRET` | Secret | Reddit application secret. |
 | `SOCIAL_REDDIT_USER_AGENT` | Variable | Descriptive Reddit API User-Agent. |
 | `SOCIAL_PUBLISHING_ENABLED` | Variable | Global publishing kill switch; defaults off. |
+| `SOCIAL_AUTO_PUBLISH_ENABLED` | Variable | Queues approved platform-native campaign drafts automatically; defaults off. |
+| `SOCIAL_AUTO_PUBLISH_DELAY_MS` | Variable | Delay before scheduled publishing; defaults to 900000 ms (15 minutes). |
 
 Keep all secrets in Cloudflare Worker Secrets, never in D1 plaintext columns, browser storage, source control, chat, or logs. Do not enable publishing until a real staging post and revoke/reconnect tests pass.
 
