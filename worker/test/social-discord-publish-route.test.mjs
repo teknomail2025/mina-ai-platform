@@ -4,7 +4,7 @@ import { handleDiscordPublishRequest } from "../src/social-discord-publish-route
 import { hashSocialProviderContent } from "../src/social-provider-content-hash.mjs";
 
 const channelId = "12345678901234567";
-const reviewId = "22345678901234567";
+const reviewId = "223e4567-e89b-42d3-a456-426614174001";
 const ownerId = "mina-admin";
 const post = { platform: "discord", text: "Mina AI duyurusu", media: [] };
 function setup(hash, overrides = {}) {
