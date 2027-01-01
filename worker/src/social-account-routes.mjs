@@ -1,7 +1,10 @@
 import {
   listSocialAccounts,
-  setSocialAccountEnabled
+  setSocialAccountEnabled,
+  disconnectSocialAccount,
+  clearDisconnectedSocialTokenLink
 } from "./social-account-store.mjs";
+import { revokeSocialTokenConnection } from "./social-token-vault.mjs";
 
 function response(status, body) {
   return { status, body, headers: { "Cache-Control": "no-store" } };
@@ -36,6 +39,27 @@ export async function handleSocialAccountRequest({
   }
 
   const match = url.pathname.match(/^\/api\/social\/accounts\/([0-9a-f-]{36})$/i);
+  if (match && request.method === "DELETE") {
+    try {
+      const disconnected = await disconnectSocialAccount({
+        db: env.MINA_DB, ownerId, accountId: match[1]
+      });
+      if (!disconnected.disconnected) return response(404, { error: "social_account_not_connected" });
+      if (disconnected.tokenConnectionId) {
+        // A false return is idempotent: the token may already have been revoked.
+        await revokeSocialTokenConnection({
+          db: env.MINA_DB, connectionId: disconnected.tokenConnectionId, ownerId
+        });
+        await clearDisconnectedSocialTokenLink({
+          db: env.MINA_DB, ownerId, accountId: match[1],
+          tokenConnectionId: disconnected.tokenConnectionId
+        });
+      }
+      return response(200, { disconnected: true, accountId: match[1] });
+    } catch {
+      return response(503, { disconnected: true, error: "social_account_token_revocation_pending" });
+    }
+  }
   if (!match || request.method !== "PATCH") return null;
   if (typeof readJsonLimited !== "function") {
     return response(503, { error: "social_account_update_unavailable" });
