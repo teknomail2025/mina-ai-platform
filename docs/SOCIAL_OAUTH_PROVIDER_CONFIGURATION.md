@@ -31,13 +31,45 @@ The module validates all configured scopes against a per-provider allowlist and 
 - Facebook Login uses the versioned Meta dialog endpoint. The Graph API version defaults to `v27.0`; `META_GRAPH_API_VERSION` may override it only with a strict `vN.N` value.
 - Reddit uses `https://www.reddit.com/api/v1/authorize` and requests `duration=permanent` for refresh-token eligibility.
 
-## Not implemented by this module
+## Implemented server-side flows
 
-- Instagram now has an authenticated connect route and a public callback route. The callback validates signed session-bound state and consumes the one-time transaction before exchanging the code.
-- Instagram authorization-code exchange and encrypted token-vault persistence are wired server-side. Other providers still use only the shared URL builder and security primitives.
-- No account disconnect/provider-side revocation or live publishing adapter is wired yet.
+- Authenticated connect endpoints: `POST /api/social/oauth/x/connect`, `/facebook/connect`, `/reddit/connect`.
+- Public callbacks: `GET /api/social/oauth/x/callback`, `/facebook/callback`, `/reddit/callback`.
+- All three use a short-lived D1 transaction, signed session-bound state, one-time callback consumption, PKCE S256, active-admin-session checks and server-side token exchange.
+- X stores the connected user identity and encrypted access/refresh tokens.
+- Facebook exchanges the user token for a long-lived token, verifies the granted Page permissions, then stores each manageable Page's access token in a separate encrypted vault connection. Each Page starts disabled.
+- Reddit stores the authenticated account identity and encrypted access/refresh tokens. Its API User-Agent must be configured.
+- Token material is encrypted with the dedicated `SOCIAL_TOKEN_VAULT_KEY`; OAuth transaction material uses the separate `SOCIAL_OAUTH_ENCRYPTION_KEY`. Neither secret may be reused as `SESSION_SECRET`.
+- Reconnecting the same provider account reuses its existing vault row only for the same owner, with an optimistic version check. A different owner cannot reclaim it.
+- Publishing endpoints for X, Facebook and Reddit require an exact approved-content hash, an enabled owner-scoped account, an idempotency claim and the global `SOCIAL_PUBLISHING_ENABLED=true` switch.
 
-Do not mark a provider connected until all of those server-side steps are complete and tested. The separate OAuth transaction storage in PR #285 provides encrypted, one-time PKCE transaction persistence, but does not by itself complete provider authorization.
+## Remaining provider limits
+
+- X currently publishes text-only posts through the v2 Posts endpoint.
+- Facebook currently publishes Page text posts or one allowlisted public JPEG.
+- Reddit currently publishes self-posts only; the subreddit name is validated, but subreddit-specific rules/flair and live posting permissions still require staging validation.
+- Instagram remains on its separate Instagram Login implementation. Its Reels route is fail-closed until actual video-frame/audio review is implemented.
+- Account disconnect/provider-side token revocation, automated token refresh for X/Facebook/Reddit, scheduled publication queue, cross-platform campaign orchestration, engagement ingestion and real-account staging tests are not complete.
+- Provider apps, redirect URIs, permissions and accounts must be created by the owner. Until then, fixture-based tests are used; no credentials are requested or fabricated.
+
+## Secret and variable checklist
+
+Configure only after the corresponding developer apps and social accounts exist:
+
+| Name | Type | Purpose |
+| --- | --- | --- |
+| `SOCIAL_OAUTH_ENCRYPTION_KEY` | Secret | Encrypts one-time OAuth/PKCE transaction payloads. |
+| `SOCIAL_TOKEN_VAULT_KEY` | Secret | Encrypts provider access and refresh tokens. |
+| `SOCIAL_X_CLIENT_ID` | Variable | X OAuth application ID. |
+| `SOCIAL_X_CLIENT_SECRET` | Secret | X confidential-client secret (omit only for a public client). |
+| `SOCIAL_FACEBOOK_CLIENT_ID` | Variable | Meta application ID. |
+| `SOCIAL_FACEBOOK_CLIENT_SECRET` | Secret | Meta application secret. |
+| `SOCIAL_REDDIT_CLIENT_ID` | Variable | Reddit application ID. |
+| `SOCIAL_REDDIT_CLIENT_SECRET` | Secret | Reddit application secret. |
+| `SOCIAL_REDDIT_USER_AGENT` | Variable | Descriptive Reddit API User-Agent. |
+| `SOCIAL_PUBLISHING_ENABLED` | Variable | Global publishing kill switch; defaults off. |
+
+Keep all secrets in Cloudflare Worker Secrets, never in D1 plaintext columns, browser storage, source control, chat, or logs. Do not enable publishing until a real staging post and revoke/reconnect tests pass.
 
 ## References
 
