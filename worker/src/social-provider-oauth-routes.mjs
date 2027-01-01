@@ -42,7 +42,7 @@ function basicAuth(id, secret) {
   return "Basic " + btoa(id + ":" + secret);
 }
 async function providerFetch(fetchImpl, url, init) {
-  const response = await fetchImpl(url, { redirect: "error", ...init });
+  const response = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(20000), ...init });
   const payload = await readJson(response);
   if (!response?.ok || !payload) throw new Error("social_provider_exchange_failed");
   return payload;
