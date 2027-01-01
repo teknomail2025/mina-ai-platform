@@ -8,6 +8,7 @@ import { handleInstagramPublishRequest } from "./social-instagram-publish-route.
 import { handleSocialProviderPublishRequest } from "./social-provider-publish-route.mjs";
 import { handleSocialProviderDraftRequest } from "./social-provider-draft-route.mjs";
 import { handleDiscordInteractionRequest } from "./discord-interactions.mjs";
+import { handleDiscordPublishRequest } from "./social-discord-publish-route.mjs";
 import { handleInstagramDraftRequest } from "./social-instagram-draft-route.mjs";
 import { handlePublicSocialMediaRequest, handleSocialMediaUploadRequest, cleanupExpiredSocialMediaAssets } from "./social-media-assets.mjs";
 import { handlePublicSocialVideoRequest, handleSocialVideoUploadRequest, cleanupExpiredSocialVideoAssets } from "./social-video-assets.mjs";
@@ -759,6 +760,13 @@ export default {
   if(socialAccountResponse) return json(
     socialAccountResponse.body, socialAccountResponse.status,
     {...cors,...socialAccountResponse.headers}
+  );
+  const discordPublishResponse = await handleDiscordPublishRequest({
+    request, url, env, ownerId: String(env.ADMIN_USERNAME || ""), readJsonLimited
+  });
+  if(discordPublishResponse) return json(
+    discordPublishResponse.body, discordPublishResponse.status,
+    {...cors,...discordPublishResponse.headers}
   );
   const socialProviderPublishResponse = await handleSocialProviderPublishRequest({
     request, url, env, ownerId: String(env.ADMIN_USERNAME || ""), readJsonLimited
