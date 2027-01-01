@@ -15,6 +15,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { handleDiscordInteractionRequest } from "./discord-interactions.mjs";', 'const handleDiscordInteractionRequest = async () => null;')
   .replace('import { handleDiscordPublishRequest } from "./social-discord-publish-route.mjs";', 'const handleDiscordPublishRequest = async () => null;')
   .replace('import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.mjs";', 'const refreshDueInstagramTokenConnections = async () => ({ skipped: true });')
+  .replace('import { refreshDueSocialProviderTokenConnections } from "./social-provider-token-maintenance.mjs";', 'const refreshDueSocialProviderTokenConnections = async () => ({ skipped: true });')
   .replace('import { handleSocialAccountRequest } from "./social-account-routes.mjs";', 'const handleSocialAccountRequest = async () => null;')
   .replace('import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";', 'const handleInstagramPublishRequest = async () => null;')
   .replace('import { handleInstagramDraftRequest } from "./social-instagram-draft-route.mjs";', 'const handleInstagramDraftRequest = async () => null;')
