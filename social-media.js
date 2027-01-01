@@ -16,6 +16,7 @@
   const connectButton = $("socialMediaConnect");
   const refreshAccountsButton = $("socialMediaRefreshAccounts");
   const accountsPanel = $("socialMediaAccounts");
+  const queuePanel = $("socialMediaQueue");
   const status = $("socialMediaStatus");
   const draft = $("socialMediaDraft");
   if (!dialog || !form) return;
@@ -26,6 +27,7 @@
     status.textContent = "";
     brief.focus();
     loadAccounts();
+    loadQueue();
   }
   function closeDialog() {
     dialog.hidden = true;
@@ -162,6 +164,48 @@
     }
   }
 
+  async function loadQueue() {
+    if (!queuePanel || window.MINA_AUTHENTICATED !== true) return;
+    queuePanel.textContent = "Yayın kuyruğu yükleniyor…";
+    try {
+      const response = await fetch(API_BASE + "/api/social/publish-queue?limit=30", { method: "GET" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(data.jobs)) throw new Error(data.error || "Yayın kuyruğu yüklenemedi.");
+      queuePanel.replaceChildren();
+      if (!data.jobs.length) {
+        queuePanel.textContent = "Planlanmış yayın yok.";
+        return;
+      }
+      for (const job of data.jobs) {
+        const item = document.createElement("div");
+        item.className = "social-media-queue-item";
+        const label = document.createElement("span");
+        label.textContent = job.platform.toUpperCase() + " · " + job.status + " · " + new Date(job.scheduledAt).toLocaleString("tr-TR");
+        item.append(label);
+        if (job.status === "queued") {
+          const cancel = document.createElement("button");
+          cancel.type = "button";
+          cancel.textContent = "İptal et";
+          cancel.addEventListener("click", async () => {
+            cancel.disabled = true;
+            try {
+              const result = await fetch(API_BASE + "/api/social/publish-queue/" + encodeURIComponent(job.id), { method: "DELETE" });
+              if (!result.ok) throw new Error("Yayın görevi iptal edilemedi.");
+              await loadQueue();
+            } catch (error) {
+              status.textContent = error?.message || "Yayın görevi iptal edilemedi.";
+              cancel.disabled = false;
+            }
+          });
+          item.append(cancel);
+        }
+        queuePanel.append(item);
+      }
+    } catch (error) {
+      queuePanel.textContent = error?.message || "Yayın kuyruğu yüklenemedi.";
+    }
+  }
+
   connectButton?.addEventListener("click", async () => {
     if (window.MINA_AUTHENTICATED !== true) {
       status.textContent = "Önce yönetici oturumu açmalısın.";
@@ -286,6 +330,7 @@
           status.textContent = result.partialFailure
             ? "Kampanya kısmen hazırlandı; bazı platformlar için inceleme veya bağlantı gerekiyor."
             : "Platforma özel kampanya içerikleri hazırlandı.";
+          loadQueue();
           return;
         }
         if (!response.ok || !["draft", "scheduled"].includes(result.status)) throw new Error(result.error || "Sosyal medya taslağı oluşturulamadı.");
@@ -308,6 +353,7 @@
         status.textContent = result.status === "scheduled"
           ? "İçerik güvenlik incelemesini geçti ve planlandı. Yayın zamanı geldiğinde Mina gönderecek."
           : "Taslak hazırlandı. Bağlı platform hesabına henüz gönderilmedi.";
+        if (result.status === "scheduled") loadQueue();
       } catch (error) {
         status.textContent = error?.message || "İşlem başarısız oldu.";
       } finally {
