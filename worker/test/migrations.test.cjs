@@ -74,6 +74,7 @@ test("WhatsApp and Telegram messaging migration enforces provider-scoped dedupli
   assert.match(messagingMigration, /lease_until INTEGER NOT NULL/);
   assert.match(messagingMigration, /CREATE TABLE IF NOT EXISTS mina_messaging_rate_limits/);
   assert.match(messagingMigration, /PRIMARY KEY \(provider, sender_id, window_start\)/);
-  assert.ok(worker.includes("mina_messaging_inbound_events"));
-  assert.ok(worker.includes("mina_messaging_rate_limits"));
+  const messagingModule = fs.readFileSync(path.join(__dirname, "../src/messaging-webhooks.mjs"), "utf8");
+  assert.ok(messagingModule.includes("mina_messaging_inbound_events"));
+  assert.ok(messagingModule.includes("mina_messaging_rate_limits"));
 });
