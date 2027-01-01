@@ -4,6 +4,10 @@
   const $ = id => document.getElementById(id);
   const dialog = $("socialMediaDialog");
   const form = $("socialMediaForm");
+  const platformInput = $("socialMediaPlatform");
+  const instagramFields = $("socialMediaInstagramFields");
+  const redditFields = $("socialMediaRedditFields");
+  const subredditInput = $("socialMediaSubreddit");
   const brief = $("socialMediaBrief");
   const filesInput = $("socialMediaFiles");
   const mediaTypeInput = $("socialMediaType");
@@ -41,7 +45,23 @@
     filesInput.value = "";
   }
   mediaTypeInput?.addEventListener("change", updateMediaInput);
-  updateMediaInput();
+  function updatePlatformUI() {
+    const platform = platformInput?.value || "instagram";
+    const isInstagram = platform === "instagram";
+    const isReddit = platform === "reddit";
+    if (instagramFields) instagramFields.hidden = !isInstagram;
+    if (redditFields) redditFields.hidden = !isReddit;
+    if (filesInput) filesInput.required = isInstagram;
+    if (subredditInput) subredditInput.required = isReddit;
+    const heading = $("socialMediaTitle");
+    if (heading) heading.textContent = platform === "instagram" ? "Instagram içerik taslağı"
+      : platform === "x" ? "X içerik taslağı"
+      : platform === "facebook" ? "Facebook içerik taslağı" : "Reddit içerik taslağı";
+    if (isInstagram) updateMediaInput();
+    else if (fileHint) fileHint.textContent = "";
+  }
+  platformInput?.addEventListener("change", updatePlatformUI);
+  updatePlatformUI();
 
   async function uploadVideo(file) {
     if (file.type !== "video/mp4" || file.size < 12 || file.size > 50 * 1024 * 1024) {
@@ -107,6 +127,52 @@
     event.preventDefault();
     if (window.MINA_AUTHENTICATED !== true) {
       status.textContent = "Önce yönetici oturumu açmalısın.";
+      return;
+    }
+    const platform = platformInput?.value || "instagram";
+    if (platform !== "instagram") {
+      if (!brief.value.trim()) {
+        status.textContent = "İçerik özeti gerekli.";
+        return;
+      }
+      const subreddit = subredditInput?.value.trim() || "";
+      if (platform === "reddit" && !/^[A-Za-z0-9_]{2,21}$/.test(subreddit)) {
+        status.textContent = "Geçerli bir Reddit topluluğu adı gir.";
+        return;
+      }
+      submit.disabled = true;
+      draft.hidden = true;
+      draft.replaceChildren();
+      try {
+        status.textContent = "Mina içeriği hazırlıyor ve güvenlik incelemesinden geçiriyor…";
+        const payload = { brief: brief.value.trim(), ...(platform === "reddit" ? { subreddit } : {}) };
+        const response = await fetch(API_BASE + "/api/social/content/" + platform + "/draft", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.status !== "draft") throw new Error(result.error || "Sosyal medya taslağı oluşturulamadı.");
+        if (result.title) {
+          const title = document.createElement("strong");
+          title.className = "social-media-caption";
+          title.textContent = result.title;
+          draft.append(title);
+        }
+        const caption = document.createElement("p");
+        caption.className = "social-media-caption";
+        caption.textContent = result.text || "İçerik oluşturulamadı.";
+        const details = document.createElement("p");
+        details.className = "social-media-hint";
+        details.textContent = "Güvenlik incelemesi tamamlandı. İnceleme kimliği: " + result.reviewId + ". Henüz paylaşılmadı.";
+        draft.append(caption, details);
+        draft.hidden = false;
+        status.textContent = "Taslak hazırlandı. Bağlı platform hesabına henüz gönderilmedi.";
+      } catch (error) {
+        status.textContent = error?.message || "İşlem başarısız oldu.";
+      } finally {
+        submit.disabled = false;
+      }
       return;
     }
     const selected = Array.from(filesInput.files || []);
