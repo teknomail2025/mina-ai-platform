@@ -1,6 +1,8 @@
 import { validateSocialPost } from "./social-publishing.mjs";
 import { validateSocialContentReview } from "./social-content-pipeline.mjs";
 import { createSocialProviderContentReviewStore } from "./social-provider-review-store.mjs";
+import { listSocialAccounts } from "./social-account-store.mjs";
+import { enqueueSocialPublishJob } from "./social-publish-queue.mjs";
 
 const PLATFORMS = new Set(["x", "facebook", "reddit", "discord"]);
 function response(status, body) {
@@ -71,9 +73,43 @@ export async function handleSocialProviderDraftRequest({
   if (!gate.ok || saved?.status !== "approved") {
     return response(422, { status: "rejected", error: gate.reason || "review_rejected" });
   }
+
+  let scheduledJobs = 0;
+  let scheduleFailed = false;
+  if (env.SOCIAL_AUTO_PUBLISH_ENABLED === "true" && env.SOCIAL_PUBLISHING_ENABLED === "true") {
+    const configuredDelay = Number(env.SOCIAL_AUTO_PUBLISH_DELAY_MS || 900000);
+    const delay = Number.isSafeInteger(configuredDelay) && configuredDelay >= 300000 && configuredDelay <= 86400000
+      ? configuredDelay : 900000;
+    const scheduledAt = Date.now() + delay;
+    let targets = [];
+    try {
+      if (platform === "discord") {
+        if (env.SOCIAL_DISCORD_PUBLISHING_ENABLED === "true") {
+          targets = String(env.SOCIAL_DISCORD_ALLOWED_CHANNEL_IDS || "").split(",")
+            .map(value => value.trim()).filter(value => /^[0-9]{17,20}$/.test(value))
+            .map(accountId => ({ accountId }));
+        }
+      } else {
+        const accounts = await listSocialAccounts({ db: env.MINA_DB, ownerId });
+        targets = accounts.filter(account => account.platform === platform
+          && account.connected && account.enabled).map(account => ({ accountId: account.id }));
+      }
+    } catch { scheduleFailed = true; }
+    for (const target of targets) {
+      try {
+        await enqueueSocialPublishJob({
+          db: env.MINA_DB, ownerId, platform, accountId: target.accountId,
+          reviewId: saved.reviewId, idempotencyKey: "social-" + cryptoApi.randomUUID(),
+          content: candidate, scheduledAt, now: Date.now(), cryptoApi
+        });
+        scheduledJobs += 1;
+      } catch { scheduleFailed = true; }
+    }
+  }
   return response(201, {
-    status: "draft", platform, reviewId: saved.reviewId,
+    status: scheduledJobs > 0 ? "scheduled" : "draft", platform, reviewId: saved.reviewId,
     title: candidate.title || null, text: candidate.text,
-    subreddit: candidate.subreddit || null, policyVersion: gate.policyVersion
+    subreddit: candidate.subreddit || null, policyVersion: gate.policyVersion,
+    scheduledJobs, scheduleFailed
   });
 }
