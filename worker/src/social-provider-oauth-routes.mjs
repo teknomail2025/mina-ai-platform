@@ -1,3 +1,9 @@
+function validGraphVersion(value) {
+  if (typeof value !== "string" || !value.startsWith("v")) return false;
+  const parts = value.slice(1).split(".");
+  return parts.length === 2 && parts.every(part => part.length > 0
+    && [...part].every(character => character >= "0" && character <= "9"));
+}
 import { createSocialOAuthTransaction, verifySocialOAuthCallback } from "./social-oauth-security.mjs";
 import { createSessionBoundSocialOAuthState, verifySessionBoundSocialOAuthState } from "./social-oauth-session-state.mjs";
 import { persistSocialOAuthTransaction, consumeSocialOAuthTransaction } from "./social-oauth-store.mjs";
