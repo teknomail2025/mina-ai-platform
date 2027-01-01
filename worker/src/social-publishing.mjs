@@ -1,5 +1,5 @@
-const PLATFORMS = new Set(["x", "instagram", "facebook", "reddit"]);
-const LIMITS = Object.freeze({ x: 280, instagram: 2200, facebook: 63206, reddit: 40000 });
+const PLATFORMS = new Set(["x", "instagram", "facebook", "reddit", "discord"]);
+const LIMITS = Object.freeze({ x: 280, instagram: 2200, facebook: 63206, reddit: 40000, discord: 2000 });
 const REDDIT_TITLE_LIMIT = 300;
 
 export function validateSocialPost(input) {
