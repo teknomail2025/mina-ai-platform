@@ -31,7 +31,7 @@ function allowedImageUrl(value, env) {
 }
 async function postForm(fetchImpl, url, token, values, headers = {}) {
   const response = await fetchImpl(url, {
-    method: "POST", redirect: "error",
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(30000),
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded", ...headers },
     body: new URLSearchParams(Object.entries(values).map(([key, value]) => [key, String(value)]))
   });
