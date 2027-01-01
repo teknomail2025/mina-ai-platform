@@ -10,7 +10,7 @@ const env = { SOCIAL_X_CLIENT_ID: "x-client", SOCIAL_X_CLIENT_SECRET: "x-secret"
   SOCIAL_REDDIT_CLIENT_ID: "reddit-client", SOCIAL_REDDIT_CLIENT_SECRET: "reddit-secret",
   SOCIAL_REDDIT_USER_AGENT: "web:minaaiplatform:v1.0 (by u/mina-admin)" };
 function connection(provider) {
-  return { provider, connectionId, accessExpiresAt: now + 60_000,
+  return { provider, connectionId, status: "active", accessExpiresAt: now + 60_000,
     tokenSet: { providerAccountId: provider === "x" ? "x-user" : "reddit-user",
       accessToken: "old-access-token", refreshToken: "old-refresh-token",
       tokenType: "Bearer", grantedScopes: provider === "x"
