@@ -55,11 +55,10 @@ export async function handleDiscordInteractionRequest({
   now = Date.now(), cryptoApi = globalThis.crypto, fetchImpl = globalThis.fetch
 } = {}) {
   if (url?.pathname !== "/api/social/discord/interactions" || request?.method !== "POST") return null;
-  if (!env?.MINA_DB || typeof env.SOCIAL_DISCORD_PUBLIC_KEY !== "string"
-    || typeof env.SOCIAL_DISCORD_APPLICATION_ID !== "string"
-    || typeof env.SOCIAL_DISCORD_GUILD_ID !== "string"
-    || typeof env.SOCIAL_DISCORD_BOT_TOKEN !== "string"
-    || typeof answer !== "function") return response(503, { error: "discord_interactions_not_configured" });
+  if (typeof env?.SOCIAL_DISCORD_PUBLIC_KEY !== "string"
+    || typeof env.SOCIAL_DISCORD_APPLICATION_ID !== "string") {
+    return response(503, { error: "discord_interactions_not_configured" });
+  }
 
   const signature = await verifySignature({ request, publicKeyHex: env.SOCIAL_DISCORD_PUBLIC_KEY, now, cryptoApi });
   if (!signature.valid) return response(signature.tooLarge ? 413 : 401, { error: "discord_signature_invalid" });
@@ -70,6 +69,7 @@ export async function handleDiscordInteractionRequest({
     return response(401, { error: "discord_application_invalid" });
   }
   if (interaction.type === 1) return response(200, { type: 1 });
+  if (!env?.MINA_DB || typeof env.SOCIAL_DISCORD_GUILD_ID !== "string" || typeof answer !== "function") return response(503, { error: "discord_interactions_not_configured" });
   if (interaction.type !== 2 || interaction.data?.name !== "mina") {
     return safeReply("Bu komut Mina tarafından desteklenmiyor.");
   }
@@ -125,12 +125,13 @@ export async function handleDiscordInteractionRequest({
       if (typeof generated === "string" && generated.trim()) content = generated.trim().slice(0, 1900);
     } catch { /* Keep the safe fallback. */ }
     try {
-      await fetchImpl("https://discord.com/api/v10/webhooks/" + encodeURIComponent(env.SOCIAL_DISCORD_APPLICATION_ID)
+      const edited = await fetchImpl("https://discord.com/api/v10/webhooks/" + encodeURIComponent(env.SOCIAL_DISCORD_APPLICATION_ID)
         + "/" + encodeURIComponent(interaction.token) + "/messages/@original", {
         method: "PATCH", redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content, allowed_mentions: { parse: [] } })
       });
+      if (!edited?.ok) throw new Error("discord_interaction_followup_failed");
       await env.MINA_DB.prepare(
         "UPDATE mina_discord_interactions SET status = 'completed', updated_at = ? WHERE interaction_id = ? AND status = 'deferred'"
       ).bind(Date.now(), interaction.id).run();
