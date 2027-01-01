@@ -104,11 +104,19 @@
         return;
       }
       for (const account of data.accounts) {
-        const label = document.createElement("label");
+        const label = document.createElement("div");
         label.className = "social-media-account";
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
-        checkbox.checked = account.enabled === true;
+        checkbox.checked = account.connected === true && account.enabled === true;
+        checkbox.disabled = account.connected !== true;
+        const name = document.createElement("span");
+        name.textContent = (account.platform || "Sosyal") + " · " + (account.displayName || account.providerAccountId || "Hesap");
+        checkbox.setAttribute("aria-label", name.textContent + " yayın izni");
+        const state = document.createElement("small");
+        state.textContent = account.connected
+          ? (account.enabled ? "Yayına izin verildi" : "Bağlı, yayın kapalı")
+          : (account.revocationPending ? "Bağlantı kesildi; token iptali bekliyor" : "Bağlantı kesildi");
         checkbox.addEventListener("change", async () => {
           checkbox.disabled = true;
           try {
@@ -118,6 +126,7 @@
               body: JSON.stringify({ enabled: checkbox.checked })
             });
             if (!update.ok) throw new Error("Hesap ayarı kaydedilemedi.");
+            state.textContent = checkbox.checked ? "Yayına izin verildi" : "Bağlı, yayın kapalı";
           } catch (error) {
             checkbox.checked = !checkbox.checked;
             status.textContent = error?.message || "Hesap ayarı kaydedilemedi.";
@@ -125,11 +134,27 @@
             checkbox.disabled = false;
           }
         });
-        const name = document.createElement("span");
-        name.textContent = (account.platform || "Sosyal") + " · " + (account.displayName || account.providerAccountId || "Hesap");
-        const state = document.createElement("small");
-        state.textContent = account.enabled ? "Yayına izin verildi" : "Yayın kapalı";
         label.append(checkbox, name, state);
+        if (account.connected || account.revocationPending) {
+          const disconnect = document.createElement("button");
+          disconnect.type = "button";
+          disconnect.textContent = account.revocationPending ? "Token iptalini tekrar dene" : "Bağlantıyı kes";
+          disconnect.addEventListener("click", async () => {
+            if (!account.revocationPending && !window.confirm("Bu sosyal medya hesabının bağlantısı kesilsin ve token iptal edilsin mi?")) return;
+            disconnect.disabled = true;
+            try {
+              const result = await fetch(API_BASE + "/api/social/accounts/" + encodeURIComponent(account.id), { method: "DELETE" });
+              const payload = await result.json().catch(() => ({}));
+              if (!result.ok) throw new Error(payload.error || "Hesap bağlantısı kesilemedi.");
+              status.textContent = "Hesap bağlantısı kesildi.";
+              await loadAccounts();
+            } catch (error) {
+              status.textContent = error?.message || "Hesap bağlantısı kesilemedi.";
+              disconnect.disabled = false;
+            }
+          });
+          label.append(disconnect);
+        }
         accountsPanel.append(label);
       }
     } catch (error) {
