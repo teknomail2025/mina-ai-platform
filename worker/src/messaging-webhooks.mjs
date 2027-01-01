@@ -22,7 +22,7 @@ function safeText(value, max) {
   if (typeof value !== "string") return "";
   return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, max);
 }
-async function verifyWhatsAppSignature(rawBody, signatureHeader, appSecret, cryptoApi = globalThis.crypto) {
+export async function verifyWhatsAppSignature(rawBody, signatureHeader, appSecret, cryptoApi = globalThis.crypto) {
   if (typeof rawBody !== "string" || typeof signatureHeader !== "string" || !/^sha256=[a-f0-9]{64}$/i.test(signatureHeader)
     || typeof appSecret !== "string" || appSecret.length < 16 || !cryptoApi?.subtle) return false;
   try {
