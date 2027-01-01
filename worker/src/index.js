@@ -3,6 +3,7 @@ import { handleSelfHealingRequest, recordSelfHealingIncident } from "./self-heal
 import { startInstagramOAuth, handleInstagramOAuthCallback } from "./social-instagram-oauth-routes.mjs";
 import { startSocialProviderOAuth, handleSocialProviderOAuthCallback } from "./social-provider-oauth-routes.mjs";
 import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.mjs";
+import { refreshDueSocialProviderTokenConnections } from "./social-provider-token-maintenance.mjs";
 import { handleSocialAccountRequest } from "./social-account-routes.mjs";
 import { handleInstagramPublishRequest } from "./social-instagram-publish-route.mjs";
 import { handleSocialProviderPublishRequest } from "./social-provider-publish-route.mjs";
@@ -653,7 +654,8 @@ export default {
      ["expired tasks",()=>cleanupExpiredTasks(env.MINA_DB)],
      ["stale task leases",()=>cleanupStaleTaskLeases(env.MINA_DB)],
      ["background task execution",()=>runOneBackgroundTask(env)],
-     ...(env.SOCIAL_TOKEN_VAULT_KEY && env.ADMIN_USERNAME ? [["Instagram token refresh",()=>refreshDueInstagramTokenConnections({db:env.MINA_DB,ownerId:String(env.ADMIN_USERNAME),vaultKey:env.SOCIAL_TOKEN_VAULT_KEY,now:Date.now()})]] : [])
+     ...(env.SOCIAL_TOKEN_VAULT_KEY && env.ADMIN_USERNAME ? [["Instagram token refresh",()=>refreshDueInstagramTokenConnections({db:env.MINA_DB,ownerId:String(env.ADMIN_USERNAME),vaultKey:env.SOCIAL_TOKEN_VAULT_KEY,now:Date.now()})]] : []),
+     ...(env.SOCIAL_TOKEN_VAULT_KEY && env.ADMIN_USERNAME ? [["X and Reddit token refresh",()=>refreshDueSocialProviderTokenConnections({db:env.MINA_DB,ownerId:String(env.ADMIN_USERNAME),vaultKey:env.SOCIAL_TOKEN_VAULT_KEY,env,now:Date.now()})]] : [])
    ];
    const failures=[];
    for(const [name,run] of maintenanceJobs){
