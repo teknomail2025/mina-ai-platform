@@ -13,7 +13,7 @@ import { handleSocialProviderPublishRequest } from "./social-provider-publish-ro
 import { handleSocialProviderDraftRequest } from "./social-provider-draft-route.mjs";
 import { handleSocialCampaignDraftRequest } from "./social-campaign-draft-route.mjs";
 import { handleDiscordInteractionRequest } from "./discord-interactions.mjs";
-import { handleMessagingWebhookRequest } from "./messaging-webhooks.mjs";
+import { handleMessagingWebhookRequest, cleanupMessagingWebhookState } from "./messaging-webhooks.mjs";
 import { handleDiscordPublishRequest } from "./social-discord-publish-route.mjs";
 import { handleInstagramDraftRequest } from "./social-instagram-draft-route.mjs";
 import { handlePublicSocialMediaRequest, handleSocialMediaUploadRequest, cleanupExpiredSocialMediaAssets } from "./social-media-assets.mjs";
@@ -683,6 +683,7 @@ export default {
    const maintenanceJobs=[
      ["expired stored files",()=>cleanupExpiredStoredFiles(env.MINA_FILES,Date.now(),encodeURIComponent(String(env.ADMIN_USERNAME||"admin"))+"/")],
      ["expired social media assets",()=>cleanupExpiredSocialMediaAssets({db:env.MINA_DB,bucket:env.MINA_FILES})],
+     ["messaging webhook retention",()=>cleanupMessagingWebhookState(env.MINA_DB)],
      ["expired social video assets",()=>cleanupExpiredSocialVideoAssets({db:env.MINA_DB,bucket:env.MINA_FILES})],
      ["expired admin security records",()=>cleanupExpiredAdminSecurityRecords(env.MINA_DB)],
      ["expired daily usage",()=>cleanupExpiredDailyUsage(env.MINA_DB)],
