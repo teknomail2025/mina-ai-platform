@@ -272,7 +272,7 @@
             const heading = document.createElement("strong");
             heading.textContent = item.platform.toUpperCase() + " · " + (item.status === "scheduled" ? "Planlandı" : item.status === "draft" ? "Taslak hazır" : "İnceleme gerekli");
             const caption = document.createElement("p");
-            caption.textContent = [item.title, item.text].filter(Boolean).join("\\n");
+            caption.textContent = [item.title, item.text].filter(Boolean).join(" — ");
             card.append(heading, caption);
             draft.append(card);
           }
