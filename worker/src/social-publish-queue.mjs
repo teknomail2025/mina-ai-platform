@@ -122,3 +122,29 @@ export async function processDueSocialPublishJobs({
   }
   return summary;
 }
+
+export async function listSocialPublishJobs({ db, ownerId, limit = 50 } = {}) {
+  if (!db?.prepare || !validText(ownerId) || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error("social_publish_queue_unavailable");
+  }
+  const result = await db.prepare(
+    "SELECT id, platform, account_id, review_id, scheduled_at, status, attempts, provider_post_id, error_code, created_at, updated_at FROM mina_social_publish_queue WHERE owner_id = ? ORDER BY scheduled_at DESC LIMIT ?"
+  ).bind(ownerId, limit).all();
+  return (result?.results || []).map(row => ({
+    id: row.id, platform: row.platform, accountId: row.account_id,
+    reviewId: row.review_id, scheduledAt: Number(row.scheduled_at),
+    status: row.status, attempts: Number(row.attempts),
+    providerPostId: row.provider_post_id || null, errorCode: row.error_code || null,
+    createdAt: Number(row.created_at), updatedAt: Number(row.updated_at)
+  }));
+}
+
+export async function cancelSocialPublishJob({ db, ownerId, jobId, now = Date.now() } = {}) {
+  if (!db?.prepare || !validText(ownerId) || !validText(jobId) || !Number.isSafeInteger(now)) {
+    throw new Error("social_publish_queue_cancel_invalid");
+  }
+  const result = await db.prepare(
+    "UPDATE mina_social_publish_queue SET status = 'cancelled', updated_at = ? WHERE id = ? AND owner_id = ? AND status = 'queued' RETURNING id"
+  ).bind(now, jobId, ownerId).first();
+  return Boolean(result?.id);
+}
