@@ -779,7 +779,10 @@ export default {
   }
   if(url.pathname==="/api/social/oauth/instagram/callback"&&request.method==="GET"){
     const outcome=await handleInstagramOAuthCallback({request,env});
-    return json(outcome.body,outcome.status,{...cors,...outcome.headers});
+    const destination = new URL("/", url.origin);
+    if(outcome.status === 200 && outcome.body?.connected === true) destination.searchParams.set("social_connected", "instagram");
+    else destination.searchParams.set("social_error", "connection_failed");
+    return Response.redirect(destination.toString(), 303);
   }
   const publicSocialMediaResponse = await handlePublicSocialMediaRequest({request,url,env});
   if(publicSocialMediaResponse) return publicSocialMediaResponse;
