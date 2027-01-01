@@ -51,3 +51,45 @@ test("rejects missing Reddit subreddit and never calls generator", async () => {
   assert.equal(result.status, 400);
   assert.equal(generated, false);
 });
+
+test("queues a reviewed X draft only for connected accounts explicitly enabled by the owner", async () => {
+  const rows = [];
+  const db = { prepare(sql) { return { bind(...args) { return {
+    all: async () => ({ results: [
+      { id: "account-enabled-1", platform: "x", provider_account_id: "x-user-1", connected: 1, enabled: 1, owner_id: "mina-admin", token_connection_id: "vault-1", created_at: 1, updated_at: 1 },
+      { id: "account-disabled", platform: "x", provider_account_id: "x-user-2", connected: 1, enabled: 0, owner_id: "mina-admin", token_connection_id: "vault-2", created_at: 1, updated_at: 1 },
+      { id: "account-enabled-2", platform: "x", provider_account_id: "x-user-3", connected: 1, enabled: 1, owner_id: "mina-admin", token_connection_id: "vault-3", created_at: 1, updated_at: 1 }
+    ] }),
+    run: async () => { rows.push(args); return { meta: { changes: 1 } }; }
+  }; } }; } };
+  const result = await handleSocialProviderDraftRequest(request("/api/social/content/x/draft", { brief: "Mina AI tanıtımı" }, {
+    env: { MINA_DB: db, SOCIAL_AUTO_PUBLISH_ENABLED: "true", SOCIAL_PUBLISHING_ENABLED: "true" }
+  }));
+  assert.equal(result.status, 201);
+  assert.equal(result.body.status, "scheduled");
+  assert.equal(result.body.scheduledJobs, 2);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(row => row[3]).sort(), ["account-enabled-1", "account-enabled-2"]);
+});
+
+test("keeps drafts unscheduled when automatic publishing is disabled", async () => {
+  const result = await handleSocialProviderDraftRequest(request("/api/social/content/x/draft", { brief: "Mina AI tanıtımı" }));
+  assert.equal(result.status, 201);
+  assert.equal(result.body.status, "draft");
+  assert.equal(result.body.scheduledJobs, 0);
+});
+
+test("queues Discord drafts only to configured allowlisted channels with the Discord switch enabled", async () => {
+  const rows = [];
+  const db = { prepare() { return { bind(...args) { return {
+    run: async () => { rows.push(args); return { meta: { changes: 1 } }; }
+  }; } }; } };
+  const result = await handleSocialProviderDraftRequest(request("/api/social/content/discord/draft", { brief: "Mina AI duyurusu" }, {
+    env: { MINA_DB: db, SOCIAL_AUTO_PUBLISH_ENABLED: "true", SOCIAL_PUBLISHING_ENABLED: "true",
+      SOCIAL_DISCORD_PUBLISHING_ENABLED: "true", SOCIAL_DISCORD_ALLOWED_CHANNEL_IDS: "12345678901234567,22345678901234567" }
+  }));
+  assert.equal(result.status, 201);
+  assert.equal(result.body.status, "scheduled");
+  assert.equal(result.body.scheduledJobs, 2);
+  assert.equal(rows.length, 2);
+});
