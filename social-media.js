@@ -34,6 +34,18 @@
   }
   $("socialMediaBtn")?.addEventListener("click", openDialog);
   $("socialMediaClose")?.addEventListener("click", closeDialog);
+  const redirectParams = new URLSearchParams(window.location.search);
+  const connectedProvider = redirectParams.get("social_connected");
+  const connectionError = redirectParams.get("social_error");
+  if (connectedProvider || connectionError) {
+    openDialog();
+    status.textContent = connectionError
+      ? "Sosyal medya hesabı bağlanamadı. Ayarları ve sağlayıcı izinlerini kontrol et."
+      : connectedProvider.toUpperCase() + " hesabı güvenli biçimde bağlandı."
+        + (redirectParams.get("social_partial") === "1" ? " Bazı alt hesaplar bağlanamadı; hesap listesini kontrol et." : "");
+    window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
+  }
+
   dialog.addEventListener("click", event => {
     if (event.target === dialog) closeDialog();
   });
