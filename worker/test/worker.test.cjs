@@ -12,6 +12,7 @@ const workerSource = fs.readFileSync(path.join(workerDir, "src/index.js"), "utf8
   .replace('import { startSocialProviderOAuth, handleSocialProviderOAuthCallback } from "./social-provider-oauth-routes.mjs";', 'const startSocialProviderOAuth = async () => ({ status: 501, body: { error: "not_in_cjs_harness" } }); const handleSocialProviderOAuthCallback = startSocialProviderOAuth;')
   .replace('import { handleSocialProviderPublishRequest } from "./social-provider-publish-route.mjs";', 'const handleSocialProviderPublishRequest = async () => null;')
   .replace('import { handleSocialProviderDraftRequest } from "./social-provider-draft-route.mjs";', 'const handleSocialProviderDraftRequest = async () => null;')
+  .replace('import { handleSocialCampaignDraftRequest } from "./social-campaign-draft-route.mjs";', 'const handleSocialCampaignDraftRequest = async () => null;')
   .replace('import { handleDiscordInteractionRequest } from "./discord-interactions.mjs";', 'const handleDiscordInteractionRequest = async () => null;')
   .replace('import { handleDiscordPublishRequest } from "./social-discord-publish-route.mjs";', 'const handleDiscordPublishRequest = async () => null;')
   .replace('import { refreshDueInstagramTokenConnections } from "./social-token-maintenance.mjs";', 'const refreshDueInstagramTokenConnections = async () => ({ skipped: true });')
