@@ -39,7 +39,10 @@ function memoryDb() {
           }
           if (sql.startsWith("UPDATE mina_discord_interactions")) {
             const row = rows.get(args[1]);
-            if (row) { row.status = args[0]; row.updated_at = args[2]; }
+            if (row) {
+              row.status = sql.includes("status = 'completed'") ? "completed" : "failed";
+              row.updated_at = args[0];
+            }
             return { meta: { changes: row ? 1 : 0 } };
           }
           throw new Error("unexpected_sql");
