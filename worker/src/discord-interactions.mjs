@@ -150,9 +150,18 @@ export async function sendDiscordChannelMessage({ env, channelId, content, fetch
     || !/^[0-9]{17,20}$/.test(channelId || "")
     || typeof content !== "string" || !content.trim() || content.length > 2000
     || typeof fetchImpl !== "function") throw new Error("discord_channel_publish_not_allowed");
+  const guildId = env?.SOCIAL_DISCORD_GUILD_ID;
+  if (!/^[0-9]{17,20}$/.test(guildId || "")) throw new Error("discord_guild_not_configured");
+  const headers = { Authorization: "Bot " + env.SOCIAL_DISCORD_BOT_TOKEN };
+  const channelResponse = await fetchImpl("https://discord.com/api/v10/channels/" + encodeURIComponent(channelId), {
+    method: "GET", redirect: "error", headers
+  });
+  let channel = null;
+  try { channel = await channelResponse.json(); } catch {}
+  if (!channelResponse?.ok || channel?.guild_id !== guildId) throw new Error("discord_channel_guild_mismatch");
   const response = await fetchImpl("https://discord.com/api/v10/channels/" + encodeURIComponent(channelId) + "/messages", {
     method: "POST", redirect: "error",
-    headers: { Authorization: "Bot " + env.SOCIAL_DISCORD_BOT_TOKEN, "Content-Type": "application/json" },
+    headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ content: content.trim(), allowed_mentions: { parse: [] } })
   });
   let payload = null;
