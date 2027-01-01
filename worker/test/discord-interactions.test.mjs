@@ -157,9 +157,10 @@ test("blocks duplicate interaction IDs before invoking the AI", async () => {
 test("sends only to explicitly allowlisted Discord channels and suppresses mentions", async () => {
   let sent;
   const result = await sendDiscordChannelMessage({
-    env: { SOCIAL_DISCORD_BOT_TOKEN: "bot-secret", SOCIAL_DISCORD_ALLOWED_CHANNEL_IDS: channelId },
+    env: { SOCIAL_DISCORD_BOT_TOKEN: "bot-secret", SOCIAL_DISCORD_GUILD_ID: guildId, SOCIAL_DISCORD_ALLOWED_CHANNEL_IDS: channelId },
     channelId, content: "Mina AI duyurusu",
     fetchImpl: async (url, init) => {
+      if (init.method === "GET") return new Response(JSON.stringify({ guild_id: guildId }), { status: 200 });
       sent = { url: String(url), init };
       return new Response(JSON.stringify({ id: "72345678901234567" }), { status: 200 });
     }
@@ -168,7 +169,7 @@ test("sends only to explicitly allowlisted Discord channels and suppresses menti
   assert.equal(sent.init.headers.Authorization, "Bot bot-secret");
   assert.deepEqual(JSON.parse(sent.init.body), { content: "Mina AI duyurusu", allowed_mentions: { parse: [] } });
   await assert.rejects(sendDiscordChannelMessage({
-    env: { SOCIAL_DISCORD_BOT_TOKEN: "bot-secret", SOCIAL_DISCORD_ALLOWED_CHANNEL_IDS: "" },
+    env: { SOCIAL_DISCORD_BOT_TOKEN: "bot-secret", SOCIAL_DISCORD_GUILD_ID: guildId, SOCIAL_DISCORD_ALLOWED_CHANNEL_IDS: "" },
     channelId, content: "No"
   }), /discord_channel_publish_not_allowed/);
 });
