@@ -68,6 +68,8 @@ Configure only after the corresponding developer apps and social accounts exist:
 | `SOCIAL_REDDIT_CLIENT_SECRET` | Secret | Reddit application secret. |
 | `SOCIAL_REDDIT_USER_AGENT` | Variable | Descriptive Reddit API User-Agent. |
 | `SOCIAL_PUBLISHING_ENABLED` | Variable | Global publishing kill switch; defaults off. |
+| `SOCIAL_MEDIA_ALLOWED_HOSTS` | Variable | HTTPS host allowlist for Facebook Page JPEG publication. |
+| `SOCIAL_REDDIT_DEFAULT_SUBREDDIT` | Variable | Optional default subreddit used by campaign drafts when the brief does not name one. |
 | `SOCIAL_AUTO_PUBLISH_ENABLED` | Variable | Queues approved platform-native campaign drafts automatically; defaults off. |
 | `SOCIAL_AUTO_PUBLISH_DELAY_MS` | Variable | Delay before scheduled publishing; defaults to 900000 ms (15 minutes). |
 
