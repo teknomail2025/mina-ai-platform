@@ -83,7 +83,7 @@ export async function publishQueuedSocialJob({ job, env, db = env?.MINA_DB, fetc
   const store = createPostStore({ db, accountId: job.accountId, reviewId: review.id, content: { ...content, hash } });
   const result = await publishSocialPost({
     input: content,
-    account: { platform: job.platform, accountId: job.accountId, connected: account.connected, enabled: account.enabled },
+    account: { platform: job.platform, accountId: job.platform === "discord" ? job.accountId : account.providerAccountId, connected: account.connected, enabled: account.enabled },
     settings: { enabled: true },
     moderator: async () => ({ allowed: true, policyVersion: review.policy_version }),
     provider, store, idempotencyKey: job.idempotencyKey
