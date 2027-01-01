@@ -636,3 +636,5 @@ body{background:radial-gradient(ellipse at 72% -12%,#30234b 0%,transparent 38%),
 .camera-dialog-actions button:disabled{opacity:.45;cursor:not-allowed}
 :root[data-theme="light"] .camera-dialog-card{background:#fff}
 @media(max-width:520px){.camera-dialog{padding:10px}.camera-dialog-card{padding:18px}.camera-dialog-card video{max-height:55vh}}
+
+.file-chip[hidden]{display:none!important}
