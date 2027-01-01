@@ -33,7 +33,7 @@ Never place the bot token in D1, source code, browser storage, chat, or logs. In
 - Role IDs are checked against the configured allowlist in the signed interaction payload. Live role membership/role hierarchy synchronization and channel permission drift checks still require real-guild integration tests.
 - The safety contract defines message management and member timeout actions with independent approval, but those moderation actions are not wired to Discord API endpoints.
 - No bot installation, server configuration, secret provisioning, real-guild test, message deletion, timeout, or production deployment has been performed.
-- The Discord publishing route creates only reviewed messages; automated campaign scheduling and engagement ingestion remain separate unfinished work.
+- The Discord publishing route creates only reviewed messages. When both global and Discord auto-publish switches are enabled, approved drafts for allowlisted channels enter the shared scheduled queue. Queue cancellation/management UI and engagement ingestion remain unfinished.
 
 ## Staging acceptance checklist
 
