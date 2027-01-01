@@ -16,7 +16,7 @@ function validExpiry(seconds) {
   return Number.isSafeInteger(value) && value >= 60 && value <= 90 * 86400 ? value : null;
 }
 async function exchange(fetchImpl, url, init) {
-  const response = await fetchImpl(url, { redirect: "error", ...init });
+  const response = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(20000), ...init });
   const payload = await parseJson(response);
   if (!response?.ok || !payload) throw new Error("social_provider_refresh_failed");
   return payload;
