@@ -52,15 +52,15 @@
   function updatePlatformUI() {
     const platform = platformInput?.value || "instagram";
     const isInstagram = platform === "instagram";
-    const isReddit = platform === "reddit";
+    const isReddit = platform === "reddit" || platform === "campaign";
     if (instagramFields) instagramFields.hidden = !isInstagram;
     if (redditFields) redditFields.hidden = !isReddit;
     if (filesInput) filesInput.required = isInstagram;
-    if (subredditInput) subredditInput.required = isReddit;
+    if (subredditInput) subredditInput.required = platform === "reddit";
     const heading = $("socialMediaTitle");
     if (heading) heading.textContent = platform === "instagram" ? "Instagram içerik taslağı"
       : platform === "x" ? "X içerik taslağı"
-      : platform === "facebook" ? "Facebook içerik taslağı" : platform === "reddit" ? "Reddit içerik taslağı" : "Discord içerik taslağı";
+      : platform === "facebook" ? "Facebook içerik taslağı" : platform === "reddit" ? "Reddit içerik taslağı" : platform === "discord" ? "Discord içerik taslağı" : "Tüm bağlı platformlar için kampanya";
     if (isInstagram) updateMediaInput();
     else if (fileHint) fileHint.textContent = "";
   }
@@ -168,6 +168,10 @@
       return;
     }
     const platform = platformInput?.value || "instagram";
+    if (platform === "campaign") {
+      status.textContent = "Kampanya için önce kullanacağın platform hesaplarını bağlayıp yayın anahtarlarını etkinleştir.";
+      return;
+    }
     if (platform === "discord") {
       status.textContent = "Discord bağlantısı OAuth ile değil, sunucuya kurulan bot ve güvenli Worker Secrets ayarlarıyla yapılır.";
       return;
@@ -251,13 +255,39 @@
       draft.replaceChildren();
       try {
         status.textContent = "Mina içeriği hazırlıyor ve güvenlik incelemesinden geçiriyor…";
-        const payload = { brief: brief.value.trim(), ...(platform === "reddit" ? { subreddit } : {}) };
+        const payload = { brief: brief.value.trim(), ...((platform === "reddit" || platform === "campaign") && subreddit ? { subreddit } : {}) };
         const response = await fetch(API_BASE + "/api/social/content/" + platform + "/draft", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
         const result = await response.json().catch(() => ({}));
+        if (platform === "campaign") {
+          if (!response.ok || result.status !== "campaign" || !Array.isArray(result.results)) {
+            throw new Error(result.error || "Sosyal medya kampanyası oluşturulamadı.");
+          }
+          for (const item of result.results) {
+            const card = document.createElement("div");
+            card.className = "social-media-campaign-result";
+            const heading = document.createElement("strong");
+            heading.textContent = item.platform.toUpperCase() + " · " + (item.status === "scheduled" ? "Planlandı" : item.status === "draft" ? "Taslak hazır" : "İnceleme gerekli");
+            const caption = document.createElement("p");
+            caption.textContent = [item.title, item.text].filter(Boolean).join("\\n");
+            card.append(heading, caption);
+            draft.append(card);
+          }
+          const details = document.createElement("p");
+          details.className = "social-media-hint";
+          details.textContent = result.scheduled
+            ? result.scheduledJobs + " yayın görevi güvenlik incelemesinden sonra kuyruğa alındı."
+            : "Platforma özel taslaklar oluşturuldu; otomatik yayın anahtarı kapalı olduğu için gönderilmedi.";
+          draft.append(details);
+          draft.hidden = false;
+          status.textContent = result.partialFailure
+            ? "Kampanya kısmen hazırlandı; bazı platformlar için inceleme veya bağlantı gerekiyor."
+            : "Platforma özel kampanya içerikleri hazırlandı.";
+          return;
+        }
         if (!response.ok || !["draft", "scheduled"].includes(result.status)) throw new Error(result.error || "Sosyal medya taslağı oluşturulamadı.");
         if (result.title) {
           const title = document.createElement("strong");
